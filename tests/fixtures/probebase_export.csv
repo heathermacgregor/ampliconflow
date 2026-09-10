@@ -1,0 +1,3 @@
+Probe name,Full name (Alm et al.),Category,Target rRNA,Specificity,FISH,Primer
+Bact531R,S-D-Bact-0521-a-A-20,primer,16S,Bacteria,False,True
+Aqua828,S-*-Aqua-0828-a-A-18,drinking water microbiota,16S,Aquabacterium spp.,True,False

@@ -1,0 +1,36 @@
+<!doctype html>
+<html><body>
+<form method="get">
+  <select name="_export" id="export">
+    <option value="">Select format</option>
+    <option value="csv">.csv</option>
+    <option value="xlsx">Excel (.xlsx)</option>
+  </select>
+  <button type="submit">Export</button>
+</form>
+<form action="" method="get" class="form form-inline">
+  <select name="category" id="id_category">
+    <option value="" selected>All</option>
+    <option value="4">acetogenic bacteria</option>
+  </select>
+  <select name="target_rna" id="id_target_rna">
+    <option value="" selected>All</option>
+    <option value="16">16S</option>
+    <option value="18">18S</option>
+  </select>
+  <select name="insitu" id="id_insitu">
+    <option value="" selected>All</option>
+    <option value="True">Yes</option>
+    <option value="False">No</option>
+  </select>
+  <select name="is_primer" id="id_is_primer">
+    <option value="" selected>All</option>
+    <option value="True">Yes</option>
+    <option value="False">No</option>
+  </select>
+</form>
+<table>
+  <tr><td><a href="/results/2/">Aqua828</a></td><td>S-*-Aqua-0828-a-A-18</td></tr>
+  <tr><td><a href="/results/63/">Bact531R</a></td><td>S-D-Bact-0521-a-A-20</td></tr>
+</table>
+</body></html>

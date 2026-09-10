@@ -7,7 +7,7 @@ from ampliconflow.cli import main
 def test_help_lists_verbs():
     res = CliRunner().invoke(main, ["--help"])
     assert res.exit_code == 0
-    for verb in ("find", "run", "analyze", "status", "cache"):
+    for verb in ("find", "run", "analyze", "status", "cache", "refs"):
         assert verb in res.output
 
 

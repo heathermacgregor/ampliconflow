@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import click
 
 from . import __version__
@@ -74,6 +76,54 @@ def status(cfg, run_dir):
 def cache(cfg, refresh, clear):
     """Inspect or manage the local metadata cache."""
     raise NotImplementedError("cache lands in P2")
+
+
+@main.group()
+def refs():
+    """Reference data: probeBase primer snapshots."""
+
+
+@refs.command("update")
+@click.option("--target-rrna", default="16S", show_default=True)
+@click.option("--primers-only/--all-probes", default=True, show_default=True)
+@click.option(
+    "--with-sequences", is_flag=True, default=False, help="Also fetch detail pages (slow)"
+)
+@click.option("--limit", type=int, default=None, help="Cap entries (useful with --with-sequences)")
+@click.option("--out", "out_path", type=click.Path(path_type=str), default=None)
+@click.pass_obj
+def refs_update(cfg, target_rrna, primers_only, with_sequences, limit, out_path):
+    """Refresh the probeBase primer snapshot from the live site."""
+    from .refs import probebase
+
+    path = Path(out_path) if out_path else cfg.path("refs", "probebase_snapshot.json")
+    summary = probebase.update_snapshot(
+        path,
+        target_rrna=target_rrna,
+        primers_only=primers_only,
+        with_sequences=with_sequences,
+        limit=limit,
+    )
+    click.echo(
+        f"wrote {path} entries={summary['count']} sequences={summary['with_sequences']} "
+        f"missing={len(summary['details_missing'])} sha256={summary['sha256'][:12]}"
+    )
+
+
+@refs.command("info")
+@click.argument("snapshot", required=False, type=click.Path(exists=True, path_type=str))
+def refs_info(snapshot):
+    """Show provenance of the packaged snapshot, or of a given file."""
+    from .refs import probebase
+
+    payload = probebase.read_snapshot(Path(snapshot)) if snapshot else probebase.bundled_snapshot()
+    source = payload.get("source", {})
+    click.echo(f"source: {source.get('url') or source.get('origin')}")
+    click.echo(
+        f"retrieved: {source.get('retrieved_at') or source.get('snapshot_date')}"
+        f"  revision: {source.get('revision', '-')}"
+    )
+    click.echo(f"entries: {payload.get('count')}  unique: {payload.get('unique_names', '-')}")
 
 
 if __name__ == "__main__":  # pragma: no cover

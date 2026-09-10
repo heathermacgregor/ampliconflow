@@ -790,3 +790,33 @@ Status column is a first pass; deep reads refine the adopt list.
 | `visualization/machine_learning/style.py` | 890 | 1 | 0 | viz | later |  |
 | `visualization/utils/__init__.py` | 380 | 0 | 0 | viz | later |  |
 | `visualization/sequences/__init__.py` | 0 | 0 | 0 | viz | later | duplicate of defaults.py |
+
+---
+
+## Refined statuses (after the qc + sources deep reads)
+
+Refinement sources: `tmp/deepread-qc.md` (19 modules) and `tmp/deepread-sources.md` (~45 modules). Rows above are superseded where noted. Every headline claim below was re-checked against the code; two did not hold and are marked refuted.
+
+### qc layer (25 modules)
+
+**Adopt as-is (7):** `qc/__init__.py`, `qc/validation/__init__.py`, `qc/validation/main.py`, `qc/visualization/__init__.py`, `upstream/sequences/probebase.py`, `upstream/sequences/primers/__init__.py`, `primer_db.py` (data only, superseded by the probeBase fetcher).
+
+**Adapt (18):** `qc/primer_qc.py` (run cutadapt once per file for all primers, hoist the reverse complement out of the per-primer loop, use dnaio instead of Biopython, parameterise every hardcoded threshold, drop the HTML report); `qc/pipeline.py` (drop the report stub); `qc/contamination.py` (see pending); `upstream/sequences/analysis.py` (drop VsearchAnalyzer, salvage the dereplication recipe into engines, single V_REGIONS); `infer/infer_region.py` + `infer/generate_dataset_report.py` (consolidate V_REGIONS, fix temp cleanup and unquoted args); `qc/validation/_metadata.py` (see pending).
+
+**Dropped:** HTML report generator (writes CSV under an `.html` name) and its pipeline stub; `VsearchAnalyzer`; `seqtk` dependency; Biopython in hot loops; four divergent V_REGIONS tables; five IUPAC tables; four primer-detection implementations.
+
+**Pending verification:** contamination reference path builds clean `db_score`/`freq_score`/`ubiq_score` and combines via `endswith("_score")`, so the reported KeyError is **refuted** by inspection (subagent line refs were off); no multi-argument `logger` call exists in `qc/`, so that TypeError claim is **refuted**; `_metadata.py::harmonize_units` dividing distances with median > 1000 by 100 remains **unverified** (depth-corruption risk); `infer_region.py` temp cleanup disabled and `shell=True` remains **unverified**.
+
+### sources layer (~45 modules)
+
+**Adopt:** `ena/{cache, metadata_fetcher, sample_parser, metadata_enrichment, coordinate_extractor, hierarchical_fetcher, quality_metrics, pooled_samples, constants}.py`; `metadata/{manager, file_workflow, constants}.py`; `config/{config_schema, gee_config_schema}.py`; `core/{auto_tune, biom_utils, dir_utils, progress, validation, constants}.py`; `cli/{fetch, publication_enrichment}.py`.
+
+**Consolidate:** keep one ENA fetch generation (Gen-3 `metadata_fetcher.py`) and drop the other two; one `MetadataManager`; one ENA URL constant; one cache TTL policy.
+
+**Dropped:** `finder.py` (references `sqlite3` without importing it, `self.logger` inside a module-level function, a `spatial_index` table and `cache_manager.clear_expired()` that do not exist); Gen-1 `sequences.py::MetadataFetcher` (`NameError` on `auto_start_progress` at construction); `metadata/enrichment.py` (TODO-marked deprecated, logic re-inlined elsewhere).
+
+**Pending:** cache default 7 days in code versus 365 in config; geocoding and ENVO caches carry no TTL and default off; `SOILGRIDS_API_URL` contains a stray space (`v 2.0`); legacy probeBase endpoints need re-verification against the 2025 rebuild.
+
+### External API surface (for our sources layer)
+
+ENA portal (`search`, `filereport`, `searchFields`), BioSamples, OLS ENVO, NCBI eutils (`esearch`, `esummary`, `elink`), EuropePMC, Crossref, Semantic Scholar, OBO purl, Nominatim. Auth: optional NCBI key; ENA wants an email in the user agent.
