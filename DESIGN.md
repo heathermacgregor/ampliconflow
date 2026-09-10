@@ -226,3 +226,25 @@ duplicates. Bundled snapshots are the exception that may live in git, and only
 while small (the primer snapshot is 65 KB today; if we bundle full probeBase with
 sequences, ship parquet+zstd plus a JSON provenance sidecar, not pretty JSON).
 Scratch files are deleted when the task that created them ends.
+
+### Pipeline-created files
+
+The same rule applies to everything a run writes: artifacts, caches,
+intermediates, and logs.
+
+| artifact | format | note |
+|---|---|---|
+| trimmed / filtered reads | gzipped FASTQ or FASTA | never uncompressed |
+| count tables (study, per sample) | parquet + zstd | canonical store; CSV/TSV only on explicit request |
+| taxonomy assignments | parquet (optional TSV.gz export) | one row per feature |
+| AnnData interop | h5ad, opt-in only | ecosystem standard but the largest format; never the default store |
+| derep / cluster intermediates (.uc, uniques) | streamed, summarised to parquet, then deleted | the legacy `.uc` files reached 11 GB on LUCAS; keep summaries only |
+| distance matrices / ordinations | npz for arrays, parquet for site scores | no text matrices |
+| selection sets / manifests | JSON via `storage.formats.write_json` | auto-gzipped when large |
+| logs | compressed, rotated, size-capped | bounded per run |
+| reference caches | sqlite or parquet with TTL | one canonical copy |
+
+`--keep-intermediates` retains intermediates; the default deletes them at stage
+end. Every run writes a footprint report (`storage.formats.footprint`) so storage
+growth is visible. Nothing above roughly 1 MB stays as uncompressed text, no
+pickles anywhere, and no dataset is stored twice across run dirs and cache.
