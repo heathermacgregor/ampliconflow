@@ -24,6 +24,7 @@ from .identity import (
     signature_report,
 )
 from .instrument import InstrumentReport, infer_instrument
+from .merge import MergeStats, merge_file, merge_pair
 from .orientation import OrientationReport, orientation_report
 from .primer_data import Primer
 from .primer_data import primers as primer_set
@@ -59,6 +60,7 @@ __all__ = [
     "FingerprintReport",
     "GateResult",
     "InstrumentReport",
+    "MergeStats",
     "OrientationReport",
     "Primer",
     "PrimerHit",
@@ -90,6 +92,9 @@ __all__ = [
     "infer_instrument",
     "mismatch_budget",
     "method_key",
+    "merge",
+    "merge_file",
+    "merge_pair",
     "orientation_report",
     "primer_position",
     "primer_set",

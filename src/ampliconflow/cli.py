@@ -456,6 +456,55 @@ def trim(cfg, source, destination, allow_leader, max_reads):
 
 
 @main.command()
+@click.argument("r1", type=click.Path(exists=True, path_type=str))
+@click.argument("r2", type=click.Path(exists=True, path_type=str))
+@click.option("--out", "destination", required=True, type=click.Path(path_type=str))
+@click.option(
+    "--min-overlap", type=int, default=10, show_default=True, help="Smallest overlap accepted"
+)
+@click.option(
+    "--mismatches",
+    type=int,
+    default=10,
+    show_default=True,
+    help="Upper bound on substitutions in the overlap",
+)
+@click.option(
+    "--error-rate",
+    type=float,
+    default=0.10,
+    show_default=True,
+    help="Per-overlap budget = error rate x overlap length, capped by --mismatches",
+)
+@click.option("--max-reads", type=int, default=None, help="Cap pairs merged (default: all)")
+@click.pass_obj
+def merge(cfg, r1, r2, destination, min_overlap, mismatches, error_rate, max_reads):
+    """Merge a mate pair by overlap and report the outcome."""
+    from .qc import merge as merge_module
+
+    stats = merge_module.merge_file(
+        r1,
+        r2,
+        destination,
+        min_overlap=min_overlap,
+        max_mismatches=mismatches,
+        error_rate=error_rate,
+        max_reads=max_reads,
+    )
+    click.echo(
+        f"{stats.pairs} pairs: {stats.merged} merged, {stats.unmerged} unmerged "
+        f"({stats.merged_rate:.1%})"
+    )
+    if stats.merged:
+        click.echo(
+            f"merged length median {stats.length_median:.0f} "
+            f"(min {stats.length_min}, max {stats.length_max}); "
+            f"mean overlap {stats.mean_overlap:.1f} bp"
+        )
+    click.echo(f"wrote {destination}")
+
+
+@main.command()
 @click.argument("h5ad", type=click.Path(exists=True, path_type=str))
 @click.option("--dataset-id", required=True, help="Dataset identifier, e.g. PRJNA851447")
 @click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))

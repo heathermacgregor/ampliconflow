@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ampliconflow.qc import gate, identity, instrument, orientation, reads
+from ampliconflow.qc import gate, identity, instrument, merge, orientation, reads
 from ampliconflow.qc import primers as primer_qc
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -134,6 +134,28 @@ def test_real_mate_pair_classifies_as_forward_and_reverse() -> None:
     assert "do not merge" not in forward.merge_advice
     assert forward.dominant == orientation.FORWARD
     assert "merge as paired-end" in forward.merge_advice
+
+
+def test_real_pair_merges_to_the_amplicon_length(tmp_path: Path) -> None:
+    """Control for paired-end merging: a real V3-V4 pair merges to the amplicon, and the
+    merged reads pass the same identity check as the pair (16S, primers present). The
+    expected amplicon for V3-V4 is 400 to 500 bp."""
+    merged_path = tmp_path / "DRR751721.merged.fastq.gz"
+    stats = merge.merge_file(PAIR_R1, PAIR_R2, merged_path, max_reads=200)
+
+    assert stats.pairs == 200
+    assert stats.merged_rate >= 0.75
+    assert 440 <= stats.length_median <= 480
+    assert stats.mean_overlap > 50
+
+    primer_report = primer_qc.check_fastq(merged_path, max_reads=200)
+    call = _call_for(merged_path)
+    report = orientation.orientation_report(merged_path, max_reads=200)
+
+    assert call.call == "16S"
+    assert primer_report.primer_state == "present"
+    # A merged read holds both primers, so the checker advises against merging again.
+    assert "do not merge again" in report.merge_advice
 
 
 def test_rewritten_headers_leave_the_instrument_unknown() -> None:

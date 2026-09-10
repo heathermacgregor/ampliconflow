@@ -22,6 +22,7 @@ synthetic: its ground truth is constructed, not observed.
 | degraded base quality (**synthetic**) | mock `DRR409460` R1 with quality strings rewritten to a low ramp | uniformly poor base quality, the failure the `q30_warn` threshold guards | built by `tools/make_controls.py`: first 70% of each read set to Q20, the last 30% tapering to Q10 | Q30 0.0%, mean Q 18.5 (down from 71.9% / 31.6); 16S unchanged; gate WARNS on base quality and still PASSES |
 | non-16S negative | 18S amplicon run `DRR014055` R1 | a real non-16S amplicon library | ENA, `https://ftp.sra.ebi.ac.uk/vol1/fastq/DRR014/DRR014055/DRR014055.fastq.gz` (first 6 MB fetched with an HTTP range request, first 200 reads kept) | 16S signature 42.5% (below the 50% floor); identity `not_16S`; median 482 bp; Q30 80.1%; gate FAILS on 16S identity |
 | orientation and mate classification | 16S V3-V4 pair, runs `DRR751721` R1 and R2 | a real paired library with primers present, so a mate can be told from a concatenated read | ENA, `https://ftp.sra.ebi.ac.uk/vol1/fastq/DRR751/DRR751721/DRR751721_{1,2}.fastq.gz` (first 4 MB fetched with an HTTP range request, first 200 reads kept) | R1 dominant forward, merge advice "merge as paired-end"; R2 dominant both-ends; `concatenated_rate` 0.0 for both; primers present, anchored 98.5% (R1) and 91.5% (R2) |
+| paired-end merging | 16S V3-V4 pair, runs `DRR751721` R1 and R2 (same files as above) | a real pair that overlaps to the amplicon | ENA | `ampflow merge` merges 166 of 200 pairs (83%); median merged length 461.5 bp (V3-V4 expected 400 to 500); mean overlap 142.8 bp; merged reads keep their primers (anchored 98.8%), still read as 16S, and the checker says "do not merge again" |
 
 Fixtures: `mock_DRR409460_r1_200.fastq.gz`, `lucas_primers_SRR24061660_r1_200.fastq.gz`,
 `caledna_adapters_SRR13730750_r1_200.fastq.gz`, `non16s_18s_DRR014055_200.fastq.gz`,
@@ -35,7 +36,6 @@ rebuilt by the range-request recipes recorded above.
 
 | operation | control needed | plan |
 |---|---|---|
-| paired-end merging | a merge implementation, then an R1/R2 pair whose merged length can be asserted | the mate pair is now available (`DRR751721` R1 and R2) and classifies correctly, but the pipeline has no merge step, so there is nothing to assert a merged length against. Blocked on the merge feature, not on data |
 | chimera detection | a chimera-bearing library, or synthesised chimeras | the detector is not built yet; it is a separate feature. Synthesise chimeras from two mock references with a fixed seed once it exists, and label them synthetic |
 | concatenated mates and odd orientation | no real file has been found yet | currently covered by synthesised reads in `tests/test_orientation.py` (forward plus reverse site with a long tail). The LUCAS project turned out to be already merged, so it is a primers-present control rather than a concatenated one |
 

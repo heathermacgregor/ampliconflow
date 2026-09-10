@@ -19,6 +19,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
   `ampflow status` reads it back.
 - `ampflow publish` converts an h5ad into the web release layout (contract v0.1), and
   `ampflow refs update|info` manages the probeBase primer snapshot.
+- Paired-end merging (`ampflow merge`): overlap-based and pure Python on dnaio. Takes the
+  longest suffix/prefix overlap within a mismatch budget, keeps the higher-quality base in
+  the overlap, and reports pairs, merged, unmerged, the length distribution and the mean
+  overlap. The `DRR751721` V3-V4 pair control asserts the merged length against the
+  expected amplicon (median 461.5 bp) and that the merged reads still read as 16S.
 - Test controls taken from public runs (a mock community, LUCAS, CALeDNA), with the
   expected behaviour of each documented in `docs/qc-controls.md`, and the metadata
   workstream recorded in `docs/metadata-plan.md`. Two synthetic controls (a 2% PhiX
