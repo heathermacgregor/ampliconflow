@@ -6,6 +6,12 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- Metadata layer (`metadata.py`): every run field carries a value, a source, a retrieval
+  time and a payload hash. Conflicting values are kept and ranked by the documented source
+  order (`FIELD_SOURCES`) instead of being silently resolved; bookkeeping fields are
+  dropped; and the pipeline writes a `metadata` section in every run report. The resolved
+  platform joins the method cohort key, so cohorts can separate instruments as well as
+  genes, regions and primers.
 - QC layer (P1): primer detection with anchored, exact and internal rates; 16S identity
   from anchored primers or a conserved-motif signature, chosen automatically; read length
   and quality metrics; read layout classification; orientation and merge sanity; instrument

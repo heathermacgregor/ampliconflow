@@ -36,13 +36,15 @@ class MethodKey:
     target_gene: str
     subfragment: str | None
     primers: tuple[str, ...]
+    platform: str | None = None
 
     @property
     def label(self) -> str:
         gene = self.target_gene or "unknown"
         region = self.subfragment or "region unknown"
         primer_text = ", ".join(self.primers) if self.primers else "no primers detected"
-        return f"{gene} {region} [{primer_text}]"
+        platform = f" on {self.platform}" if self.platform else ""
+        return f"{gene} {region}{platform} [{primer_text}]"
 
 
 def method_key(verdict: QcVerdict) -> MethodKey:
@@ -52,6 +54,7 @@ def method_key(verdict: QcVerdict) -> MethodKey:
         target_gene=gene,
         subfragment=verdict.subfragment,
         primers=tuple(sorted(verdict.primers)),
+        platform=verdict.platform,
     )
 
 

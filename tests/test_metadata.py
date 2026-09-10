@@ -1,0 +1,93 @@
+"""Tests for per-run metadata with provenance (metadata)."""
+
+from __future__ import annotations
+
+import json
+
+from ampliconflow import metadata
+
+
+def test_add_keeps_provenance() -> None:
+    run = metadata.RunMetadata("R1")
+    run.add(
+        "platform",
+        "Illumina MiSeq",
+        source=metadata.ARCHIVE,
+        retrieved_at="2026-09-10",
+        payload_hash="abc",
+    )
+
+    item = run.fields["platform"]
+    assert item.value == "Illumina MiSeq"
+    assert item.provenance.source == metadata.ARCHIVE
+    assert item.provenance.retrieved_at == "2026-09-10"
+    assert item.provenance.payload_hash == "abc"
+    assert run.conflicts == ()
+
+
+def test_none_is_ignored() -> None:
+    run = metadata.RunMetadata("R1")
+    run.add("platform", None, source=metadata.DETECTED)
+    assert run.fields == {}
+
+
+def test_conflict_is_kept_and_ranked_by_source_order() -> None:
+    run = metadata.RunMetadata("R1")
+    run.add("platform", "Illumina MiSeq", source=metadata.DETECTED)  # header inference
+    run.add("platform", "NextSeq 2000", source=metadata.ARCHIVE)
+
+    # ARCHIVE is preferred for platform, so it becomes primary and DETECTED is kept.
+    assert run.value("platform") == "NextSeq 2000"
+    assert run.conflicts == ("platform",)
+    alternates = run.fields["platform"].alternates
+    assert alternates[0][0] == "Illumina MiSeq"
+    assert alternates[0][1].source == metadata.DETECTED
+
+
+def test_equal_value_is_not_a_conflict() -> None:
+    run = metadata.RunMetadata("R1")
+    run.add("platform", "MiSeq", source=metadata.DETECTED)
+    run.add("platform", "MiSeq", source=metadata.ARCHIVE)
+    assert run.conflicts == ()
+
+
+def test_drop_list() -> None:
+    assert metadata.should_drop("submission_date")
+    assert metadata.should_drop("internal_lab_id")
+    assert metadata.should_drop("description")
+    assert not metadata.should_drop("library_strategy")
+    assert not metadata.should_drop("instrument_model")
+
+
+def test_payload_hash_is_stable() -> None:
+    assert metadata.payload_hash({"b": 1, "a": 2}) == metadata.payload_hash({"a": 2, "b": 1})
+
+
+def test_from_payload_builds_columns() -> None:
+    payload = {
+        "identity": {"call": "16S"},
+        "verdict": {"subfragment": "V3-V4", "primers": ["806R", "341F"]},
+        "instrument": {"platform": None},
+        "fingerprint": {"chemistry": "two_channel_sbs"},
+        "reads": {"length_mean": 301.4},
+        "files": ["a_1.fastq.gz", "a_2.fastq.gz"],
+    }
+    run = metadata.from_payload(
+        "R1", payload, archive={"platform": "Illumina MiSeq", "submission_date": "x"}
+    )
+    columns = run.columns()
+
+    assert columns["target_gene"] == "16S"
+    assert columns["subfragment"] == "V3-V4"
+    assert columns["primers"] == ("341F", "806R")
+    assert columns["library_layout"] == "paired"
+    assert columns["mean_read_length"] == 301.4
+    assert columns["platform"] == "Illumina MiSeq"  # archive is preferred for platform
+    assert columns["chemistry"] == "two_channel_sbs"
+    assert "submission_date" not in columns  # dropped
+
+
+def test_to_json_is_serialisable() -> None:
+    run = metadata.RunMetadata("R1")
+    run.add("platform", "MiSeq", source=metadata.ARCHIVE)
+    json.dumps(run.to_json())  # must not raise

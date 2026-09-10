@@ -26,6 +26,7 @@ from typing import Any
 import dnaio
 
 from . import __version__
+from . import metadata
 from .models import QcVerdict, RunManifest, TargetGene
 from .qc import (
     check_16s_reads,
@@ -135,8 +136,7 @@ def _payload(
         passed=result.passed,
         evidence=list(call.evidence),
     )
-
-    return {
+    payload: dict[str, Any] = {
         "run_accession": files.accession,
         "files": [str(path) for path in files.files],
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -171,6 +171,16 @@ def _payload(
             "stats": asdict(merge_stats),
         },
     }
+
+    # The metadata layer reads the payload (identity, verdict, instrument, fingerprint,
+    # reads, files), so it is built after the payload and then added to it. The platform
+    # it resolves also lands on the verdict, which cohorts group by.
+    run_metadata = metadata.from_payload(files.accession, payload)
+    payload["metadata"] = run_metadata.to_json()
+    platform = run_metadata.value("platform")
+    if platform:
+        payload["verdict"]["platform"] = platform
+    return payload
 
 
 def run_pipeline(

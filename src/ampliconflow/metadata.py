@@ -1,0 +1,222 @@
+"""Per-run metadata with provenance.
+
+Every field is a value plus where it came from: a source, the time it was retrieved, and a
+hash of the raw payload it came from. This is the layer docs/metadata-plan.md describes.
+
+Rules, in the order the plan sets them:
+
+- each field carries value, source, retrieved_at and payload hash;
+- conflicting values are kept, not resolved silently. The documented source order decides
+  which value is primary (FIELD_SOURCES, earlier wins); the rest are kept as alternates and
+  the field is listed in `conflicts`;
+- the column naming schema is snake_case with units in the name where a unit applies;
+- bookkeeping, free text and internal identifiers are dropped (should_drop);
+- method is a per-run property, so nothing here is study-level.
+
+Nothing is invented: a field with no value from any source is simply absent.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+DETECTED = "detected_from_reads"
+PUBLICATION = "publication"
+ARCHIVE = "archive_metadata"
+
+# Documented source order per field: earlier wins. A source not listed ranks last.
+FIELD_SOURCES: dict[str, tuple[str, ...]] = {
+    "target_gene": (DETECTED, PUBLICATION, ARCHIVE),
+    "subfragment": (DETECTED, PUBLICATION, ARCHIVE),
+    "primers": (DETECTED, PUBLICATION, ARCHIVE),
+    "platform": (ARCHIVE, DETECTED),
+    "instrument_model": (ARCHIVE, DETECTED),
+    "chemistry": (DETECTED, ARCHIVE),
+    "library_strategy": (ARCHIVE, PUBLICATION),
+    "library_layout": (DETECTED, ARCHIVE),
+    "library_source": (ARCHIVE, PUBLICATION),
+    "library_selection": (ARCHIVE, PUBLICATION),
+    "mean_read_length": (DETECTED, ARCHIVE),
+}
+
+# Source fields we never carry: submission bookkeeping, free text, internal identifiers.
+DROP_PREFIXES = (
+    "submission_",
+    "internal_",
+    "contributor",
+    "submitter",
+    "center_name",
+    "broker_name",
+    "checklist",
+    "study_alias",
+    "sample_alias",
+    "experiment_alias",
+    "run_alias",
+    "first_public",
+    "last_updated",
+)
+DROP_EXACT = frozenset({"description", "remarks", "comment", "status"})
+
+
+def should_drop(source_field: str) -> bool:
+    """Whether a source field is on the drop list."""
+    name = source_field.strip().lower()
+    return name in DROP_EXACT or name.startswith(DROP_PREFIXES)
+
+
+def payload_hash(payload: dict[str, Any] | str) -> str:
+    """Stable sha256 of a raw payload, before any parsing."""
+    blob = payload if isinstance(payload, str) else json.dumps(payload, sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Provenance:
+    """Where a value came from."""
+
+    source: str
+    retrieved_at: str | None = None
+    payload_hash: str | None = None
+
+
+@dataclass(frozen=True)
+class Field:
+    """One value with its provenance, plus any conflicting values."""
+
+    name: str
+    value: Any
+    provenance: Provenance
+    alternates: tuple[tuple[Any, Provenance], ...] = ()
+
+    @property
+    def conflicted(self) -> bool:
+        return bool(self.alternates)
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "value": self.value,
+            "source": self.provenance.source,
+            "retrieved_at": self.provenance.retrieved_at,
+            "payload_hash": self.provenance.payload_hash,
+            "alternates": [
+                {
+                    "value": value,
+                    "source": provenance.source,
+                    "retrieved_at": provenance.retrieved_at,
+                    "payload_hash": provenance.payload_hash,
+                }
+                for value, provenance in self.alternates
+            ],
+        }
+
+
+def _rank(name: str, source: str) -> int:
+    order = FIELD_SOURCES.get(name)
+    if not order:
+        return 0
+    return order.index(source) if source in order else len(order)
+
+
+@dataclass
+class RunMetadata:
+    """Everything we know about one run, each field with its provenance."""
+
+    run_accession: str
+    fields: dict[str, Field] = field(default_factory=dict)
+
+    def add(
+        self,
+        name: str,
+        value: Any,
+        *,
+        source: str,
+        retrieved_at: str | None = None,
+        payload_hash: str | None = None,
+    ) -> None:
+        """Add a value. None is ignored; a conflict is kept and ranked, not overwritten."""
+        if value is None:
+            return
+        new = Field(name, value, Provenance(source, retrieved_at, payload_hash))
+        existing = self.fields.get(name)
+        if existing is None:
+            self.fields[name] = new
+            return
+        if existing.value == value:
+            return
+        if _rank(name, source) < _rank(name, existing.provenance.source):
+            self.fields[name] = replace(
+                new, alternates=existing.alternates + ((existing.value, existing.provenance),)
+            )
+        else:
+            self.fields[name] = replace(
+                existing, alternates=existing.alternates + ((value, new.provenance),)
+            )
+
+    @property
+    def conflicts(self) -> tuple[str, ...]:
+        """Fields whose sources disagree."""
+        return tuple(name for name, item in self.fields.items() if item.conflicted)
+
+    def value(self, name: str) -> Any | None:
+        item = self.fields.get(name)
+        return None if item is None else item.value
+
+    def columns(self) -> dict[str, Any]:
+        """The snake_case columns for this run, one per present field."""
+        return {name: item.value for name, item in sorted(self.fields.items())}
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "run_accession": self.run_accession,
+            "columns": self.columns(),
+            "conflicts": list(self.conflicts),
+            "fields": {name: item.to_json() for name, item in sorted(self.fields.items())},
+        }
+
+
+def from_payload(
+    run_accession: str,
+    payload: dict[str, Any],
+    *,
+    archive: dict[str, Any] | None = None,
+    retrieved_at: str | None = None,
+    archive_hash: str | None = None,
+) -> RunMetadata:
+    """Build run metadata from a QC payload, then layer any archive fields on top.
+
+    The payload is what our checkers measured, so those values are `detected_from_reads`.
+    Archive fields are expected under our column names (the source-to-column mapping is a
+    later step); bookkeeping fields are dropped here.
+    """
+    metadata = RunMetadata(run_accession)
+    identity = payload.get("identity") or {}
+    if identity.get("call") == "16S":
+        metadata.add("target_gene", "16S", source=DETECTED)
+
+    verdict = payload.get("verdict") or {}
+    metadata.add("subfragment", verdict.get("subfragment"), source=DETECTED)
+    primers = verdict.get("primers") or []
+    if primers:
+        metadata.add("primers", tuple(sorted(primers)), source=DETECTED)
+
+    instrument = payload.get("instrument") or {}
+    metadata.add("platform", instrument.get("platform"), source=DETECTED)
+
+    fingerprint = payload.get("fingerprint") or {}
+    metadata.add("chemistry", fingerprint.get("chemistry"), source=DETECTED)
+
+    reads = payload.get("reads") or {}
+    if reads.get("length_mean"):
+        metadata.add("mean_read_length", round(float(reads["length_mean"]), 1), source=DETECTED)
+
+    files = payload.get("files") or []
+    metadata.add("library_layout", "paired" if len(files) >= 2 else "single", source=DETECTED)
+
+    for name, value in (archive or {}).items():
+        if should_drop(name):
+            continue
+        metadata.add(name, value, source=ARCHIVE, retrieved_at=retrieved_at, payload_hash=archive_hash)
+    return metadata

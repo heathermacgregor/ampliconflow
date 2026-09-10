@@ -1,7 +1,28 @@
-# Metadata plan (workstream, not built yet)
+# Metadata plan (workstream)
 
 Records the requirements Rue set on 2026-09-09 and 2026-09-10, so the metadata layer is
-built once, correctly. Nothing here is implemented except where stated.
+built once, correctly.
+
+## Implemented (2026-09-10, first increment)
+
+`src/ampliconflow/metadata.py` builds the field-with-provenance model:
+
+- `Provenance` (source, retrieved_at, payload_hash), `Field` (value, provenance and any
+  conflicting `alternates`), `RunMetadata` (`add`, `columns`, `conflicts`, `to_json`);
+- the documented source order (`FIELD_SOURCES`, earlier source wins) and the rule that a
+  conflict is kept and flagged, never silently resolved;
+- the drop list (`should_drop`: submission bookkeeping, free text, internal ids);
+- `from_payload`, which reads the QC payload (identity, verdict, instrument, fingerprint,
+  reads, files) for the `detected_from_reads` fields and layers archive fields on top.
+
+The pipeline writes a `metadata` section in every run report and puts the resolved
+`platform` on the run verdict, so `qc/cohorts.py` now groups by target gene, subfragment,
+anchored primers and platform.
+
+Not yet built: the ENA/BioSample adapters and the source-field-to-column mapping (the
+builder expects archive fields already under our column names); the raw payload store and
+its per-study hashes; the ENVO and ISO 3166 controlled vocabularies; the unified
+`unknown` versus `not applicable` encoding.
 
 ## Requirements
 
