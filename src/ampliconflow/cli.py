@@ -138,16 +138,48 @@ def config_show(cfg):
     show_default=True,
     help="Report primers detected in at least this share of reads",
 )
+@click.option(
+    "--method",
+    "s16_method",
+    type=click.Choice(["auto", "primer", "signature", "alignment"]),
+    default="auto",
+    show_default=True,
+    help="16S confirmation: auto uses primers when present, signature when trimmed",
+)
+@click.option("--gate/--no-gate", default=True, show_default=True, help="Run the pass/fail gate")
+@click.option("--min-16s-rate", type=float, default=0.5, show_default=True)
+@click.option(
+    "--phix-fail", type=float, default=0.01, show_default=True, help="PhiX rate that fails the gate"
+)
+@click.option(
+    "--adapter-warn", type=float, default=0.05, show_default=True, help="Adapter rate that warns"
+)
 @click.option("--json", "as_json", is_flag=True, default=False, help="Machine-readable output")
 @click.pass_obj
-def qc(cfg, fastq, max_reads, window, mismatches, error_rate, anchor_tolerance, min_rate, as_json):
-    """Check FASTQ files: primer detection, 16S content, subfragment, length."""
+def qc(
+    cfg,
+    fastq,
+    max_reads,
+    window,
+    mismatches,
+    error_rate,
+    anchor_tolerance,
+    min_rate,
+    s16_method,
+    gate,
+    min_16s_rate,
+    phix_fail,
+    adapter_warn,
+    as_json,
+):
+    """Check FASTQ files: primers, 16S identity, read metrics, subfragment, gate."""
     import json as jsonlib
     from dataclasses import asdict
 
     from . import qc as checkers
 
     items = []
+    failures = 0
     for path in fastq:
         primer_report = checkers.check_primers(
             path,
@@ -165,7 +197,34 @@ def qc(cfg, fastq, max_reads, window, mismatches, error_rate, anchor_tolerance, 
             error_rate=error_rate,
             anchor_tolerance=anchor_tolerance,
         )
-        items.append((primer_report, gene_report, checkers.verdict(gene_report)))
+        stats = checkers.read_stats(path, max_reads=max_reads)
+        signature = checkers.signature_report(path, max_reads=min(max_reads, 1000))
+        try:
+            call = checkers.identity_call(
+                primer_report=primer_report,
+                signature=signature,
+                method=s16_method,
+                min_rate=min_16s_rate,
+            )
+        except NotImplementedError as error:
+            raise click.ClickException(str(error)) from error
+        result = (
+            checkers.evaluate(
+                identity=call,
+                primer_report=primer_report,
+                read_stats=stats,
+                thresholds=checkers.Thresholds(
+                    min_16s_rate=min_16s_rate,
+                    phix_fail=phix_fail,
+                    adapter_warn=adapter_warn,
+                ),
+            )
+            if gate
+            else None
+        )
+        if result is not None and not result.passed:
+            failures += 1
+        items.append((primer_report, gene_report, stats, call, result))
 
     if as_json:
         payload = [
@@ -177,19 +236,36 @@ def qc(cfg, fastq, max_reads, window, mismatches, error_rate, anchor_tolerance, 
                 "anchor_tolerance": report.anchor_tolerance,
                 "primers": [asdict(stat) for stat in report.stats],
                 "contamination": report.contamination,
-                "verdict": verdict.model_dump(mode="json"),
+                "reads": asdict(stats),
+                "identity": asdict(call),
+                "gate": None
+                if result is None
+                else {
+                    "passed": result.passed,
+                    "checks": [asdict(check) for check in result.checks],
+                },
             }
-            for report, _, verdict in items
+            for report, _, stats, call, result in items
         ]
         click.echo(jsonlib.dumps(payload, indent=2))
+        if failures:
+            raise SystemExit(1)
         return
 
-    for report, gene_report, verdict in items:
+    for report, gene_report, stats, call, result in items:
         click.echo(report.path)
         click.echo(f"  reads examined   {report.reads_examined}")
-        signal = "yes" if verdict.passed else "no"
-        share = f"{gene_report.rate:.1%}"
-        click.echo(f"  16S signal       {signal} ({share} of reads carry an anchored 16S primer)")
+        click.echo(
+            f"  read length      median {stats.length_median:.0f} "
+            f"(p10 {stats.length_p10:.0f}, p90 {stats.length_p90:.0f}) "
+            f"min {stats.length_min} max {stats.length_max}"
+        )
+        if stats.q30_rate is not None:
+            click.echo(
+                f"  read quality     mean Q {stats.mean_quality:.1f}, Q30 {stats.q30_rate:.1%}"
+            )
+        click.echo(f"  GC / N           {stats.gc_rate:.1%} / {stats.n_rate:.2%}")
+        click.echo(f"  16S identity     {call.call} via {call.method} ({call.rate:.1%})")
         click.echo(f"  primer state     {report.primer_state}")
         if gene_report.subfragment:
             click.echo(f"  subfragment      {gene_report.subfragment}")
@@ -215,6 +291,13 @@ def qc(cfg, fastq, max_reads, window, mismatches, error_rate, anchor_tolerance, 
         if report.contamination:
             parts = ", ".join(f"{name} {rate:.2%}" for name, rate in report.contamination.items())
             click.echo(f"  contamination    {parts}")
+        if result is not None:
+            click.echo(f"  gate             {'PASS' if result.passed else 'FAIL'}")
+            for check in result.checks:
+                click.echo(f"    {check.status:<4} {check.name}: {check.detail}")
+
+    if failures:
+        raise SystemExit(1)
 
 
 @main.command()

@@ -163,16 +163,23 @@ def _patterns(
 
 
 class PatternIndex:
-    """Anchor index over patterns, for cheap candidate lookup per window."""
+    """Anchor index over patterns, for cheap candidate lookup per window.
+
+    Patterns are indexed by the first `k` bases of each anchor, and a candidate is
+    confirmed with an exact substring test on the full anchor. Anchors may be longer
+    than `k`, which happens whenever a primer is split into short blocks.
+    """
 
     def __init__(self, patterns: Sequence[_Pattern], k: int = DEFAULT_ANCHOR_MIN):
         self.k = k
-        self._by_anchor: dict[str, list[_Pattern]] = {}
+        self._by_prefix: dict[str, list[tuple[str, _Pattern]]] = {}
         self._unanchored: list[_Pattern] = []
         for pattern in patterns:
             if pattern.anchors:
                 for anchor, _ in pattern.anchors:
-                    self._by_anchor.setdefault(anchor, []).append(pattern)
+                    if len(anchor) < k:
+                        continue
+                    self._by_prefix.setdefault(anchor[:k], []).append((anchor, pattern))
             else:
                 self._unanchored.append(pattern)
 
@@ -180,10 +187,11 @@ class PatternIndex:
         seen: set[int] = set()
         found: list[_Pattern] = []
         for position in range(len(window) - self.k + 1):
-            for pattern in self._by_anchor.get(window[position : position + self.k], ()):
-                key = id(pattern)
-                if key not in seen:
-                    seen.add(key)
+            for anchor, pattern in self._by_prefix.get(window[position : position + self.k], ()):
+                if id(pattern) in seen:
+                    continue
+                if anchor in window:
+                    seen.add(id(pattern))
                     found.append(pattern)
         found.extend(pattern for pattern in self._unanchored if id(pattern) not in seen)
         return found
@@ -249,6 +257,8 @@ class PrimerHit:
 
 
 def _is_anchored(end: str, offset: int, length: int, fragment_length: int, tolerance: int) -> bool:
+    if end == "any":
+        return False
     if end == "5prime":
         return offset <= tolerance
     return (fragment_length - (offset + length)) <= tolerance
@@ -270,7 +280,12 @@ def scan_read(
     text = sequence.upper()
     hits: list[PrimerHit] = []
     for end in ends:
-        fragment = text[:window] if end == "5prime" else text[-window:]
+        if end == "5prime":
+            fragment = text[:window]
+        elif end == "3prime":
+            fragment = text[-window:]
+        else:  # "any": the whole sequence
+            fragment = text
         if not fragment:
             continue
         for pattern in index.candidates(fragment):
@@ -453,6 +468,28 @@ def check_fastq(
         stats=primer_stats,
         contamination=_contamination_frequencies(sampled) if contamination else {},
     )
+
+
+def find_motifs(
+    sequence: str,
+    motifs: Sequence[tuple[str, str]],
+    *,
+    max_mismatches: int = 1,
+    error_rate: float = DEFAULT_ERROR_RATE,
+) -> list[str]:
+    """Labels of motif sequences found anywhere in a sequence (not end-anchored).
+
+    Used for position-independent signatures, where a conserved 16S motif inside the
+    read is the evidence of interest.
+    """
+    motif_set = [Primer(name=label, seq=text) for label, text in motifs]
+    index = PatternIndex(_patterns(motif_set, max_mismatches, error_rate))
+    labels: list[str] = []
+    for hit in scan_read(sequence, index, ends=("any",)):
+        for variant in hit.variants:
+            if variant not in labels:
+                labels.append(variant)
+    return labels
 
 
 def scan_sequence(

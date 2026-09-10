@@ -10,8 +10,16 @@ Import surface:
 from __future__ import annotations
 
 from . import gene, primers, subfragment
+from .gate import Check, GateResult, Thresholds, evaluate
 from .gene import GeneReport, check_16s, verdict
 from .gene import check_fastq as check_16s_reads
+from .identity import (
+    IdentityCall,
+    SignatureReport,
+    conserved_motifs,
+    identity_call,
+    signature_report,
+)
 from .primer_data import Primer
 from .primer_data import primers as primer_set
 from .primers import (
@@ -24,6 +32,7 @@ from .primers import (
     scan_sequence,
 )
 from .primers import check_fastq as check_primers
+from .reads import ReadStats, read_stats
 from .subfragment import (
     EXPECTED_AMPLICON,
     V_REGIONS,
@@ -37,24 +46,35 @@ __all__ = [
     "EXPECTED_AMPLICON",
     "V_REGIONS",
     "GeneReport",
+    "IdentityCall",
+    "Check",
+    "GateResult",
     "Primer",
     "PrimerHit",
     "PrimerReport",
     "PrimerStat",
+    "ReadStats",
+    "SignatureReport",
+    "Thresholds",
     "amplicon_length_ok",
     "check_16s",
     "check_16s_reads",
     "check_primers",
+    "conserved_motifs",
     "detect_primers",
+    "evaluate",
     "expected_amplicon",
     "gene",
     "identify_subfragment",
+    "identity_call",
     "mismatch_budget",
     "primer_position",
     "primer_set",
     "primers",
+    "read_stats",
     "reverse_complement",
     "scan_sequence",
+    "signature_report",
     "subfragment",
     "verdict",
 ]

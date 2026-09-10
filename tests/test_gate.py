@@ -1,0 +1,94 @@
+"""Tests for the QC gate (qc.gate)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ampliconflow.qc import gate, identity, reads
+from ampliconflow.qc import primers as primer_qc
+
+FWD_SITE = "AGAGTTTGATCCTGGCTCAG"
+CORE = "GACGAACGCTGGCGGCGTGCCTAATACATGCAAGTCGAACGAGAAAGCCCTTCGGGGTGAGTAAAGTGC"
+AMPLICON = FWD_SITE + CORE
+ADAPTER = primer_qc.ADAPTERS["TruSeq_Universal"]
+
+
+def write_fastq(path: Path, sequences: list[str]) -> Path:
+    payload = "".join(
+        f"@r{index}\n{sequence}\n+\n{'I' * len(sequence)}\n"
+        for index, sequence in enumerate(sequences, start=1)
+    )
+    path.write_text(payload)
+    return path
+
+
+def _checks(result: gate.GateResult) -> dict[str, gate.Check]:
+    return {check.name: check for check in result.checks}
+
+
+def test_gate_fails_on_phix(tmp_path: Path) -> None:
+    path = write_fastq(tmp_path / "phix.fastq", [primer_qc.PHIX_SEQUENCE] * 5)
+    primer_report = primer_qc.check_fastq(path)
+    call = identity.identity_call(primer_report=primer_report, method="primer")
+    result = gate.evaluate(
+        identity=call,
+        primer_report=primer_report,
+        read_stats=reads.read_stats(path),
+    )
+
+    assert _checks(result)["PhiX"].status == gate.FAIL
+    assert result.passed is False
+    # The same reads carry no 16S primer, so the identity check fails as well.
+    assert "PhiX" in {check.name for check in result.failed}
+    assert "16S identity" in {check.name for check in result.failed}
+
+
+def test_gate_warns_on_adapter_read_through(tmp_path: Path) -> None:
+    path = write_fastq(tmp_path / "adapter.fastq", [AMPLICON + ADAPTER] * 5)
+    primer_report = primer_qc.check_fastq(path)
+    call = identity.identity_call(primer_report=primer_report, method="primer")
+    result = gate.evaluate(
+        identity=call,
+        primer_report=primer_report,
+        read_stats=reads.read_stats(path),
+    )
+
+    assert _checks(result)["adapter read-through"].status == gate.WARN
+    assert result.passed is True
+
+
+def test_gate_warns_on_unknown_identity() -> None:
+    call = identity.IdentityCall(method="signature", call="unknown", rate=0.0, evidence=())
+    result = gate.evaluate(identity=call)
+
+    assert _checks(result)["16S identity"].status == gate.WARN
+    assert result.passed is True
+
+
+def test_gate_passes_a_clean_amplicon(tmp_path: Path) -> None:
+    path = write_fastq(tmp_path / "clean.fastq", [AMPLICON] * 5)
+    primer_report = primer_qc.check_fastq(path)
+    signature = identity.signature_report(path)
+    call = identity.identity_call(primer_report=primer_report, signature=signature, method="auto")
+    result = gate.evaluate(
+        identity=call,
+        primer_report=primer_report,
+        read_stats=reads.read_stats(path),
+        thresholds=gate.Thresholds(min_reads=1),
+    )
+
+    assert result.passed is True
+    assert result.failed == ()
+    assert _checks(result)["16S identity"].status == gate.PASS
+
+
+def test_low_read_count_and_quality_warn(tmp_path: Path) -> None:
+    path = write_fastq(tmp_path / "few.fastq", [AMPLICON])
+    stats = reads.read_stats(path)
+    call = identity.IdentityCall(method="primer", call="16S", rate=1.0, evidence=())
+
+    result = gate.evaluate(identity=call, read_stats=stats)
+
+    assert _checks(result)["reads sampled"].status == gate.WARN
+    assert _checks(result)["base quality"].status == gate.PASS
+    assert result.passed is True

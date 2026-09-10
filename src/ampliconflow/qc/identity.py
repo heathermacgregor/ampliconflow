@@ -1,0 +1,203 @@
+"""Primer-independent 16S evidence: the conserved-motif signature.
+
+Why this exists: the primer checker reports `primer_state = trimmed` on real libraries,
+and on those reads anchored primer evidence is absent, so a primer-only 16S call says
+"no" for data that is plainly 16S. This module supplies a second, independent signal.
+
+Methods, with the accuracy and cost tradeoff made explicit:
+
+- `primer`: anchored primer sites (`qc.primers`). Milliseconds, offline. Most specific
+  when reads still carry primers at their ends.
+- `signature`: count distinct conserved 16S motifs found anywhere in the read.
+  Milliseconds, offline, no reference file. Weaker than alignment, far stronger than
+  chance, because an exact (or one-mismatch) 16 to 20 nt conserved sequence occurring
+  at random is vanishingly unlikely. This is the default for trimmed libraries.
+- `alignment`: the accuracy tier, deliberately not implemented here. It would run
+  vsearch against a 16S reference (UDB): seconds to minutes per file, plus a reference
+  that has to exist on disk and be versioned. Selecting it raises a clear error rather
+  than pretending.
+
+`auto` (the default) uses primer evidence when primers are anchored and the signature
+otherwise, so the caller gets the best available signal without having to choose.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import dnaio
+
+from . import primers as primer_qc
+from .primer_data import primers as snapshot_primers
+
+DEFAULT_SIGNATURE_MAX_READS = 1_000
+DEFAULT_MIN_MOTIFS = 2
+DEFAULT_SIGNATURE_MISMATCHES = 1
+
+# Conserved 16S stretches in E. coli numbering. Motif sequences are taken from the
+# packaged probeBase snapshot: every primer whose position overlaps one of these
+# windows contributes its sequence, deduplicated.
+CONSERVED_WINDOWS: tuple[tuple[int, int], ...] = (
+    (338, 357),
+    (515, 536),
+    (787, 808),
+    (907, 926),
+    (968, 986),
+    (1100, 1110),
+    (1392, 1406),
+)
+
+METHODS = ("auto", "primer", "signature", "alignment")
+
+
+def _parse_position(position: str | None) -> tuple[int, int] | None:
+    if not position:
+        return None
+    parts = position.replace(" ", "").split("-")
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        return None
+    start, end = int(parts[0]), int(parts[1])
+    return (start, end) if start <= end else (end, start)
+
+
+def _overlaps_window(bounds: tuple[int, int], window: tuple[int, int]) -> bool:
+    return bounds[0] <= window[1] and window[0] <= bounds[1]
+
+
+def conserved_motifs() -> tuple[tuple[str, str], ...]:
+    """Conserved-region motifs as (label, IUPAC sequence), deduplicated by sequence."""
+    seen: dict[str, str] = {}
+    for primer in snapshot_primers():
+        bounds = _parse_position(primer.position)
+        if bounds is None:
+            continue
+        if not any(_overlaps_window(bounds, window) for window in CONSERVED_WINDOWS):
+            continue
+        label = f"{bounds[0]}-{bounds[1]}"
+        seen.setdefault(primer.seq.upper(), label)
+    return tuple(
+        (label, sequence) for sequence, label in sorted(seen.items(), key=lambda item: item[1])
+    )
+
+
+@dataclass(frozen=True)
+class SignatureReport:
+    """Per-file conserved-motif summary."""
+
+    path: str
+    reads_examined: int
+    reads_with_signature: int
+    rate: float
+    mean_motifs: float
+    min_motifs: int
+    max_mismatches: int
+
+    @property
+    def call(self) -> str:
+        if self.reads_examined == 0:
+            return "unknown"
+        return "16S" if self.rate >= 0.5 else "not_16S"
+
+
+def signature_report(
+    path: str | Path,
+    *,
+    max_reads: int = DEFAULT_SIGNATURE_MAX_READS,
+    min_motifs: int = DEFAULT_MIN_MOTIFS,
+    max_mismatches: int = DEFAULT_SIGNATURE_MISMATCHES,
+    motifs: tuple[tuple[str, str], ...] | None = None,
+) -> SignatureReport:
+    """Count reads carrying at least `min_motifs` distinct conserved 16S motifs."""
+    table = motifs if motifs is not None else conserved_motifs()
+    reads = 0
+    with_signature = 0
+    motif_total = 0
+
+    with dnaio.open(str(path)) as handle:
+        for record in handle:
+            if reads >= max_reads:
+                break
+            reads += 1
+            found = primer_qc.find_motifs(record.sequence, table, max_mismatches=max_mismatches)
+            motif_total += len(found)
+            if len(found) >= min_motifs:
+                with_signature += 1
+
+    return SignatureReport(
+        path=str(path),
+        reads_examined=reads,
+        reads_with_signature=with_signature,
+        rate=with_signature / reads if reads else 0.0,
+        mean_motifs=motif_total / reads if reads else 0.0,
+        min_motifs=min_motifs,
+        max_mismatches=max_mismatches,
+    )
+
+
+@dataclass(frozen=True)
+class IdentityCall:
+    """The 16S call, the method that produced it, and the reasons."""
+
+    method: str
+    call: str  # "16S", "not_16S" or "unknown"
+    rate: float
+    evidence: tuple[str, ...]
+
+
+def identity_call(
+    *,
+    primer_report: primer_qc.PrimerReport | None = None,
+    signature: SignatureReport | None = None,
+    method: str = "auto",
+    min_rate: float = 0.5,
+) -> IdentityCall:
+    """Decide whether the material is 16S, using the requested method."""
+    if method not in METHODS:
+        raise ValueError(f"unknown method {method!r}; expected one of {', '.join(METHODS)}")
+    if method == "alignment":
+        raise NotImplementedError(
+            "alignment-based 16S confirmation is not implemented yet: it needs a "
+            "versioned 16S reference (UDB) and a vsearch run per file (seconds to "
+            "minutes). Use 'signature' or 'auto' for now."
+        )
+
+    if method == "auto":
+        if primer_report is not None and primer_report.primer_state == "present":
+            method = "primer"
+        elif signature is not None:
+            method = "signature"
+        else:
+            method = "primer"
+
+    if method == "primer":
+        if primer_report is None:
+            raise ValueError("primer method needs a primer report")
+        rate = primer_report.anchored_rate
+        if primer_report.reads_examined == 0:
+            call = "unknown"
+        else:
+            call = "16S" if rate >= min_rate else "not_16S"
+        evidence = (
+            f"method=primer (state {primer_report.primer_state})",
+            f"anchored primer rate {rate:.1%} vs minimum {min_rate:.0%}",
+        )
+        if primer_report.primer_state == "trimmed":
+            evidence += (
+                "primers are absent from the read ends, so primer evidence cannot "
+                "confirm 16S here; use --16s-method signature for trimmed libraries",
+            )
+        return IdentityCall(method="primer", call=call, rate=rate, evidence=evidence)
+
+    if signature is None:
+        raise ValueError("signature method needs a signature report")
+    rate = signature.rate
+    call = signature.call if signature.reads_examined else "unknown"
+    evidence = (
+        f"method=signature ({len(conserved_motifs())} conserved motifs, "
+        f">= {signature.min_motifs} required)",
+        f"reads carrying the signature {signature.reads_with_signature}/"
+        f"{signature.reads_examined} ({rate:.1%})",
+        f"mean motifs per read {signature.mean_motifs:.1f}",
+    )
+    return IdentityCall(method="signature", call=call, rate=rate, evidence=evidence)

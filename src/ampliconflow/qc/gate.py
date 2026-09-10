@@ -1,0 +1,150 @@
+"""Pass/fail gate over the QC reports.
+
+Rates are data; a pipeline needs decisions. Every check reports a status and the
+number behind it, so a failure can be argued with instead of just obeyed. Statuses
+are `pass`, `warn` and `fail`; a run fails only when at least one check fails.
+
+Thresholds are explicit and overridable on the command line.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .identity import IdentityCall
+from .primers import PrimerReport
+from .reads import ReadStats
+
+PASS = "pass"
+WARN = "warn"
+FAIL = "fail"
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    """Gate thresholds, chosen to be sane defaults rather than universal truths."""
+
+    min_16s_rate: float = 0.5
+    min_reads: int = 100
+    phix_fail: float = 0.01
+    adapter_warn: float = 0.05
+    q30_warn: float = 0.80
+    n_rate_warn: float = 0.01
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    status: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class GateResult:
+    checks: tuple[Check, ...] = field(default_factory=tuple)
+
+    @property
+    def passed(self) -> bool:
+        return all(check.status != FAIL for check in self.checks)
+
+    @property
+    def failed(self) -> tuple[Check, ...]:
+        return tuple(check for check in self.checks if check.status == FAIL)
+
+    @property
+    def warned(self) -> tuple[Check, ...]:
+        return tuple(check for check in self.checks if check.status == WARN)
+
+
+def evaluate(
+    *,
+    identity: IdentityCall,
+    primer_report: PrimerReport | None = None,
+    read_stats: ReadStats | None = None,
+    thresholds: Thresholds | None = None,
+) -> GateResult:
+    """Run every check and collect the outcome."""
+    limits = thresholds or Thresholds()
+    checks: list[Check] = []
+
+    if read_stats is not None:
+        status = PASS if read_stats.reads_examined >= limits.min_reads else WARN
+        checks.append(
+            Check(
+                "reads sampled",
+                status,
+                f"{read_stats.reads_examined} reads (minimum {limits.min_reads})",
+            )
+        )
+        if read_stats.q30_rate is not None:
+            status = PASS if read_stats.q30_rate >= limits.q30_warn else WARN
+            checks.append(
+                Check(
+                    "base quality",
+                    status,
+                    f"Q30 {read_stats.q30_rate:.1%} (warn below {limits.q30_warn:.0%}), "
+                    f"mean Q {read_stats.mean_quality:.1f}",
+                )
+            )
+        status = PASS if read_stats.n_rate <= limits.n_rate_warn else WARN
+        checks.append(
+            Check(
+                "ambiguous bases",
+                status,
+                f"N {read_stats.n_rate:.2%} (warn above {limits.n_rate_warn:.0%})",
+            )
+        )
+
+    status = {PASS: PASS, FAIL: FAIL, WARN: WARN}.get(
+        {"16S": PASS, "not_16S": FAIL, "unknown": WARN}.get(identity.call, WARN),
+        WARN,
+    )
+    checks.append(
+        Check(
+            "16S identity",
+            status,
+            f"{identity.call} via {identity.method} ({identity.rate:.1%})",
+        )
+    )
+
+    if identity.method == "primer" and primer_report is not None:
+        state = primer_report.primer_state
+        checks.append(
+            Check(
+                "primer state",
+                PASS if state == "present" else WARN,
+                f"{state}"
+                + (
+                    "; trimmed reads cannot be confirmed by primer evidence"
+                    if state == "trimmed"
+                    else ""
+                ),
+            )
+        )
+
+    if primer_report is not None and primer_report.contamination:
+        phix = primer_report.contamination.get("PhiX", 0.0)
+        checks.append(
+            Check(
+                "PhiX",
+                FAIL if phix > limits.phix_fail else PASS,
+                f"{phix:.2%} (fails above {limits.phix_fail:.0%})",
+            )
+        )
+        worst_name = ""
+        worst_rate = 0.0
+        for name, rate in primer_report.contamination.items():
+            if name == "PhiX":
+                continue
+            if rate > worst_rate:
+                worst_name, worst_rate = name, rate
+        if worst_name:
+            checks.append(
+                Check(
+                    "adapter read-through",
+                    WARN if worst_rate > limits.adapter_warn else PASS,
+                    f"{worst_name} {worst_rate:.1%} (warn above {limits.adapter_warn:.0%})",
+                )
+            )
+
+    return GateResult(checks=tuple(checks))
