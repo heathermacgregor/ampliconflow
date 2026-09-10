@@ -36,6 +36,7 @@ from .primers import (
 )
 from .primers import check_fastq as check_primers
 from .reads import ReadStats, read_stats
+from .structure import StructureReport, structure_report
 from .subfragment import (
     EXPECTED_AMPLICON,
     V_REGIONS,
@@ -60,6 +61,7 @@ __all__ = [
     "PrimerStat",
     "ReadStats",
     "SignatureReport",
+    "StructureReport",
     "Thresholds",
     "amplicon_length_ok",
     "check_16s",
@@ -83,6 +85,7 @@ __all__ = [
     "reverse_complement",
     "scan_sequence",
     "signature_report",
+    "structure_report",
     "subfragment",
     "verdict",
 ]
