@@ -1,0 +1,82 @@
+"""Core data model. Everything downstream speaks these types."""
+
+from __future__ import annotations
+
+from datetime import date
+from enum import Enum
+
+from pydantic import BaseModel, Field
+
+
+class DataSource(str, Enum):
+    LOCAL = "local"
+    ENA = "ena"
+    SRA = "sra"
+
+
+class GeoSource(str, Enum):
+    METADATA = "metadata"
+    PUBLICATION = "publication"
+    NONE = "none"
+
+
+class TargetGene(str, Enum):
+    RRNA_16S = "16S"
+
+
+class LibraryLayout(str, Enum):
+    SINGLE = "single"
+    PAIRED = "paired"
+
+
+class Sample(BaseModel):
+    accession: str
+    study_accession: str
+    latitude: float | None = None
+    longitude: float | None = None
+    geo_source: GeoSource = GeoSource.NONE
+    environment: str | None = None
+    attributes: dict[str, str] = Field(default_factory=dict)
+
+
+class Run(BaseModel):
+    accession: str
+    sample_accession: str
+    layout: LibraryLayout = LibraryLayout.SINGLE
+    read_count: int | None = None
+    urls: list[str] = Field(default_factory=list)
+
+
+class Study(BaseModel):
+    accession: str
+    source: DataSource
+    title: str | None = None
+    platform: str | None = None
+    publication_ids: list[str] = Field(default_factory=list)
+    sample_count: int = 0
+
+
+class QcVerdict(BaseModel):
+    run_accession: str
+    target_gene: TargetGene | None = None
+    primers: list[str] = Field(default_factory=list)
+    subfragment: str | None = None
+    confidence: float = 0.0
+    passed: bool = False
+    evidence: list[str] = Field(default_factory=list)
+
+
+class SelectionSet(BaseModel):
+    query: dict = Field(default_factory=dict)
+    created_at: date
+    studies: list[Study] = Field(default_factory=list)
+    samples: list[Sample] = Field(default_factory=list)
+    verdicts: list[QcVerdict] = Field(default_factory=list)
+
+
+class RunManifest(BaseModel):
+    study_accession: str
+    stages: list[str] = Field(default_factory=list)
+    artifacts: dict[str, str] = Field(default_factory=dict)
+    tool_versions: dict[str, str] = Field(default_factory=dict)
+    exit_status: int = 0

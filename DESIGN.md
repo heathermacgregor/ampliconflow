@@ -1,0 +1,208 @@
+# ampliconflow - design (v1, for review)
+
+A pip-installable, end-to-end amplicon processing pipeline with a built-in
+discovery layer. 16S first, extensible to other markers later.
+
+CLI: `ampflow`.
+
+## 1. Purpose and scope
+
+ampliconflow does three things:
+
+1. **find** - query ENA/SRA (live, optionally cached) for studies/samples
+   matching a filter (gene, region, environment, geography, dates, platform,
+   minimum samples per study), then confirm the biological claims with the QC
+   checkers before a study enters a selection.
+2. **run** - ingest (local / ENA / SRA) and process a study or selection
+   end-to-end: QC labelling, denoise, cluster, taxonomy, feature table.
+3. **analyze** - optional downstream: alpha/beta diversity, ordination,
+   rarefaction, figures.
+
+Core is pure Python and pip-installable. Heavy engines (vsearch, DADA2/QIIME 2,
+cutadapt) are optional extras with runtime detection.
+
+## 2. Non-goals (for now)
+
+- Multi-user platform behaviour (accounts, queues, shared caches). Single-user
+  with multi-user-ready seams; a platform layer can wrap this later.
+- Markers other than 16S (architecture leaves room: ITS/18S/COI are just more
+  target genes + primers + subfragment rules).
+- Differential abundance (later opt-in; methods are question-dependent).
+- GUI. CLI + machine-readable artifacts only.
+
+## 3. Terminology
+
+- **BioProject** (NCBI, `PRJNA...`) = umbrella record for a project.
+- **Study** = the same entity at ENA (`PRJEB...`, `ERP...`) and SRA (`SRP...`);
+  cross-referenced 1:1 with BioProjects.
+- Hierarchy: project/study -> sample (`SAMEA`/`SAMN`) -> experiment -> run
+  (`ERR`/`SRR`/`DRR`). Runs hold reads.
+
+## 4. Architecture layers
+
+```
+cli            ampflow find | run | analyze | status | cache
+  |
+catalog        query parsing, metadata prefilter, selection sets
+sources        local | ena | sra  (one adapter interface)
+qc             gene checker | primer checker | subfragment checker
+enrich         publications | environment | geo-from-publication
+engines        vsearch | dada2/qiime2 | cutadapt  (optional extras)
+core           models, config, io, provenance, reporting
+downstream     diversity, ordination, plots   (optional extra)
+```
+
+Dependency rule: layers depend downward only. `engines` and `downstream` are
+optional at runtime; `core` never imports them.
+
+## 5. Data model (Pydantic v2)
+
+- `Study`: accession, source, title, publication_ids, sample_count, platform.
+- `Sample`: accession, study, lat/lon, geo_source (`metadata|publication|none`),
+  env fields, attributes.
+- `Run`: accession, sample, layout (single/paired), files/urls, read_count.
+- `Reads`: local paths or remote handles; format detected.
+- `TargetGene` (16S), `Primer` (name, seq, direction), `Subfragment` (V1..V9):
+  the three labels attached to every run.
+- `QcVerdict`: target_gene, primers, subfragment, confidence, evidence, pass.
+- `SelectionSet`: query, matched studies/samples with per-item verdicts,
+  provenance, created_at.
+- `RunManifest`: stages, cache keys, artifacts, tool versions, exit status.
+
+## 6. Sources (one interface, three adapters)
+
+- `LocalSource`: directory of FASTQ/FASTA + manifest/metadata TSV.
+- `ENASource`: ENA portal API by study/BioProject; filereport for runs.
+- `SRASource`: NCBI e-utils / SRA toolkit by `PRJNA`/`SRP`.
+
+All normalize to the same on-disk layout and `Study/Sample/Run` objects, so
+nothing downstream knows where data came from. Live queries by default;
+optional local cache (default on, `--no-cache` to bypass). Cache = mirror of
+fetched metadata, keyed by query + date; never a hidden source of truth.
+
+## 7. Catalog and query language
+
+Filters: `target_gene`, `region` (e.g. V4), `environment` (e.g. soil),
+`geo` (country | bounding box | within N km of a point), `years`,
+`platform` (e.g. illumina-miseq), `min_samples_per_study`, `layout`.
+
+Two-stage discovery:
+
+1. **Metadata prefilter** (cheap): candidate studies from ENA/SRA attributes.
+2. **QC confirmation**: sample a few reads per candidate run and run the
+   checkers to confirm gene/primers/region before inclusion.
+
+`geo_ok` policy makes tolerance explicit, e.g. `geo_ok: metadata|publication`
+or strict `metadata`. Nothing is silently dropped: every sample carries
+`geo_source` and every study carries a pass/fail reason.
+
+Output: a `SelectionSet` (JSON) that `ampflow run` consumes directly.
+
+## 8. QC checkers (kept from existing code, first-class)
+
+- 16S sequence checker: is this an rRNA 16S read/amplicon?
+- Primer checker: IUPAC-aware detection of fwd/rev primers (existing DB).
+- Subfragment checker: map primer pair -> V-region.
+
+Output per run: `target_gene`, `primers`, `subfragment` + confidence and
+evidence lines. This is the gate before any heavy step and the confirmation
+step inside `find`.
+
+## 9. Enrichment (opt-in flags)
+
+- `--with-publications`: paper metadata via PMC/EuropePMC (+ citation DB).
+- `--with-environment`: coordinates -> environmental covariates.
+- `--geo-from-publication`: text-mined lat/lon from papers, flagged as
+  `geo_source: publication`.
+
+All enrichment is non-fatal: missing coverage is recorded, never silent.
+
+## 10. Engines
+
+One interface, several backends; chosen by availability + config:
+
+- `cutadapt` (pip) - primer/quality trimming.
+- `vsearch` (external binary) - derep, clustering, tables, mapping.
+- `dada2` / `qiime2` (conda, optional) - denoise + taxonomy.
+
+Extras where pip allows (`ampflow[cutadapt]`); external tools are detected at
+runtime with actionable errors ("vsearch not found; install X or use --engine
+..."). Each engine reports its version into the run manifest.
+
+## 11. Pipeline
+
+Stages: `ingest -> qc -> trim -> denoise -> cluster -> taxonomy -> table ->
+report`. Each stage: typed inputs/outputs, a cache key, resume support
+(skip-if-complete, no destructive rerun flags), and provenance. `--dry-run`
+prints the plan. Every run writes a `RunManifest` + human report.
+
+## 12. Downstream (optional extra `ampflow[downstream]`)
+
+Alpha diversity (observed, Chao1, Shannon, Simpson) + rarefaction; beta
+diversity (Bray-Curtis, Jaccard, UniFrac when a tree exists) + PCoA; tidy
+TSV/parquet + static plots. Differential abundance deliberately deferred.
+
+## 13. CLI spec (v1)
+
+```
+ampflow find "<filter>"            # -> selection.json (+ table)
+ampflow run <selection|accession|path> [--source local|ena|sra]
+ampflow analyze <table>            # optional extra
+ampflow status <run-dir>
+ampflow cache [--refresh|--clear]
+```
+
+Global: `--root DIR` (state location), `--no-cache`, `--json`, `-v`.
+
+Example:
+
+```
+ampflow find --gene 16S --region V4 --env soil --geo USA \
+  --years 1990-2023 --platform illumina-miseq --min-samples 10
+ampflow find --geo-near 37.87,-122.27 --radius-km 50 --gene 16S
+```
+
+## 14. Config and state
+
+Single config object (`ampliconflow.toml` + env overrides + CLI flags).
+State root defaults to XDG (`~/.local/share/ampliconflow`) and is fully
+configurable. No hardcoded homes anywhere. Layout:
+
+```
+<root>/cache/       metadata + query caches
+<root>/refs/        primer DB, reference sequences/classifiers
+<root>/runs/        per-study run dirs (manifest, artifacts, logs)
+<root>/selections/  saved selection sets
+```
+
+## 15. Packaging and tooling
+
+`src/` layout, `pyproject.toml` (setuptools), ruff (lint + format), mypy,
+pytest, pre-commit, GitHub Actions CI (3.10-3.12). Console script
+`ampflow = ampliconflow.cli:main`. Extras: `dev`, `cutadapt`, `downstream`,
+`qiime2` (documented conda companion).
+
+## 16. Testing strategy
+
+- Unit: query parsing, geo policy, checkers on tiny fixture reads.
+- Integration: one tiny real study (PRJEB2206) end-to-end with mocked network.
+- Golden outputs for tables/reports; network calls recorded/replayed.
+- Lint + format + type checks gate every change.
+
+## 17. Milestones
+
+- **P0** scaffold: package, CLI shell, CI, tests wired (this commit).
+- **P1** local end-to-end + QC labels (no network).
+- **P2** `find` over ENA (metadata prefilter + QC confirmation) + cache.
+- **P3** SRA source.
+- **P4** enrichment: publications, environment, geo-from-publication.
+- **P5** downstream diversity (optional extra).
+- **P6** polish: docs, release, publish to PyPI/GitHub.
+
+## 18. Open questions
+
+1. License: MIT assumed (placeholder) - confirm lab preference.
+2. Distribution home: PyPI public, or lab-internal index first?
+3. Which environment grid sources are in scope for `--with-environment`?
+4. Do we keep a QIIME 2 dependency at all, or standardise on vsearch + DADA2
+   standalone for the denoise path on thar?

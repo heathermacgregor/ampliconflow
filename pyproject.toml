@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ampliconflow"
+version = "0.0.1"
+description = "End-to-end amplicon processing pipeline with a built-in study discovery layer"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "ampliconflow contributors" }]
+keywords = ["bioinformatics", "amplicon", "16S", "metagenomics", "ENA", "SRA"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Science/Research",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+  "Programming Language :: Python :: 3",
+]
+dependencies = [
+  "click>=8.1",
+  "pydantic>=2.5",
+  "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-cov", "ruff>=0.6", "mypy>=1.11", "pre-commit>=3.7"]
+cutadapt = ["cutadapt>=4"]
+downstream = ["pandas>=2.0", "numpy>=1.26", "matplotlib>=3.8"]
+# vsearch and qiime2 are external tools (binary / conda); detected at runtime.
+
+[project.scripts]
+ampflow = "ampliconflow.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src"]
+warn_unused_ignores = true
