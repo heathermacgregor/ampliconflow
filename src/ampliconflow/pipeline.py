@@ -2,7 +2,7 @@
 
 Stages, in order, for a local directory (no network):
 
-    discover -> qc -> trim
+    discover -> qc -> trim -> merge
 
 Each stage writes its artifacts under the output directory and records them in
 `manifest.json`. A stage whose artifacts already exist is skipped unless `force` is set,
@@ -43,6 +43,9 @@ from .qc import (
     gate as gate_module,
 )
 from .qc import (
+    merge as merge_module,
+)
+from .qc import (
     trim as trim_module,
 )
 from .sources.local import LocalBundle, RunFiles, discover
@@ -51,7 +54,8 @@ from .storage import formats
 MANIFEST_NAME = "manifest.json"
 QC_DIR = "qc"
 TRIM_DIR = "trimmed"
-STAGES = ("discover", "qc", "trim")
+MERGED_DIR = "merged"
+STAGES = ("discover", "qc", "trim", "merge")
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,8 @@ class RunOutcome:
     report_path: str
     trimmed_path: str | None
     trim_validation_passed: bool | None
+    merged_path: str | None
+    merge_rate: float | None
 
 
 @dataclass(frozen=True)
@@ -102,6 +108,8 @@ def _payload(
     trimmed_path: Path | None,
     trim_stats: trim_module.TrimStats | None,
     trim_validation: trim_module.TrimValidation | None,
+    merged_path: Path | None,
+    merge_stats: merge_module.MergeStats | None,
 ) -> dict[str, Any]:
     """Everything measured for one run, in one JSON document."""
     primary = files.files[0]
@@ -156,6 +164,12 @@ def _payload(
             "stats": asdict(trim_stats),
             "validation": None if trim_validation is None else asdict(trim_validation),
         },
+        "merge": None
+        if merge_stats is None
+        else {
+            "destination": str(merged_path),
+            "stats": asdict(merge_stats),
+        },
     }
 
 
@@ -165,6 +179,7 @@ def run_pipeline(
     *,
     max_reads: int = 2_000,
     do_trim: bool = True,
+    do_merge: bool = True,
     force: bool = False,
     method: str = "auto",
     thresholds: gate_module.Thresholds | None = None,
@@ -183,6 +198,7 @@ def run_pipeline(
     for files in bundle.run_files:
         report_path = out_dir / QC_DIR / f"{files.accession}.json"
         trimmed_path = out_dir / TRIM_DIR / f"{files.accession}.trimmed.fastq.gz"
+        merged_path = out_dir / MERGED_DIR / f"{files.accession}.merged.fastq.gz"
 
         trim_stats: trim_module.TrimStats | None = None
         trim_validation: trim_module.TrimValidation | None = None
@@ -191,6 +207,14 @@ def run_pipeline(
             trim_stats = trim_module.trim_file(files.files[0], trimmed_path, max_reads=max_reads)
             trim_validation = trim_module.validate_trimming(
                 files.files[0], trimmed_path, max_reads=max_reads
+            )
+
+        # Merging needs both mates; a single-end run is left alone.
+        merge_stats: merge_module.MergeStats | None = None
+        if do_merge and len(files.files) >= 2 and (force or not merged_path.exists()):
+            (out_dir / MERGED_DIR).mkdir(parents=True, exist_ok=True)
+            merge_stats = merge_module.merge_file(
+                files.files[0], files.files[1], merged_path, max_reads=max_reads
             )
 
         if force or not report_path.exists():
@@ -202,6 +226,8 @@ def run_pipeline(
                 trimmed_path=trimmed_path if trim_stats else None,
                 trim_stats=trim_stats,
                 trim_validation=trim_validation,
+                merged_path=merged_path if merge_stats else None,
+                merge_stats=merge_stats,
             )
             formats.write_json(report_path, payload)
         else:
@@ -215,6 +241,8 @@ def run_pipeline(
 
         trim_section = payload.get("trim") or {}
         validation = trim_section.get("validation") or {}
+        merge_section = payload.get("merge") or {}
+        merge_stats_payload = merge_section.get("stats") or {}
         outcomes.append(
             RunOutcome(
                 run_accession=files.accession,
@@ -232,11 +260,15 @@ def run_pipeline(
                 report_path=str(report_path),
                 trimmed_path=str(trimmed_path) if trimmed_path.exists() else None,
                 trim_validation_passed=validation.get("passed"),
+                merged_path=str(merged_path) if merged_path.exists() else None,
+                merge_rate=merge_stats_payload.get("merged_rate"),
             )
         )
 
     cohort = cohort_report(list(verdicts.values()))
     stages = ["discover", "qc"] + (["trim"] if do_trim else [])
+    if do_merge and any(len(files.files) >= 2 for files in bundle.run_files):
+        stages.append("merge")
     manifest = RunManifest(
         study_accession=bundle.study.accession,
         stages=stages,

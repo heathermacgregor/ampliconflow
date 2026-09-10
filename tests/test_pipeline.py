@@ -14,12 +14,22 @@ from ampliconflow.cli import main
 FIXTURES = Path(__file__).parent / "fixtures"
 MOCK = FIXTURES / "mock_DRR409460_r1_200.fastq.gz"
 CALEDNA = FIXTURES / "caledna_adapters_SRR13730750_r1_200.fastq.gz"
+PAIR_R1 = FIXTURES / "pair_16s_DRR751721_r1_200.fastq.gz"
+PAIR_R2 = FIXTURES / "pair_16s_DRR751721_r2_200.fastq.gz"
 
 
 def build_input(tmp_path: Path, fixture: Path = MOCK, name: str = "SRR111.fastq.gz") -> Path:
     root = tmp_path / "PRJNA999999"
     root.mkdir()
     shutil.copy(fixture, root / name)
+    return root
+
+
+def build_paired_input(tmp_path: Path, accession: str = "SRR222") -> Path:
+    root = tmp_path / "PRJNA999999"
+    root.mkdir()
+    shutil.copy(PAIR_R1, root / f"{accession}_1.fastq.gz")
+    shutil.copy(PAIR_R2, root / f"{accession}_2.fastq.gz")
     return root
 
 
@@ -72,6 +82,30 @@ def test_second_run_reuses_artifacts_unless_forced(tmp_path: Path) -> None:
 
     pipeline.run_pipeline(source, out, max_reads=200, force=True)
     assert report_path.read_bytes() != before  # recomputed, so the timestamp moved
+
+
+def test_paired_run_merges_mates_into_a_stage(tmp_path: Path) -> None:
+    source = build_paired_input(tmp_path)
+    result = pipeline.run_pipeline(source, tmp_path / "out", max_reads=100)
+
+    assert result.manifest.stages == ["discover", "qc", "trim", "merge"]
+    outcome = result.outcomes[0]
+    assert outcome.merged_path is not None
+    assert outcome.merge_rate is not None and outcome.merge_rate > 0.5
+    assert Path(outcome.merged_path).exists()
+
+    report = json.loads(Path(outcome.report_path).read_text())
+    assert report["merge"]["stats"]["merged"] > 0
+    assert report["merge"]["stats"]["pairs"] == 100
+
+
+def test_no_merge_leaves_a_paired_run_unmerged(tmp_path: Path) -> None:
+    source = build_paired_input(tmp_path)
+    result = pipeline.run_pipeline(source, tmp_path / "out", max_reads=100, do_merge=False)
+
+    assert "merge" not in result.manifest.stages
+    assert result.outcomes[0].merged_path is None
+    assert not (tmp_path / "out" / "merged").exists()
 
 
 def test_gate_failure_is_recorded_not_hidden(tmp_path: Path) -> None:

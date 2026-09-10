@@ -61,6 +61,13 @@ def find(cfg, query, **filters):
     "--max-reads", type=int, default=2000, show_default=True, help="Reads sampled per run"
 )
 @click.option("--trim/--no-trim", default=True, show_default=True)
+@click.option(
+    "--merge/--no-merge",
+    "merge_mates",
+    default=True,
+    show_default=True,
+    help="Merge paired runs into one read per pair",
+)
 @click.option("--force", is_flag=True, default=False, help="Re-run stages whose artifacts exist")
 @click.option(
     "--method",
@@ -83,6 +90,7 @@ def run(
     source,
     max_reads,
     trim,
+    merge_mates,
     force,
     s16_method,
     min_16s_rate,
@@ -103,6 +111,7 @@ def run(
         Path(out_dir),
         max_reads=max_reads,
         do_trim=trim,
+        do_merge=merge_mates,
         force=force,
         method=s16_method,
         thresholds=Thresholds(
@@ -112,13 +121,16 @@ def run(
     click.echo(f"study {result.manifest.study_accession}: {len(result.outcomes)} run(s)")
     for outcome in result.outcomes:
         state = "pass" if outcome.gate_passed else "FAIL"
-        trimmed = ""
+        extra = ""
         if outcome.trimmed_path:
-            trimmed = f"  trimmed={outcome.trimmed_path}"
+            extra += f"  trimmed={outcome.trimmed_path}"
+        if outcome.merged_path:
+            rate = "" if outcome.merge_rate is None else f" ({outcome.merge_rate:.0%} merged)"
+            extra += f"  merged={outcome.merged_path}{rate}"
         click.echo(
             f"  {outcome.run_accession:<16} {state:<4} {outcome.identity_call} via "
             f"{outcome.identity_method}, primers {outcome.primer_state}, "
-            f"reads {outcome.read_count}{trimmed}"
+            f"reads {outcome.read_count}{extra}"
         )
         if outcome.failed_checks:
             click.echo(f"    failed: {', '.join(outcome.failed_checks)}")

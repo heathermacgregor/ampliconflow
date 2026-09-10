@@ -41,6 +41,10 @@ Format follows Keep a Changelog; versioning follows SemVer.
   mate pair was flagged as concatenated in 86% to 100% of reads under the old rule because
   conserved-region primers match the middle of every 16S read; the pair now scores 0.0.
 
+- Local end-to-end (`ampflow run`) now covers a merge stage: when a run has two mates the
+  pair is merged into `merged/<accession>.merged.fastq.gz` and the merge stats join the run
+  report and manifest. `--no-merge` disables it, and a single-end run is left alone.
+
 ### Added (earlier)
 - P0 scaffold: package layout, CLI shell (`ampflow`), core models, config,
   source/QC/engine stubs, tests, CI.
