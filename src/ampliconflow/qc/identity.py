@@ -155,6 +155,7 @@ def identity_call(
     """Decide whether the material is 16S, using the requested method."""
     if method not in METHODS:
         raise ValueError(f"unknown method {method!r}; expected one of {', '.join(METHODS)}")
+    fallback: str | None = None
     if method == "alignment":
         raise NotImplementedError(
             "alignment-based 16S confirmation is not implemented yet: it needs a "
@@ -163,10 +164,15 @@ def identity_call(
         )
 
     if method == "auto":
-        if primer_report is not None and primer_report.primer_state == "present":
+        primer_rate = primer_report.anchored_rate if primer_report is not None else 0.0
+        if primer_report is not None and primer_rate >= min_rate:
             method = "primer"
         elif signature is not None:
             method = "signature"
+            fallback = (
+                f"auto chose the signature: anchored primer rate {primer_rate:.1%} "
+                f"is below the {min_rate:.0%} threshold"
+            )
         else:
             method = "primer"
 
@@ -200,4 +206,6 @@ def identity_call(
         f"{signature.reads_examined} ({rate:.1%})",
         f"mean motifs per read {signature.mean_motifs:.1f}",
     )
+    if fallback is not None:
+        evidence += (fallback,)
     return IdentityCall(method="signature", call=call, rate=rate, evidence=evidence)

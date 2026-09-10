@@ -79,6 +79,22 @@ def test_auto_uses_primers_when_present(tmp_path: Path) -> None:
     assert call.call == "16S"
 
 
+def test_auto_falls_back_to_the_signature_when_the_primer_rate_is_low(tmp_path: Path) -> None:
+    # One read in ten carries an anchored primer; all ten carry the conserved stretch.
+    trimmed = "T" * 30 + concrete("U515F") + "A" * 40
+    reads = [FWD_SITE + CORE] + [trimmed] * 9
+    path = write_fastq(tmp_path / "mixed.fastq", reads)
+
+    primer_report = primer_qc.check_fastq(path)
+    signature = identity.signature_report(path, min_motifs=1)
+    call = identity.identity_call(primer_report=primer_report, signature=signature, method="auto")
+
+    assert primer_report.anchored_rate < 0.5
+    assert call.method == "signature"
+    assert call.call == "16S"
+    assert any("auto chose the signature" in line for line in call.evidence)
+
+
 def test_random_reads_are_not_called_16s(tmp_path: Path) -> None:
     path = write_fastq(tmp_path / "noise.fastq", [RANDOM] * 5)
     signature = identity.signature_report(path, min_motifs=1)
