@@ -123,11 +123,13 @@ def payload_hash(payload: dict[str, Any] | str) -> str:
 
 @dataclass(frozen=True)
 class Provenance:
-    """Where a value came from."""
+    """Where a value came from: the source, when it was fetched, from which URL, and a
+    hash of the raw payload it was parsed from."""
 
     source: str
     retrieved_at: str | None = None
     payload_hash: str | None = None
+    source_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -149,12 +151,14 @@ class Field:
             "source": self.provenance.source,
             "retrieved_at": self.provenance.retrieved_at,
             "payload_hash": self.provenance.payload_hash,
+            "source_url": self.provenance.source_url,
             "alternates": [
                 {
                     "value": value,
                     "source": provenance.source,
                     "retrieved_at": provenance.retrieved_at,
                     "payload_hash": provenance.payload_hash,
+                    "source_url": provenance.source_url,
                 }
                 for value, provenance in self.alternates
             ],
@@ -183,11 +187,12 @@ class RunMetadata:
         source: str,
         retrieved_at: str | None = None,
         payload_hash: str | None = None,
+        source_url: str | None = None,
     ) -> None:
         """Add a value. None is ignored; a conflict is kept and ranked, not overwritten."""
         if value is None:
             return
-        new = Field(name, value, Provenance(source, retrieved_at, payload_hash))
+        new = Field(name, value, Provenance(source, retrieved_at, payload_hash, source_url))
         existing = self.fields.get(name)
         if existing is None:
             self.fields[name] = new
@@ -232,6 +237,7 @@ def from_payload(
     archive: dict[str, Any] | None = None,
     retrieved_at: str | None = None,
     archive_hash: str | None = None,
+    source_url: str | None = None,
 ) -> RunMetadata:
     """Build run metadata from a QC payload, then layer any archive fields on top.
 
@@ -264,5 +270,12 @@ def from_payload(
     metadata.add("library_layout", "paired" if len(files) >= 2 else "single", source=DETECTED)
 
     for name, value in map_archive_fields(archive or {}).items():
-        metadata.add(name, value, source=ARCHIVE, retrieved_at=retrieved_at, payload_hash=archive_hash)
+        metadata.add(
+            name,
+            value,
+            source=ARCHIVE,
+            retrieved_at=retrieved_at,
+            payload_hash=archive_hash,
+            source_url=source_url,
+        )
     return metadata

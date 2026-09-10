@@ -25,6 +25,20 @@ def test_add_keeps_provenance() -> None:
     assert run.conflicts == ()
 
 
+def test_provenance_carries_the_source_url() -> None:
+    run = metadata.RunMetadata("R1")
+    run.add(
+        "platform",
+        "MiSeq",
+        source=metadata.ARCHIVE,
+        source_url="https://www.ebi.ac.uk/ena/browser/api/xml/ERR1",
+    )
+
+    item = run.fields["platform"]
+    assert item.provenance.source_url == "https://www.ebi.ac.uk/ena/browser/api/xml/ERR1"
+    assert item.to_json()["source_url"] == "https://www.ebi.ac.uk/ena/browser/api/xml/ERR1"
+
+
 def test_none_is_ignored() -> None:
     run = metadata.RunMetadata("R1")
     run.add("platform", None, source=metadata.DETECTED)
