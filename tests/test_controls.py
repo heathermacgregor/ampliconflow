@@ -20,6 +20,8 @@ CALEDNA = FIXTURES / "caledna_adapters_SRR13730750_r1_200.fastq.gz"
 # Synthetic controls (tools/make_controls.py): constructed ground truth, labelled synthetic.
 PHIX_SPIKE = FIXTURES / "mock_DRR409460_r1_200_phix2.fastq.gz"
 LOWQ = FIXTURES / "mock_DRR409460_r1_200_lowq.fastq.gz"
+# True negative control: a real 18S amplicon library, which must not read as 16S.
+NON16S = FIXTURES / "non16s_18s_DRR014055_200.fastq.gz"
 
 
 def _call_for(path: Path) -> identity.IdentityCall:
@@ -98,6 +100,20 @@ def test_degraded_quality_control_warns_but_keeps_identity() -> None:
     assert call.call == "16S"
     assert result.passed is True
     assert "base quality" in {check.name for check in result.warned}
+
+
+def test_18s_library_is_a_true_negative_control() -> None:
+    """Negative control for identity: a real 18S amplicon run scores below the 16S
+    signature and fails the gate. It is the counterpart to the mock, and it replaces the
+    `test_non16s` file, which scored 75.8% and so was never a valid negative."""
+    primer_report = primer_qc.check_fastq(NON16S, max_reads=200)
+    call = _call_for(NON16S)
+    stats = reads.read_stats(NON16S, max_reads=200)
+    result = gate.evaluate(identity=call, primer_report=primer_report, read_stats=stats)
+
+    assert call.call == "not_16S"
+    assert result.passed is False
+    assert "16S identity" in {check.name for check in result.failed}
 
 
 def test_rewritten_headers_leave_the_instrument_unknown() -> None:

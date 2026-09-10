@@ -24,7 +24,9 @@ Format follows Keep a Changelog; versioning follows SemVer.
   workstream recorded in `docs/metadata-plan.md`. Two synthetic controls (a 2% PhiX
   spike and a degraded-quality copy of the mock), built reproducibly by
   `tools/make_controls.py` and labelled synthetic, close the operations the archive
-  cannot supply at fixture size.
+  cannot supply at fixture size. A real 18S amplicon run (`DRR014055`) is the true
+  non-16S negative control, replacing the `test_non16s` file that scored 75.8% and was
+  never valid.
 
 ### Changed
 - `q30_warn` gate default lowered from 0.80 to 0.70 on control evidence.
