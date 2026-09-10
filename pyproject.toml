@@ -21,10 +21,13 @@ dependencies = [
   "click>=8.1",
   "pydantic>=2.5",
   "httpx>=0.27",
+  "tenacity>=9.0",
+  "dnaio>=1.2",
+  "pycountry>=24.6",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-cov", "ruff>=0.6", "mypy>=1.11", "pre-commit>=3.7"]
+dev = ["pytest>=8", "pytest-cov", "pytest-socket>=0.7", "hypothesis>=6.100", "respx>=0.21", "ruff>=0.6", "mypy>=1.11", "pre-commit>=3.7"]
 cutadapt = ["cutadapt>=4"]
 downstream = ["pandas>=2.0", "numpy>=1.26", "matplotlib>=3.8"]
 # vsearch and qiime2 are external tools (binary / conda); detected at runtime.
@@ -47,7 +50,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-ra -q --disable-socket"
 
 [tool.mypy]
 python_version = "3.10"
