@@ -102,6 +102,33 @@ def config_show(cfg):
     click.echo(f"cache_ttl_days: {cfg.cache_ttl_days}")
 
 
+@main.command()
+@click.argument("h5ad", type=click.Path(exists=True, path_type=str))
+@click.option("--dataset-id", required=True, help="Dataset identifier, e.g. PRJNA851447")
+@click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))
+@click.option("--title", default=None)
+@click.option("--license", "license_id", default="CC-BY-4.0", show_default=True)
+@click.option("--citation", default="")
+@click.pass_obj
+def publish(cfg, h5ad, dataset_id, out_dir, title, license_id, citation):
+    """Convert an h5ad into the web release layout (contract v0.1)."""
+    from .publish import write_release
+
+    manifest = write_release(
+        Path(h5ad),
+        Path(out_dir),
+        dataset_id=dataset_id,
+        title=title,
+        license_id=license_id,
+        citation=citation,
+    )
+    counts = manifest["counts"]
+    click.echo(
+        f"wrote {out_dir}: samples={counts['samples']} runs={counts['runs']} "
+        f"features={counts['features']} reads={counts['reads']}"
+    )
+
+
 @main.group()
 def refs():
     """Reference data: probeBase primer snapshots."""
