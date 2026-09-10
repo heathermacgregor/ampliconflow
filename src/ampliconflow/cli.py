@@ -180,6 +180,7 @@ def qc(
 
     items = []
     failures = 0
+    verdicts = []
     for path in fastq:
         primer_report = checkers.check_primers(
             path,
@@ -198,6 +199,7 @@ def qc(
             anchor_tolerance=anchor_tolerance,
         )
         stats = checkers.read_stats(path, max_reads=max_reads)
+        verdicts.append(checkers.verdict(gene_report))
         signature = checkers.signature_report(path, max_reads=min(max_reads, 1000))
         instrument = checkers.infer_instrument(path, max_reads=min(max_reads, 500))
         chem = checkers.read_fingerprint(path, max_reads=min(max_reads, 1000))
@@ -313,6 +315,12 @@ def qc(
             click.echo(f"  gate             {'PASS' if result.passed else 'FAIL'}")
             for check in result.checks:
                 click.echo(f"    {check.status:<4} {check.name}: {check.detail}")
+
+    if len(verdicts) > 1:
+        cohort = checkers.cohort_report(verdicts)
+        click.echo("method cohorts")
+        for line in checkers.evidence_lines(cohort):
+            click.echo(f"  {line}")
 
     if failures:
         raise SystemExit(1)

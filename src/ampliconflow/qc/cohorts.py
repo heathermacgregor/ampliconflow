@@ -1,0 +1,133 @@
+"""Method cohorts: never average across different methods.
+
+A study can mix methods. Some runs may be V3-V4 with one primer pair and some V4 with
+another; part of a project may be 16S and another part 18S; instruments and library
+preparations can differ between runs in the same BioProject. Our verdicts are per run,
+which means a study is a container of runs whose methods may differ, and treating it as
+one unit would compare unlike things.
+
+This module groups runs by method signature and reports the mixture, so later steps can
+analyse within one group, restrict to a shared group, or refuse to proceed. The public
+consequences are: a filter matches runs, not studies; a study whose runs differ is
+reported as mixed with the split; and downstream comparisons default to within-group.
+
+The key is built from what we can detect today: target gene, subfragment and the primer
+names that were actually anchored. Platform, instrument chemistry and library preparation
+join the key once the metadata layer carries them per run (docs/metadata-plan.md).
+
+Origin: new. The legacy pipeline assumed one method per project.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from ..models import QcVerdict
+
+DEFAULT_MIN_SHARE = 0.10
+
+
+@dataclass(frozen=True)
+class MethodKey:
+    """What makes two runs comparable."""
+
+    target_gene: str
+    subfragment: str | None
+    primers: tuple[str, ...]
+
+    @property
+    def label(self) -> str:
+        gene = self.target_gene or "unknown"
+        region = self.subfragment or "region unknown"
+        primer_text = ", ".join(self.primers) if self.primers else "no primers detected"
+        return f"{gene} {region} [{primer_text}]"
+
+
+def method_key(verdict: QcVerdict) -> MethodKey:
+    """Method signature for one run verdict."""
+    gene = verdict.target_gene.value if verdict.target_gene else "unknown"
+    return MethodKey(
+        target_gene=gene,
+        subfragment=verdict.subfragment,
+        primers=tuple(sorted(verdict.primers)),
+    )
+
+
+def group_by_method(
+    verdicts: Iterable[QcVerdict],
+) -> dict[MethodKey, tuple[str, ...]]:
+    """Runs grouped by method signature, in first-seen order."""
+    groups: dict[MethodKey, list[str]] = defaultdict(list)
+    for verdict in verdicts:
+        groups[method_key(verdict)].append(verdict.run_accession)
+    return {key: tuple(runs) for key, runs in groups.items()}
+
+
+@dataclass(frozen=True)
+class CohortReport:
+    """The method composition of a study or selection."""
+
+    groups: dict[MethodKey, tuple[str, ...]]
+    total_runs: int
+
+    @property
+    def mixed(self) -> bool:
+        return len(self.groups) > 1
+
+    @property
+    def dominant(self) -> MethodKey | None:
+        if not self.groups:
+            return None
+        return max(self.groups.items(), key=lambda item: len(item[1]))[0]
+
+    def shares(self) -> dict[str, float]:
+        if not self.total_runs:
+            return {}
+        return {key.label: len(runs) / self.total_runs for key, runs in self.groups.items()}
+
+    def uncomparable_runs(self, *, min_share: float = DEFAULT_MIN_SHARE) -> tuple[str, ...]:
+        """Runs in groups too small to compare against the dominant group.
+
+        These are the runs a study-level comparison would silently distort, so they are
+        named rather than dropped.
+        """
+        if not self.mixed or not self.total_runs:
+            return ()
+        dominant = self.dominant
+        small: list[str] = []
+        for key, runs in self.groups.items():
+            if key == dominant:
+                continue
+            if len(runs) / self.total_runs < min_share:
+                small.extend(runs)
+        return tuple(small)
+
+
+def cohort_report(verdicts: Iterable[QcVerdict]) -> CohortReport:
+    """Summarise the method composition of a set of run verdicts."""
+    groups = group_by_method(verdicts)
+    total = sum(len(runs) for runs in groups.values())
+    return CohortReport(groups=groups, total_runs=total)
+
+
+def evidence_lines(
+    report: CohortReport, *, min_share: float = DEFAULT_MIN_SHARE
+) -> tuple[str, ...]:
+    """Human-readable summary of the composition, for verdicts and reports."""
+    if not report.total_runs:
+        return ("no runs to group",)
+    lines = [
+        f"{report.total_runs} runs in {len(report.groups)} method group(s)"
+        + ("; methods differ, do not aggregate" if report.mixed else ""),
+    ]
+    for label, share in sorted(report.shares().items(), key=lambda item: -item[1]):
+        lines.append(f"{share:.0%} {label}")
+    uncomparable = report.uncomparable_runs(min_share=min_share)
+    if uncomparable:
+        lines.append(
+            f"{len(uncomparable)} run(s) sit in groups below {min_share:.0%} of the study "
+            f"and cannot be compared directly: {', '.join(uncomparable[:5])}"
+        )
+    return tuple(lines)

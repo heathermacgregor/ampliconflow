@@ -1,0 +1,78 @@
+# Metadata plan (workstream, not built yet)
+
+Records the requirements Rue set on 2026-09-09 and 2026-09-10, so the metadata layer is
+built once, correctly. Nothing here is implemented except where stated.
+
+## Requirements
+
+- **Provenance for every field.** Date fetched, source URL, and the raw payload kept
+  before any parsing, so the original is recoverable after our transformation.
+- **One consistent column naming schema** across sources: ENA, BioSample, ENVO,
+  publications, and anything added later.
+- **Drop useless information** from the final product rather than carrying it along.
+- **Library preparation recorded as data**: strategy, source, layout, selection, adapters,
+  primers, indexes or barcodes. It is a property of the material, not a container
+  (DESIGN section 3).
+- **Method is per run, never a study-level assumption** (see below).
+
+## Mixed-method studies
+
+A study is a container of runs, and its runs may not share a method. Some runs may be
+V3-V4 with one primer pair and others V4 with another; a project may mix 16S and 18S, or
+mix platforms and library preparations.
+
+Policy:
+
+- Method is a **per-run property**. Nothing downstream may assume uniformity.
+- Runs are grouped into **cohorts** by method signature. `qc/cohorts.py` implements the
+  part we can detect today: target gene, subfragment, and the primers that were actually
+  anchored. Platform, instrument chemistry and library prep join the key once this layer
+  carries them per run.
+- **Comparisons default to within-cohort.** Aggregating across cohorts is a decision, not
+  a default.
+- **Filters match runs, not studies.** A study where only part of the runs match is
+  reported with its split, for example "34 of 44 runs are V4, 10 are V3-V4", rather than
+  a study-level yes.
+- Runs in cohorts below the comparability share (10% by default) are **named, not silently
+  dropped**, so a downstream comparison cannot quietly distort results.
+- For a mixed study the options are: analyse per cohort; restrict to the dominant cohort;
+  restrict to the region shared by all cohorts; or exclude the study. Whichever is chosen
+  is recorded in the run manifest.
+
+## Method signature fields (planned)
+
+Per run, each field carries **value, source, retrieved_at and payload hash**:
+
+| field | sources, in order of preference |
+|---|---|
+| target gene, V-region, primer names and sequences | detected from reads, then publication, then archive metadata |
+| instrument platform and model | archive metadata, cross-checked against header inference (local files only) and chemistry fingerprint |
+| library strategy, layout, source, selection | archive metadata |
+| extraction kit, PCR conditions | publication text (protocol extractor), then metadata |
+| read length, layout | detected from reads, then metadata |
+
+Conflict policy: **keep every value, resolve with the documented order above, and flag the
+conflict** in the report rather than silently choosing. The mock control is the worked
+example: archive metadata says MiSeq while the chemistry fingerprint reads two-channel
+SBS, so the disagreement is surfaced instead of hidden behind one value.
+
+## Column naming schema (draft)
+
+- `snake_case`, no source-specific prefixes, units in the name where a unit applies
+  (`depth_cm`, `temperature_c`).
+- Controlled vocabularies where they exist: ENVO for environment, ISO 3166 for country.
+- One column per concept across sources, with the source recorded per field rather than
+  per column.
+- **Drop list:** free-text remarks, contributor and submission bookkeeping, internal
+  laboratory identifiers, empty or always-null columns, and duplicated aliases.
+- **Retained after parsing:** the raw payload (per study, hashed) and the mapping from
+  source field to our column, so any later question can be traced back.
+
+## Open questions
+
+- Raw payload per run or per study? Per study is far smaller; per run is more precise.
+  Current lean: per study, plus per-run hashes.
+- How to encode "unknown" versus "not applicable" without turning both into null.
+- Whether the comparability share should be 10% or a fixed minimum run count.
+- Whether a `Library` entity is ever needed, or library prep stays as run attributes
+  (current choice: attributes).
