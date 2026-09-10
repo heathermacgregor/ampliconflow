@@ -103,6 +103,80 @@ def config_show(cfg):
 
 
 @main.command()
+@click.argument("fastq", nargs=-1, required=True, type=click.Path(exists=True, path_type=str))
+@click.option(
+    "--max-reads", type=int, default=10000, show_default=True, help="Reads to sample per file"
+)
+@click.option(
+    "--window", type=int, default=100, show_default=True, help="Bases searched at each read end"
+)
+@click.option(
+    "--mismatches", type=int, default=2, show_default=True, help="Allowed substitutions per primer"
+)
+@click.option(
+    "--min-rate",
+    type=float,
+    default=0.5,
+    show_default=True,
+    help="Report primers detected in at least this share of reads",
+)
+@click.option("--json", "as_json", is_flag=True, default=False, help="Machine-readable output")
+@click.pass_obj
+def qc(cfg, fastq, max_reads, window, mismatches, min_rate, as_json):
+    """Check FASTQ files: primer detection, 16S content, subfragment."""
+    import json as jsonlib
+    from dataclasses import asdict
+
+    from . import qc as checkers
+
+    items = []
+    for path in fastq:
+        primer_report = checkers.check_primers(
+            path, max_reads=max_reads, window=window, max_mismatches=mismatches
+        )
+        gene_report = checkers.check_16s_reads(
+            path, max_reads=min(max_reads, 1000), window=window, max_mismatches=mismatches
+        )
+        items.append((primer_report, gene_report, checkers.verdict(gene_report)))
+
+    if as_json:
+        payload = [
+            {
+                "path": report.path,
+                "reads_examined": report.reads_examined,
+                "window": report.window,
+                "max_mismatches": report.max_mismatches,
+                "primers": [asdict(stat) for stat in report.stats],
+                "contamination": report.contamination,
+                "verdict": verdict.model_dump(mode="json"),
+            }
+            for report, _, verdict in items
+        ]
+        click.echo(jsonlib.dumps(payload, indent=2))
+        return
+
+    for report, gene_report, verdict in items:
+        click.echo(report.path)
+        click.echo(f"  reads examined   {report.reads_examined}")
+        signal = "yes" if verdict.passed else "no"
+        share = f"{gene_report.rate:.1%}"
+        click.echo(f"  16S signal       {signal} ({share} of reads carry a known 16S primer)")
+        if verdict.subfragment:
+            click.echo(f"  subfragment      {verdict.subfragment}")
+        detected = report.detected(min_rate)
+        if detected:
+            click.echo("  primers")
+            for stat in detected[:10]:
+                click.echo(
+                    f"    {stat.name:<14} {stat.direction:<16} {stat.rate:>6.1%}"
+                    f"  mismatches {stat.mean_mismatches:.2f}"
+                )
+        if report.contamination:
+            parts = ", ".join(f"{name} {rate:.2%}" for name, rate in report.contamination.items())
+            click.echo(f"  contamination    {parts}")
+
+
+@main.command()
 @click.argument("h5ad", type=click.Path(exists=True, path_type=str))
 @click.option("--dataset-id", required=True, help="Dataset identifier, e.g. PRJNA851447")
 @click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))

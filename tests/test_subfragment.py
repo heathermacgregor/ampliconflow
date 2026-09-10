@@ -1,0 +1,46 @@
+"""Tests for the subfragment checker (qc.subfragment)."""
+
+from __future__ import annotations
+
+from ampliconflow.qc import subfragment
+
+
+def test_primer_position_prefers_the_snapshot() -> None:
+    # 806R is in the packaged probeBase snapshot at 787-808.
+    assert subfragment.primer_position("806R") == (787, 808)
+
+
+def test_primer_position_falls_back_for_common_primers() -> None:
+    assert subfragment.primer_position("515F") == (515, 534)
+    assert subfragment.primer_position("341F") == (341, 357)
+    assert subfragment.primer_position("not-a-primer") is None
+
+
+def test_identify_subfragment_for_common_pairs() -> None:
+    assert subfragment.identify_subfragment(["515F", "806R"]) == "V4"
+    assert subfragment.identify_subfragment(["341F", "806R"]) == "V3-V4"
+    assert subfragment.identify_subfragment(["27F", "338R"]) == "V1-V2"
+
+
+def test_identify_subfragment_collapses_wide_spans() -> None:
+    # 27F to 806R covers V1 through V4; the label is the conventional range.
+    assert subfragment.identify_subfragment(["27F", "806R"]) == "V1-V4"
+
+
+def test_identify_subfragment_needs_two_known_primers() -> None:
+    assert subfragment.identify_subfragment(["27F"]) is None
+    assert subfragment.identify_subfragment([]) is None
+    assert subfragment.identify_subfragment(["not-a-primer", "also-not"]) is None
+
+
+def test_region_for_positions_and_expected_lengths() -> None:
+    assert subfragment.region_for_positions(576, 682) == ("V4",)
+    assert subfragment.expected_amplicon("V4") == (250, 350)
+    assert subfragment.amplicon_length_ok("V4", 300) is True
+    assert subfragment.amplicon_length_ok("V4", 1000) is False
+    assert subfragment.amplicon_length_ok("unknown-region", 300) is False
+
+
+def test_full_length_check() -> None:
+    assert subfragment.is_full_length(1500) is True
+    assert subfragment.is_full_length(300) is False

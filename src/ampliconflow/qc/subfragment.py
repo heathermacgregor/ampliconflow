@@ -1,8 +1,143 @@
-"""Subfragment checker: map a primer pair to a 16S V-region."""
+"""Subfragment checker: map a primer pair to a 16S V-region.
+
+Origin: workflow_16s/src/workflow_16s/infer/infer_region.py (V_REGIONS, PRIMERS,
+EXPECTED_AMP) and upstream/sequences/analysis.py :: PrimerFinder.infer_region_from_primer_pairs
+@ de25d93 (read-only).
+
+Adopted:
+- E. coli coordinate table for V1 to V9.
+- Expected amplicon length ranges per region, used for cross-validation.
+- The fallback coordinate table for widely used primers that our probeBase snapshot
+  does not carry (515F, 341F, 338R, 1064R, B969F, BA1406R).
+
+Adapted:
+- Coordinates resolve from our primer snapshot first (the probeBase `pos` field),
+  falling back to the table above.
+- Region assignment is interval containment over E. coli coordinates, instead of the
+  legacy pair-index lookup against a separate region map.
+
+Dropped:
+- The three other copies of the region table found in the tree, and the
+  vsearch-alignment inference path (an engine can add it later as confirmation).
+"""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 
-def identify_subfragment(primers: list[str]) -> str | None:  # pragma: no cover - P1
-    """Return the subfragment (e.g. V4) implied by a primer pair."""
-    raise NotImplementedError("port subfragment mapping in P1")
+from .primer_data import get as get_primer
+
+# E. coli 16S coordinates (SILVA preserves the E. coli numbering via the ARB alignment).
+V_REGIONS: dict[str, tuple[int, int]] = {
+    "V1": (69, 99),
+    "V2": (137, 242),
+    "V3": (433, 497),
+    "V4": (576, 682),
+    "V5": (822, 879),
+    "V6": (986, 1043),
+    "V7": (1117, 1173),
+    "V8": (1243, 1294),
+    "V9": (1435, 1465),
+}
+
+FULL_16S = (8, 1542)
+
+# Adopted from infer_region.PRIMERS; used only when the snapshot lacks the name.
+FALLBACK_POSITIONS: dict[str, tuple[int, int]] = {
+    "27F": (8, 27),
+    "338R": (338, 357),
+    "341F": (341, 357),
+    "515F": (515, 534),
+    "784F": (784, 802),
+    "806R": (786, 806),
+    "1064R": (1064, 1083),
+    "B969F": (969, 985),
+    "BA1406R": (1406, 1422),
+}
+
+# Expected amplicon length per region label (adopted from infer_region.EXPECTED_AMP).
+EXPECTED_AMPLICON: dict[str, tuple[int, int]] = {
+    "V1-V2": (300, 400),
+    "V3": (150, 200),
+    "V3-V4": (400, 500),
+    "V4": (250, 350),
+    "V5-V6": (250, 350),
+    "V6-V8": (400, 500),
+    "V9": (100, 150),
+}
+
+DEFAULT_TOLERANCE = 25
+
+
+def primer_position(name: str) -> tuple[int, int] | None:
+    """E. coli coordinates for a primer name, snapshot first, table second."""
+    primer = get_primer(name)
+    if primer is not None and primer.position:
+        bounds = _parse_position(primer.position)
+        if bounds is not None:
+            return bounds
+    return FALLBACK_POSITIONS.get(name.strip().upper())
+
+
+def _parse_position(position: str) -> tuple[int, int] | None:
+    """Parse a probeBase position string such as '521-540'."""
+    parts = position.replace(" ", "").split("-")
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        return None
+    start, end = int(parts[0]), int(parts[1])
+    return (start, end) if start <= end else (end, start)
+
+
+def region_for_positions(start: int, end: int, *, tolerance: int = 0) -> tuple[str, ...]:
+    """Regions fully contained in the given E. coli interval."""
+    low, high = (start, end) if start <= end else (end, start)
+    return tuple(
+        name
+        for name, (region_start, region_end) in V_REGIONS.items()
+        if region_start >= low - tolerance and region_end <= high + tolerance
+    )
+
+
+def identify_subfragment(
+    primers: Sequence[str],
+    *,
+    tolerance: int = DEFAULT_TOLERANCE,
+) -> str | None:
+    """V-region label implied by a primer pair, for example 'V4' or 'V3-V4'.
+
+    Returns None when fewer than two primers resolve to coordinates, or when the
+    spanned interval covers no defined V-region.
+    """
+    resolved = [bounds for bounds in (primer_position(name) for name in primers) if bounds]
+    if len(resolved) < 2:
+        return None
+    start = min(bounds[0] for bounds in resolved)
+    end = max(bounds[1] for bounds in resolved)
+    regions = region_for_positions(start, end, tolerance=tolerance)
+    if not regions:
+        return None
+    if len(regions) == 1:
+        return regions[0]
+    # Collapse a contiguous span to the conventional label (for example V3-V4).
+    return f"{regions[0]}-{regions[-1]}"
+
+
+def expected_amplicon(region: str) -> tuple[int, int] | None:
+    """Expected amplicon length range for a region label."""
+    return EXPECTED_AMPLICON.get(region)
+
+
+def amplicon_length_ok(region: str, length: int, *, slack: int = 50) -> bool:
+    """Whether an observed amplicon length is plausible for the region."""
+    bounds = expected_amplicon(region)
+    if bounds is None:
+        return False
+    low, high = bounds
+    return (low - slack) <= length <= (high + slack)
+
+
+def is_full_length(length: int, *, tolerance: int = 50) -> bool:
+    """Whether a sequence spans close to the full 16S gene."""
+    return (
+        (FULL_16S[1] - FULL_16S[0] - tolerance) <= length <= (FULL_16S[1] - FULL_16S[0] + tolerance)
+    )

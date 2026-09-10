@@ -1,0 +1,112 @@
+"""Tests for the primer checker (qc.primers)."""
+
+from __future__ import annotations
+
+import gzip
+from pathlib import Path
+
+from ampliconflow.qc import primers as primer_qc
+from ampliconflow.qc.primer_data import Primer
+
+# 27F matches the snapshot sequence AGAGTTTGATCMTGGCTCAG with zero mismatches (M allows C).
+FWD_SITE = "AGAGTTTGATCCTGGCTCAG"
+# Concrete bases allowed by the 806R pattern GGACTACHVGGGTATCTAAT; this is its reverse complement.
+REV_SITE = "ATTAGATACCCTTGTAGTCC"
+CORE = "GACGAACGCTGGCGGCGTGCCTAATACATGCAAGTCGAACGAGAAAGCCCTTCGGGGTGAGTAAAGTGC"
+AMPLICON = FWD_SITE + CORE + REV_SITE
+RANDOM = "TTGGCACCTAGCTACGATCGGATTCAGGCATCGATCGGATACGCATGCATCGTAGCTAGCTAGCATCG" * 3
+
+
+def write_fastq(path: Path, reads: list[str], *, gzipped: bool = False) -> Path:
+    payload = "".join(
+        f"@r{index}\n{sequence}\n+\n{'I' * len(sequence)}\n"
+        for index, sequence in enumerate(reads, start=1)
+    )
+    if gzipped:
+        with gzip.open(path, "wt") as handle:
+            handle.write(payload)
+    else:
+        path.write_text(payload)
+    return path
+
+
+def test_detects_forward_and_reverse_sites() -> None:
+    hits = primer_qc.scan_sequence(AMPLICON)
+    names = {hit.name: hit for hit in hits}
+
+    assert "27F" in names
+    assert "806R" in names
+    assert names["27F"].orientation == "forward"
+    assert names["27F"].offset == 0
+    assert names["27F"].mismatches == 0
+    assert names["806R"].orientation == "reverse"
+
+
+def test_iupac_codes_match_any_allowed_base() -> None:
+    # 806R carries H and V; the read uses A at both positions.
+    assert "806R" in primer_qc.detect_primers(AMPLICON)
+
+    flexible = Primer(name="Flex", seq="ACGTNNNNACGT", direction="Forward primer")
+    read = "ACGTTCGAACGTTTTT"
+    assert primer_qc.detect_primers(read, primer_set=(flexible,)) == ["Flex"]
+
+
+def test_mismatch_budget_is_enforced() -> None:
+    # Two substitutions inside the 27F site: tolerated at 2, rejected at 1.
+    mutated = FWD_SITE[:5] + "AA" + FWD_SITE[7:]
+    assert mutated != FWD_SITE
+
+    tolerant = primer_qc.detect_primers(mutated + CORE, max_mismatches=2)
+    strict = primer_qc.detect_primers(mutated + CORE, max_mismatches=1)
+    assert "27F" in tolerant
+    assert "27F" not in strict
+
+
+def test_window_limits_where_a_primer_is_found() -> None:
+    padded = RANDOM[:150] + FWD_SITE + "A" * 30
+    hits = primer_qc.scan_sequence(padded, window=100)
+    positions = {(hit.name, hit.end) for hit in hits}
+    assert ("27F", "5prime") not in positions
+    assert ("27F", "3prime") in positions
+
+
+def test_check_fastq_reports_rates_and_respects_cap(tmp_path: Path) -> None:
+    reads = [AMPLICON, AMPLICON, AMPLICON, RANDOM, RANDOM, RANDOM]
+    path = write_fastq(tmp_path / "reads.fastq", reads)
+
+    report = primer_qc.check_fastq(path, max_reads=10)
+    assert report.reads_examined == 6
+    found = {stat.name for stat in report.detected(0.4)}
+    assert {"27F", "806R"} <= found
+    assert report.detected(0.9) == ()
+
+    capped = primer_qc.check_fastq(path, max_reads=4)
+    assert capped.reads_examined == 4
+
+
+def test_check_fastq_reads_gzip(tmp_path: Path) -> None:
+    path = write_fastq(tmp_path / "reads.fastq.gz", [AMPLICON], gzipped=True)
+    report = primer_qc.check_fastq(path)
+    assert report.reads_examined == 1
+    assert "27F" in report.primer_names
+
+
+def test_contamination_frequencies(tmp_path: Path) -> None:
+    adapter = primer_qc.ADAPTERS["TruSeq_Universal"]
+    reads = [AMPLICON + adapter, AMPLICON, primer_qc.PHIX_SEQUENCE, RANDOM]
+    path = write_fastq(tmp_path / "reads.fastq", reads)
+
+    report = primer_qc.check_fastq(path)
+    assert report.contamination["TruSeq_Universal"] == 0.25
+    assert report.contamination["PhiX"] == 0.25
+
+
+def test_clean_reads_report_no_primers(tmp_path: Path) -> None:
+    path = write_fastq(tmp_path / "clean.fastq", [RANDOM, RANDOM])
+    report = primer_qc.check_fastq(path)
+    assert report.stats == ()
+
+
+def test_reverse_complement_is_iupac_aware() -> None:
+    assert primer_qc.reverse_complement("ACGTN") == "NACGT"
+    assert primer_qc.reverse_complement("RYSWKM") == "KMWSRY"
