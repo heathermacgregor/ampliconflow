@@ -98,3 +98,45 @@ def test_min_length_floor_blocks_short_reads_with_a_primer(tmp_path: Path) -> No
 
     assert verdict.passed is False
     assert verdict.primers == []
+
+
+def _concrete(primer_name: str) -> str:
+    from ampliconflow.qc import primer_data
+    from ampliconflow.qc.primers import IUPAC_ALLOWED
+
+    primer = primer_data.get(primer_name)
+    assert primer is not None
+    return "".join(IUPAC_ALLOWED[base][0] for base in primer.seq.upper())
+
+
+def test_length_check_confirms_a_v4_amplicon(tmp_path: Path) -> None:
+    from ampliconflow.qc import primers as primer_qc
+
+    forward = _concrete("U515F")
+    reverse_site = primer_qc.reverse_complement(_concrete("806R"))
+    padding = "A" * (301 - len(forward) - len(reverse_site) - len(CORE))
+    read = forward + CORE + padding + reverse_site  # 301 bp, a typical merged V4 length
+
+    report = gene.check_fastq(write_fastq(tmp_path / "v4.fastq", [read]))
+
+    assert report.subfragment == "V4"
+    assert report.expected_length == (250, 350)
+    assert report.length_matches_region is True
+    assert report.likely_merged is False
+
+
+def test_length_check_flags_a_region_mismatch(tmp_path: Path) -> None:
+    from ampliconflow.qc import primers as primer_qc
+
+    forward = _concrete("U515F")
+    reverse_site = primer_qc.reverse_complement(_concrete("806R"))
+    read = forward + CORE * 5 + reverse_site  # about 390 bp, too long for V4
+
+    report = gene.check_fastq(write_fastq(tmp_path / "long.fastq", [read]))
+
+    assert report.subfragment == "V4"
+    assert report.length_matches_region is False
+    assert report.likely_merged is True
+
+    evidence = gene.verdict(report).evidence
+    assert any("merged reads likely: yes" in line for line in evidence)

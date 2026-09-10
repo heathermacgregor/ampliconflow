@@ -19,6 +19,7 @@ from .primers import (
     PrimerReport,
     PrimerStat,
     detect_primers,
+    mismatch_budget,
     reverse_complement,
     scan_sequence,
 )
@@ -48,6 +49,7 @@ __all__ = [
     "expected_amplicon",
     "gene",
     "identify_subfragment",
+    "mismatch_budget",
     "primer_position",
     "primer_set",
     "primers",

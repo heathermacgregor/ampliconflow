@@ -110,3 +110,57 @@ def test_clean_reads_report_no_primers(tmp_path: Path) -> None:
 def test_reverse_complement_is_iupac_aware() -> None:
     assert primer_qc.reverse_complement("ACGTN") == "NACGT"
     assert primer_qc.reverse_complement("RYSWKM") == "KMWSRY"
+
+
+def test_anchor_tolerance_gates_detection(tmp_path: Path) -> None:
+    buried = RANDOM[:40] + FWD_SITE + CORE
+    report = primer_qc.check_fastq(write_fastq(tmp_path / "buried.fastq", [buried]))
+    stat = next(item for item in report.stats if item.name == "27F")
+
+    assert stat.rate == 0.0
+    assert stat.internal_rate == 1.0
+    assert report.primer_state == "trimmed"
+
+
+def test_primer_state_present_for_untrimmed_reads(tmp_path: Path) -> None:
+    reads = [FWD_SITE + CORE for _ in range(5)]
+    report = primer_qc.check_fastq(write_fastq(tmp_path / "whole.fastq", reads))
+
+    assert report.primer_state == "present"
+
+
+def test_error_rate_sets_the_per_primer_budget(tmp_path: Path) -> None:
+    mutated = FWD_SITE[:5] + "AA" + FWD_SITE[7:]  # two substitutions in a 20-mer
+    path = write_fastq(tmp_path / "mutated.fastq", [mutated + CORE])
+
+    tolerant = primer_qc.check_fastq(path, error_rate=0.10, max_mismatches=2)
+    strict = primer_qc.check_fastq(path, error_rate=0.05, max_mismatches=2)
+
+    assert any(item.name == "27F" and item.rate == 1.0 for item in tolerant.stats)
+    assert not any(item.name == "27F" and item.rate == 1.0 for item in strict.stats)
+
+
+def test_alias_collapse_reports_one_entry_with_variants(tmp_path: Path) -> None:
+    sequence = "ACGTACGTACGTACGTACGT"
+    first = Primer(name="AlphaF", seq=sequence, direction="Forward primer")
+    second = Primer(name="BetaF", seq=sequence, direction="Forward primer")
+    read = sequence + "TTTT" + sequence
+
+    report = primer_qc.check_fastq(
+        write_fastq(tmp_path / "alias.fastq", [read]), primer_set=(first, second)
+    )
+
+    assert len(report.stats) == 1
+    assert report.stats[0].variants == ("AlphaF", "BetaF")
+
+
+def test_anchored_exact_and_internal_rates_are_separate(tmp_path: Path) -> None:
+    reads = [FWD_SITE + CORE, RANDOM[:40] + FWD_SITE + CORE]
+    report = primer_qc.check_fastq(write_fastq(tmp_path / "rates.fastq", reads))
+    stat = next(item for item in report.stats if item.name == "27F")
+
+    assert stat.rate == 0.5
+    assert stat.exact_rate == 0.5
+    assert stat.internal_rate == 0.5
+    assert report.anchored_rate == 0.5
+    assert report.primer_state == "present"

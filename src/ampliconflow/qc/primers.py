@@ -8,24 +8,32 @@ Adopted:
 - Adapter and PhiX contamination frequencies.
 
 Adapted:
-- One bounded-mismatch matcher in pure Python, with a block-anchor prefilter,
-  instead of one cutadapt subprocess per primer (see docs: `ampflow qc` reports
-  the same signal without shelling out).
+- Pure-Python bounded-mismatch matcher, seeded by exact anchor blocks, instead of
+  one cutadapt subprocess per primer. Anchors are used both as a cheap candidate
+  filter and to drive verification, so only plausible start offsets are scored.
 - One reverse complement per read, not one per read per primer.
 - dnaio for FASTQ reading instead of Biopython SeqIO.
-- Explicit, user-settable thresholds (window, max mismatches, max reads).
+- The mismatch budget scales with primer length (`error_rate`), capped by
+  `max_mismatches`, so a 17-mer cannot tolerate two substitutions the way a
+  20-mer can.
+- Hits are anchored: a primer counts as detected only when the site sits within
+  `anchor_tolerance` bases of the searched read end. A matched site further in is
+  still reported, but as `internal_rate`, because that is the signature of
+  already-trimmed primers rather than of a primer site at the read end.
+- Primers that share a sequence are collapsed to one entry with all names listed
+  as variants. The probeBase snapshot carries many aliases per site, and reporting
+  one row per alias made a single site look like eight independent detections.
 
 Dropped:
 - The HTML report generator (was a CSV writer under an `.html` name).
-- The pandas frame and the per-primer cutadapt subprocess path. A cutadapt
-  engine can wrap this module later without changing the API.
+- The pandas frame and the per-primer cutadapt subprocess path.
 
-Matching rule: a read matches a primer if the primer occurs within the searched
-window with at most `max_mismatches` substitutions. IUPAC codes in the primer
-match any of their allowed bases. The block-anchor prefilter splits the primer
-into `max_mismatches + 1` blocks; at most `max_mismatches` of them can contain a
-substitution, so at least one block must match exactly. Only blocks that are
-fully unambiguous are used as anchors, which keeps the filter exact.
+Matching rule: a read matches a primer when the primer occurs within the searched
+window with at most its budget of substitutions. IUPAC codes in the primer match
+any of their allowed bases. Verification is driven by anchor blocks: the primer is
+split into `budget + 1` blocks, so at most `budget` of them can contain a
+substitution and at least one must match exactly. Only fully unambiguous blocks are
+used as anchors; a primer with no unambiguous block falls back to a full scan.
 """
 
 from __future__ import annotations
@@ -41,6 +49,8 @@ from .primer_data import primers as snapshot_primers
 
 DEFAULT_WINDOW = 100
 DEFAULT_MAX_MISMATCHES = 2
+DEFAULT_ERROR_RATE = 0.10
+DEFAULT_ANCHOR_TOLERANCE = 5
 DEFAULT_MAX_READS = 10_000
 DEFAULT_ANCHOR_MIN = 6
 
@@ -84,6 +94,13 @@ def reverse_complement(sequence: str) -> str:
     return sequence.translate(_COMPLEMENT)[::-1]
 
 
+def mismatch_budget(length: int, max_mismatches: int, error_rate: float) -> int:
+    """Substitutions allowed for a primer of this length."""
+    if length <= 0 or max_mismatches <= 0 or error_rate <= 0:
+        return 0
+    return max(0, min(max_mismatches, int(length * error_rate)))
+
+
 def _allowed(sequence: str) -> tuple[frozenset[str], ...]:
     return tuple(frozenset(IUPAC_ALLOWED.get(base, "ACGT")) for base in sequence.upper())
 
@@ -103,25 +120,45 @@ def _anchor(block: Sequence[frozenset[str]], min_length: int) -> str | None:
 @dataclass(frozen=True)
 class _Pattern:
     name: str
+    variants: tuple[str, ...]
     orientation: str  # "forward" or "reverse"
     allowed: tuple[frozenset[str], ...]
-    anchors: tuple[str, ...]
+    anchors: tuple[tuple[str, int], ...]  # (anchor, offset inside the primer)
+    budget: int
 
 
-def _patterns(primer_set: Iterable[Primer], max_mismatches: int) -> tuple[_Pattern, ...]:
-    blocks = max(1, max_mismatches + 1)
-    patterns: list[_Pattern] = []
+def _patterns(
+    primer_set: Iterable[Primer],
+    max_mismatches: int,
+    error_rate: float = DEFAULT_ERROR_RATE,
+) -> tuple[_Pattern, ...]:
+    """Compile primers to patterns, collapsing entries that share a sequence."""
+    groups: dict[str, list[Primer]] = {}
     for primer in primer_set:
-        sequence = primer.seq.upper()
+        groups.setdefault(primer.seq.upper(), []).append(primer)
+
+    patterns: list[_Pattern] = []
+    for sequence, members in groups.items():
+        budget = mismatch_budget(len(sequence), max_mismatches, error_rate)
+        variants = tuple(member.name for member in members)
         for orientation, text in (("forward", sequence), ("reverse", reverse_complement(sequence))):
             allowed = _allowed(text)
-            size = max(1, len(allowed) // blocks)
+            size = max(1, len(allowed) // (budget + 1))
             anchors = []
             for start in range(0, len(allowed), size):
                 anchor = _anchor(allowed[start : start + size], DEFAULT_ANCHOR_MIN)
                 if anchor:
-                    anchors.append(anchor)
-            patterns.append(_Pattern(primer.name, orientation, allowed, tuple(anchors)))
+                    anchors.append((anchor, start))
+            patterns.append(
+                _Pattern(
+                    name=members[0].name,
+                    variants=variants,
+                    orientation=orientation,
+                    allowed=allowed,
+                    anchors=tuple(anchors),
+                    budget=budget,
+                )
+            )
     return tuple(patterns)
 
 
@@ -134,7 +171,7 @@ class PatternIndex:
         self._unanchored: list[_Pattern] = []
         for pattern in patterns:
             if pattern.anchors:
-                for anchor in pattern.anchors:
+                for anchor, _ in pattern.anchors:
                     self._by_anchor.setdefault(anchor, []).append(pattern)
             else:
                 self._unanchored.append(pattern)
@@ -152,24 +189,49 @@ class PatternIndex:
         return found
 
 
-def match(pattern: _Pattern, text: str, max_mismatches: int) -> tuple[int, int] | None:
-    """Best (offset, mismatches) for pattern in text, or None if none within budget."""
+def _score(pattern: _Pattern, text: str, start: int) -> int | None:
+    """Mismatch count for an alignment at `start`, or None if over budget."""
+    mismatches = 0
+    end = start + len(pattern.allowed)
+    for allowed, base in zip(pattern.allowed, text[start:end], strict=True):
+        if base not in allowed:
+            mismatches += 1
+            if mismatches > pattern.budget:
+                return None
+    return mismatches
+
+
+def match(pattern: _Pattern, text: str) -> tuple[int, int] | None:
+    """Best (offset, mismatches) for pattern in text, or None within budget."""
     length = len(pattern.allowed)
     if length == 0 or len(text) < length:
         return None
+    limit = len(text) - length
     best: tuple[int, int] | None = None
-    for offset in range(len(text) - length + 1):
-        mismatches = 0
-        for allowed, base in zip(pattern.allowed, text[offset : offset + length], strict=True):
-            if base not in allowed:
-                mismatches += 1
-                if mismatches > max_mismatches:
-                    break
-        if mismatches <= max_mismatches:
-            if mismatches == 0:
-                return (offset, 0)
-            if best is None or mismatches < best[1]:
-                best = (offset, mismatches)
+    tried: set[int] = set()
+
+    if pattern.anchors:
+        for anchor, offset in pattern.anchors:
+            position = text.find(anchor)
+            while position != -1:
+                start = position - offset
+                if 0 <= start <= limit and start not in tried:
+                    tried.add(start)
+                    score = _score(pattern, text, start)
+                    if score is not None:
+                        if score == 0:
+                            return (start, 0)
+                        if best is None or score < best[1]:
+                            best = (start, score)
+                position = text.find(anchor, position + 1)
+    else:
+        for start in range(limit + 1):
+            score = _score(pattern, text, start)
+            if score is not None:
+                if score == 0:
+                    return (start, 0)
+                if best is None or score < best[1]:
+                    best = (start, score)
     return best
 
 
@@ -182,6 +244,14 @@ class PrimerHit:
     end: str
     offset: int
     mismatches: int
+    anchored: bool
+    variants: tuple[str, ...] = ()
+
+
+def _is_anchored(end: str, offset: int, length: int, fragment_length: int, tolerance: int) -> bool:
+    if end == "5prime":
+        return offset <= tolerance
+    return (fragment_length - (offset + length)) <= tolerance
 
 
 def scan_read(
@@ -189,10 +259,14 @@ def scan_read(
     index: PatternIndex,
     *,
     window: int = DEFAULT_WINDOW,
-    max_mismatches: int = DEFAULT_MAX_MISMATCHES,
+    anchor_tolerance: int = DEFAULT_ANCHOR_TOLERANCE,
     ends: Sequence[str] = ENDS,
 ) -> list[PrimerHit]:
-    """Scan a read for primer hits at the requested ends."""
+    """Scan a read for primer hits at the requested ends.
+
+    Hits are returned for any offset inside the window; `anchored` records whether
+    the site sits within `anchor_tolerance` bases of the read end.
+    """
     text = sequence.upper()
     hits: list[PrimerHit] = []
     for end in ends:
@@ -200,19 +274,36 @@ def scan_read(
         if not fragment:
             continue
         for pattern in index.candidates(fragment):
-            found = match(pattern, fragment, max_mismatches)
+            found = match(pattern, fragment)
             if found is not None:
-                hits.append(PrimerHit(pattern.name, pattern.orientation, end, found[0], found[1]))
+                offset, mismatches = found
+                length = len(pattern.allowed)
+                hits.append(
+                    PrimerHit(
+                        name=pattern.name,
+                        orientation=pattern.orientation,
+                        end=end,
+                        offset=offset,
+                        mismatches=mismatches,
+                        anchored=_is_anchored(end, offset, length, len(fragment), anchor_tolerance),
+                        variants=pattern.variants,
+                    )
+                )
     return hits
 
 
 @dataclass(frozen=True)
 class PrimerStat:
+    """Per-primer detection summary for one file."""
+
     name: str
     direction: str
     reads_hit: int
-    rate: float
+    rate: float  # anchored within the mismatch budget
+    exact_rate: float  # anchored with zero mismatches
+    internal_rate: float  # matched, but away from the read end
     mean_mismatches: float
+    variants: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -223,12 +314,37 @@ class PrimerReport:
     reads_examined: int
     window: int
     max_mismatches: int
+    anchor_tolerance: int
     stats: tuple[PrimerStat, ...]
     contamination: dict[str, float] = field(default_factory=dict)
 
     def detected(self, min_rate: float = 0.5) -> tuple[PrimerStat, ...]:
-        """Primers present in at least `min_rate` of the examined reads."""
+        """Primers anchored in at least `min_rate` of the examined reads."""
         return tuple(stat for stat in self.stats if stat.rate >= min_rate)
+
+    @property
+    def anchored_rate(self) -> float:
+        """Share of reads with any primer site at a read end (max across primers)."""
+        return max((stat.rate for stat in self.stats), default=0.0)
+
+    @property
+    def internal_rate(self) -> float:
+        """Largest share of reads with a primer site away from the read ends."""
+        return max((stat.internal_rate for stat in self.stats), default=0.0)
+
+    @property
+    def primer_state(self) -> str:
+        """Whether reads still carry primers at their ends.
+
+        'present' when sites are anchored, 'trimmed' when sites appear only inside
+        the read (the signature of primers removed before this file), otherwise
+        'absent'.
+        """
+        if self.anchored_rate >= 0.05:
+            return "present"
+        if self.internal_rate >= 0.10:
+            return "trimmed"
+        return "absent"
 
     @property
     def primer_names(self) -> tuple[str, ...]:
@@ -252,6 +368,15 @@ def _contamination_frequencies(sequences: Sequence[str]) -> dict[str, float]:
     return {name: count / total for name, count in hits.items()}
 
 
+@dataclass
+class _Accumulator:
+    reads: int = 0
+    hits: int = 0
+    exact: int = 0
+    internal: int = 0
+    mismatches: int = 0
+
+
 def check_fastq(
     path: str | Path,
     *,
@@ -259,44 +384,64 @@ def check_fastq(
     max_reads: int = DEFAULT_MAX_READS,
     window: int = DEFAULT_WINDOW,
     max_mismatches: int = DEFAULT_MAX_MISMATCHES,
+    error_rate: float = DEFAULT_ERROR_RATE,
+    anchor_tolerance: int = DEFAULT_ANCHOR_TOLERANCE,
     contamination: bool = True,
 ) -> PrimerReport:
     """Scan a FASTQ file (plain or gzipped) and report primer detection rates."""
     chosen = tuple(primer_set) if primer_set is not None else snapshot_primers()
-    index = PatternIndex(_patterns(chosen, max_mismatches))
+    index = PatternIndex(_patterns(chosen, max_mismatches, error_rate))
+    directions = {primer.name.upper(): (primer.direction or "unknown") for primer in chosen}
 
     reads = 0
-    counts: dict[str, int] = {}
-    mismatch_total: dict[str, int] = {}
+    accumulators: dict[str, _Accumulator] = {}
+    variants: dict[str, tuple[str, ...]] = {}
     sampled: list[str] = []
 
     with dnaio.open(str(path)) as handle:
         for record in handle:
             if reads >= max_reads:
                 break
-            sequence = record.sequence
+            sequence = record.sequence.upper()
             reads += 1
             if contamination:
                 sampled.append(sequence)
-            best: dict[str, int] = {}
-            for hit in scan_read(sequence, index, window=window, max_mismatches=max_mismatches):
+            best: dict[str, PrimerHit] = {}
+            for hit in scan_read(
+                sequence,
+                index,
+                window=window,
+                anchor_tolerance=anchor_tolerance,
+            ):
                 current = best.get(hit.name)
-                if current is None or hit.mismatches < current:
-                    best[hit.name] = hit.mismatches
-            for name, mismatches in best.items():
-                counts[name] = counts.get(name, 0) + 1
-                mismatch_total[name] = mismatch_total.get(name, 0) + mismatches
+                if current is None or hit.mismatches < current.mismatches:
+                    best[hit.name] = hit
+            for name, hit in best.items():
+                stats = accumulators.setdefault(name, _Accumulator())
+                variants.setdefault(name, hit.variants)
+                if hit.anchored:
+                    stats.hits += 1
+                    stats.mismatches += hit.mismatches
+                    if hit.mismatches == 0:
+                        stats.exact += 1
+                else:
+                    stats.internal += 1
 
-    directions = {primer.name.upper(): (primer.direction or "unknown") for primer in chosen}
-    stats = tuple(
+    primer_stats = tuple(
         PrimerStat(
             name=name,
             direction=directions.get(name.upper(), "unknown"),
-            reads_hit=count,
-            rate=count / reads if reads else 0.0,
-            mean_mismatches=mismatch_total[name] / count if count else 0.0,
+            reads_hit=stats.hits,
+            rate=stats.hits / reads if reads else 0.0,
+            exact_rate=stats.exact / reads if reads else 0.0,
+            internal_rate=stats.internal / reads if reads else 0.0,
+            mean_mismatches=stats.mismatches / stats.hits if stats.hits else 0.0,
+            variants=variants.get(name, (name,)),
         )
-        for name, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        for name, stats in sorted(
+            accumulators.items(),
+            key=lambda item: (-item[1].hits, -item[1].internal, item[0]),
+        )
     )
 
     return PrimerReport(
@@ -304,7 +449,8 @@ def check_fastq(
         reads_examined=reads,
         window=window,
         max_mismatches=max_mismatches,
-        stats=stats,
+        anchor_tolerance=anchor_tolerance,
+        stats=primer_stats,
         contamination=_contamination_frequencies(sampled) if contamination else {},
     )
 
@@ -315,12 +461,14 @@ def scan_sequence(
     primer_set: Sequence[Primer] | None = None,
     window: int = DEFAULT_WINDOW,
     max_mismatches: int = DEFAULT_MAX_MISMATCHES,
+    error_rate: float = DEFAULT_ERROR_RATE,
+    anchor_tolerance: int = DEFAULT_ANCHOR_TOLERANCE,
     ends: Sequence[str] = ENDS,
 ) -> list[PrimerHit]:
     """Scan one sequence with a primer set, building the index internally."""
     chosen = tuple(primer_set) if primer_set is not None else snapshot_primers()
-    index = PatternIndex(_patterns(chosen, max_mismatches))
-    return scan_read(sequence, index, window=window, max_mismatches=max_mismatches, ends=ends)
+    index = PatternIndex(_patterns(chosen, max_mismatches, error_rate))
+    return scan_read(sequence, index, window=window, anchor_tolerance=anchor_tolerance, ends=ends)
 
 
 def detect_primers(
@@ -329,13 +477,23 @@ def detect_primers(
     primer_set: Sequence[Primer] | None = None,
     window: int = DEFAULT_WINDOW,
     max_mismatches: int = DEFAULT_MAX_MISMATCHES,
+    error_rate: float = DEFAULT_ERROR_RATE,
+    anchor_tolerance: int = DEFAULT_ANCHOR_TOLERANCE,
+    anchored_only: bool = True,
 ) -> list[str]:
     """Names of known primers detected in a sequence (convenience wrapper)."""
     hits = scan_sequence(
-        sequence, primer_set=primer_set, window=window, max_mismatches=max_mismatches
+        sequence,
+        primer_set=primer_set,
+        window=window,
+        max_mismatches=max_mismatches,
+        error_rate=error_rate,
+        anchor_tolerance=anchor_tolerance,
     )
     ordered: list[str] = []
     for hit in hits:
+        if anchored_only and not hit.anchored:
+            continue
         if hit.name not in ordered:
             ordered.append(hit.name)
     return ordered

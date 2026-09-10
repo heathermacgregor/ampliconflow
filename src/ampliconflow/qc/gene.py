@@ -7,12 +7,16 @@ Adopted:
 - A minimum length floor (legacy `min_len`) before a read is considered at all.
 - A capped number of reads per run (`max_reads`) for a fast pass.
 - A per-run pass rate as the report signal.
+- The merged-read length heuristic (legacy `is_merged_read`, threshold 320 bp).
 
 Adapted:
 - Primer evidence from our own detector instead of a vsearch alignment against a 16S
   reference database, so the check runs offline and in milliseconds. The result is
   reported as primer-based evidence, not as an alignment identity.
-- The subfragment label comes from the primer pair, via `qc.subfragment`.
+- The subfragment label comes from the primer pair, via `qc.subfragment`, and is
+  rejected when the spanned region cannot fit inside the read.
+- The observed mean read length is checked against the expected amplicon range for
+  the inferred region, which catches a wrong region claim and unimplemented merging.
 
 Dropped:
 - The vsearch alignment path (legacy used `--usearch_global` against a 16S UDB). A
@@ -31,6 +35,8 @@ from ..models import QcVerdict, TargetGene
 from . import subfragment
 from .primer_data import Primer
 from .primers import (
+    DEFAULT_ANCHOR_TOLERANCE,
+    DEFAULT_ERROR_RATE,
     DEFAULT_MAX_MISMATCHES,
     DEFAULT_WINDOW,
     detect_primers,
@@ -40,16 +46,29 @@ from .primers import (
 DEFAULT_MIN_LENGTH = 100
 DEFAULT_GENE_MAX_READS = 1_000
 
+# Adopted from the legacy merged-read heuristic in infer/infer_region.py.
+MERGED_MIN_LENGTH = 320
+
 # Weight of the two evidence checks in `QcVerdict.confidence`.
 _LENGTH_WEIGHT = 0.4
 _PRIMER_WEIGHT = 0.6
 
 
 def _hits(
-    sequence: str, primer_set: Sequence[Primer] | None, window: int, max_mismatches: int
+    sequence: str,
+    primer_set: Sequence[Primer] | None,
+    window: int,
+    max_mismatches: int,
+    error_rate: float,
+    anchor_tolerance: int,
 ) -> list:
     return scan_sequence(
-        sequence, primer_set=primer_set, window=window, max_mismatches=max_mismatches
+        sequence,
+        primer_set=primer_set,
+        window=window,
+        max_mismatches=max_mismatches,
+        error_rate=error_rate,
+        anchor_tolerance=anchor_tolerance,
     )
 
 
@@ -61,6 +80,8 @@ def check_16s(
     primer_set: Sequence[Primer] | None = None,
     window: int = DEFAULT_WINDOW,
     max_mismatches: int = DEFAULT_MAX_MISMATCHES,
+    error_rate: float = DEFAULT_ERROR_RATE,
+    anchor_tolerance: int = DEFAULT_ANCHOR_TOLERANCE,
 ) -> QcVerdict:
     """Label a sequence as 16S or not, with the evidence that supports the call."""
     text = sequence.strip().upper()
@@ -73,19 +94,29 @@ def check_16s(
     if length_ok:
         confidence += _LENGTH_WEIGHT
 
-    hits = _hits(text, primer_set, window, max_mismatches) if length_ok else []
-    if hits:
+    hits = (
+        _hits(text, primer_set, window, max_mismatches, error_rate, anchor_tolerance)
+        if length_ok
+        else []
+    )
+    anchored = [hit for hit in hits if hit.anchored]
+    if anchored:
         confidence += _PRIMER_WEIGHT
-        for hit in hits[:5]:
+        for hit in anchored[:5]:
             evidence.append(
-                f"primer {hit.name} ({hit.orientation}) at {hit.end} offset {hit.offset}, "
-                f"{hit.mismatches} mismatch(es)"
+                f"primer {hit.name} ({hit.orientation}) anchored at {hit.end} offset "
+                f"{hit.offset}, {hit.mismatches} mismatch(es)"
             )
+    elif hits:
+        evidence.append(
+            f"{len(hits)} primer site(s) matched inside the read but none at a read end, "
+            "which is the signature of already-trimmed primers"
+        )
     else:
         evidence.append("no known 16S primer in the searched windows")
 
     names: list[str] = []
-    for hit in hits:
+    for hit in anchored:
         if hit.name not in names:
             names.append(hit.name)
     sub = None
@@ -93,8 +124,15 @@ def check_16s(
         sub = subfragment.identify_subfragment(names, max_span=int(length * 1.5))
     if sub:
         evidence.append(f"primer pair spans {sub}")
+        expected = subfragment.expected_amplicon(sub)
+        if expected is not None:
+            fits = expected[0] <= length <= expected[1]
+            evidence.append(
+                f"length {length} vs expected {expected[0]}-{expected[1]} for {sub}: "
+                f"{'ok' if fits else 'outside'}"
+            )
 
-    passed = length_ok and bool(hits)
+    passed = length_ok and bool(anchored)
     return QcVerdict(
         run_accession=run_accession,
         target_gene=TargetGene.RRNA_16S if passed else None,
@@ -115,11 +153,18 @@ class GeneReport:
     reads_with_primer: int
     rate: float
     mean_length: float
+    max_length: int
     primers: tuple[str, ...]
+    subfragment: str | None
+    expected_length: tuple[int, int] | None
+    length_matches_region: bool | None
+    likely_merged: bool
     min_length: int
     window: int
     max_mismatches: int
     max_reads: int
+    error_rate: float
+    anchor_tolerance: int
 
     @property
     def passed(self) -> bool:
@@ -135,6 +180,8 @@ def check_fastq(
     min_length: int = DEFAULT_MIN_LENGTH,
     window: int = DEFAULT_WINDOW,
     max_mismatches: int = DEFAULT_MAX_MISMATCHES,
+    error_rate: float = DEFAULT_ERROR_RATE,
+    anchor_tolerance: int = DEFAULT_ANCHOR_TOLERANCE,
 ) -> GeneReport:
     """Sample reads from a FASTQ file and report the share that look like 16S.
 
@@ -144,6 +191,7 @@ def check_fastq(
     reads = 0
     with_primer = 0
     length_total = 0
+    max_length = 0
     names: list[str] = []
 
     with dnaio.open(str(path)) as handle:
@@ -152,11 +200,18 @@ def check_fastq(
                 break
             sequence = record.sequence.upper()
             reads += 1
-            length_total += len(sequence)
-            if len(sequence) < min_length:
+            length = len(sequence)
+            length_total += length
+            max_length = max(max_length, length)
+            if length < min_length:
                 continue
             found = detect_primers(
-                sequence, primer_set=primer_set, window=window, max_mismatches=max_mismatches
+                sequence,
+                primer_set=primer_set,
+                window=window,
+                max_mismatches=max_mismatches,
+                error_rate=error_rate,
+                anchor_tolerance=anchor_tolerance,
             )
             if found:
                 with_primer += 1
@@ -165,17 +220,31 @@ def check_fastq(
                         names.append(name)
 
     rate = with_primer / reads if reads else 0.0
+    mean_length = length_total / reads if reads else 0.0
+    sub = None
+    if len(names) >= 2:
+        sub = subfragment.identify_subfragment(names, max_span=int(mean_length * 1.5))
+    expected = subfragment.expected_amplicon(sub) if sub else None
     return GeneReport(
         path=str(path),
         reads_examined=reads,
         reads_with_primer=with_primer,
         rate=rate,
-        mean_length=length_total / reads if reads else 0.0,
+        mean_length=mean_length,
+        max_length=max_length,
         primers=tuple(names),
+        subfragment=sub,
+        expected_length=expected,
+        length_matches_region=(
+            expected[0] <= round(mean_length) <= expected[1] if expected is not None else None
+        ),
+        likely_merged=mean_length >= MERGED_MIN_LENGTH,
         min_length=min_length,
         window=window,
         max_mismatches=max_mismatches,
         max_reads=max_reads,
+        error_rate=error_rate,
+        anchor_tolerance=anchor_tolerance,
     )
 
 
@@ -184,21 +253,23 @@ def verdict(report: GeneReport, *, run_accession: str | None = None) -> QcVerdic
     accession = run_accession if run_accession is not None else Path(report.path).stem
     evidence = [
         f"reads examined={report.reads_examined} (cap {report.max_reads})",
-        f"reads with a known 16S primer={report.reads_with_primer} ({report.rate:.1%})",
-        f"mean length={report.mean_length:.0f}",
+        f"reads with an anchored 16S primer={report.reads_with_primer} ({report.rate:.1%})",
+        f"mean length={report.mean_length:.0f} max={report.max_length}",
     ]
-    sub = None
-    if len(report.primers) >= 2:
-        sub = subfragment.identify_subfragment(
-            list(report.primers), max_span=int(report.mean_length * 1.5)
+    if report.subfragment:
+        evidence.append(f"primer pair spans {report.subfragment}")
+    if report.expected_length is not None:
+        verdict_text = "ok" if report.length_matches_region else "outside"
+        evidence.append(
+            f"mean length vs expected {report.expected_length[0]}-{report.expected_length[1]}: "
+            f"{verdict_text}"
         )
-    if sub:
-        evidence.append(f"primer pair spans {sub}")
+    evidence.append(f"merged reads likely: {'yes' if report.likely_merged else 'no'}")
     return QcVerdict(
         run_accession=accession,
         target_gene=TargetGene.RRNA_16S if report.passed else None,
         primers=list(report.primers),
-        subfragment=sub,
+        subfragment=report.subfragment,
         confidence=round(min(1.0, report.rate), 2),
         passed=report.passed,
         evidence=evidence,

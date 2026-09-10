@@ -111,7 +111,25 @@ def config_show(cfg):
     "--window", type=int, default=100, show_default=True, help="Bases searched at each read end"
 )
 @click.option(
-    "--mismatches", type=int, default=2, show_default=True, help="Allowed substitutions per primer"
+    "--mismatches",
+    type=int,
+    default=2,
+    show_default=True,
+    help="Upper bound on substitutions per primer",
+)
+@click.option(
+    "--error-rate",
+    type=float,
+    default=0.10,
+    show_default=True,
+    help="Per-primer budget = error rate x primer length, capped by --mismatches",
+)
+@click.option(
+    "--anchor-tolerance",
+    type=int,
+    default=5,
+    show_default=True,
+    help="How far from the read end a primer site may sit and still count",
 )
 @click.option(
     "--min-rate",
@@ -122,8 +140,8 @@ def config_show(cfg):
 )
 @click.option("--json", "as_json", is_flag=True, default=False, help="Machine-readable output")
 @click.pass_obj
-def qc(cfg, fastq, max_reads, window, mismatches, min_rate, as_json):
-    """Check FASTQ files: primer detection, 16S content, subfragment."""
+def qc(cfg, fastq, max_reads, window, mismatches, error_rate, anchor_tolerance, min_rate, as_json):
+    """Check FASTQ files: primer detection, 16S content, subfragment, length."""
     import json as jsonlib
     from dataclasses import asdict
 
@@ -132,10 +150,20 @@ def qc(cfg, fastq, max_reads, window, mismatches, min_rate, as_json):
     items = []
     for path in fastq:
         primer_report = checkers.check_primers(
-            path, max_reads=max_reads, window=window, max_mismatches=mismatches
+            path,
+            max_reads=max_reads,
+            window=window,
+            max_mismatches=mismatches,
+            error_rate=error_rate,
+            anchor_tolerance=anchor_tolerance,
         )
         gene_report = checkers.check_16s_reads(
-            path, max_reads=min(max_reads, 1000), window=window, max_mismatches=mismatches
+            path,
+            max_reads=min(max_reads, 1000),
+            window=window,
+            max_mismatches=mismatches,
+            error_rate=error_rate,
+            anchor_tolerance=anchor_tolerance,
         )
         items.append((primer_report, gene_report, checkers.verdict(gene_report)))
 
@@ -146,6 +174,7 @@ def qc(cfg, fastq, max_reads, window, mismatches, min_rate, as_json):
                 "reads_examined": report.reads_examined,
                 "window": report.window,
                 "max_mismatches": report.max_mismatches,
+                "anchor_tolerance": report.anchor_tolerance,
                 "primers": [asdict(stat) for stat in report.stats],
                 "contamination": report.contamination,
                 "verdict": verdict.model_dump(mode="json"),
@@ -160,16 +189,28 @@ def qc(cfg, fastq, max_reads, window, mismatches, min_rate, as_json):
         click.echo(f"  reads examined   {report.reads_examined}")
         signal = "yes" if verdict.passed else "no"
         share = f"{gene_report.rate:.1%}"
-        click.echo(f"  16S signal       {signal} ({share} of reads carry a known 16S primer)")
-        if verdict.subfragment:
-            click.echo(f"  subfragment      {verdict.subfragment}")
+        click.echo(f"  16S signal       {signal} ({share} of reads carry an anchored 16S primer)")
+        click.echo(f"  primer state     {report.primer_state}")
+        if gene_report.subfragment:
+            click.echo(f"  subfragment      {gene_report.subfragment}")
+            expected = gene_report.expected_length
+            if expected is not None:
+                fits = "ok" if gene_report.length_matches_region else "outside"
+                click.echo(
+                    f"  length check     mean {gene_report.mean_length:.0f} bp vs "
+                    f"{expected[0]}-{expected[1]} expected: {fits}"
+                )
+        click.echo(f"  merged reads     {'likely' if gene_report.likely_merged else 'no'}")
         detected = report.detected(min_rate)
         if detected:
-            click.echo("  primers")
+            click.echo("  primers (anchored / exact / internal)")
             for stat in detected[:10]:
+                aliases = ""
+                if len(stat.variants) > 1:
+                    aliases = f"  aliases: {', '.join(stat.variants[:4])}"
                 click.echo(
-                    f"    {stat.name:<14} {stat.direction:<16} {stat.rate:>6.1%}"
-                    f"  mismatches {stat.mean_mismatches:.2f}"
+                    f"    {stat.name:<14} {stat.rate:>6.1%} / {stat.exact_rate:>6.1%} / "
+                    f"{stat.internal_rate:>6.1%}  mismatches {stat.mean_mismatches:.2f}{aliases}"
                 )
         if report.contamination:
             parts = ", ".join(f"{name} {rate:.2%}" for name, rate in report.contamination.items())
