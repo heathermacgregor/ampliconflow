@@ -38,6 +38,9 @@ def test_end_to_end_writes_reports_and_manifest(tmp_path: Path) -> None:
     assert outcome.gate_passed is True
     assert outcome.failed_checks == ()
     assert outcome.trim_validation_passed is True  # nothing to trim, so nothing to fail
+    # The recorded verdict must agree with the gate, since both come from the same call.
+    assert result.manifest.verdicts["SRR111"].passed is True
+    assert result.manifest.verdicts["SRR111"].target_gene is not None
 
     report = json.loads(Path(outcome.report_path).read_text())
     for key in (
@@ -79,6 +82,15 @@ def test_gate_failure_is_recorded_not_hidden(tmp_path: Path) -> None:
     assert result.manifest.exit_status == 1
     assert "16S identity" in result.outcomes[0].failed_checks
     assert result.outcomes[0].identity_call == "not_16S"
+
+
+def test_verdict_and_gate_agree_on_a_failing_run(tmp_path: Path) -> None:
+    source = build_input(tmp_path, CALEDNA)
+    result = pipeline.run_pipeline(source, tmp_path / "out", max_reads=200)
+
+    assert result.manifest.verdicts["SRR111"].passed is False
+    assert result.manifest.verdicts["SRR111"].target_gene is None
+    assert result.manifest.exit_status == 1
 
 
 def test_manifest_round_trip(tmp_path: Path) -> None:

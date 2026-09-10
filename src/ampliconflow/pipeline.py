@@ -26,7 +26,7 @@ from typing import Any
 import dnaio
 
 from . import __version__
-from .models import QcVerdict, RunManifest
+from .models import QcVerdict, RunManifest, TargetGene
 from .qc import (
     check_16s_reads,
     check_primers,
@@ -44,9 +44,6 @@ from .qc import (
 )
 from .qc import (
     trim as trim_module,
-)
-from .qc import (
-    verdict as gene_verdict,
 )
 from .sources.local import LocalBundle, RunFiles, discover
 from .storage import formats
@@ -121,7 +118,15 @@ def _payload(
     result = gate_module.evaluate(
         identity=call, primer_report=primer_report, read_stats=stats, thresholds=thresholds
     )
-    verdict = gene_verdict(gene_report, run_accession=files.accession)
+    verdict = QcVerdict(
+        run_accession=files.accession,
+        target_gene=TargetGene.RRNA_16S if call.call == "16S" else None,
+        primers=list(gene_report.primers),
+        subfragment=gene_report.subfragment,
+        confidence=round(call.rate, 2),
+        passed=result.passed,
+        evidence=list(call.evidence),
+    )
 
     return {
         "run_accession": files.accession,
