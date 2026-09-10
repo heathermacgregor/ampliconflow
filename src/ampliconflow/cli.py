@@ -204,6 +204,7 @@ def qc(
         instrument = checkers.infer_instrument(path, max_reads=min(max_reads, 500))
         chem = checkers.read_fingerprint(path, max_reads=min(max_reads, 1000))
         layout = checkers.structure_report(path, max_reads=min(max_reads, 1000))
+        orient = checkers.orientation_report(path, max_reads=min(max_reads, 1000))
         try:
             call = checkers.identity_call(
                 primer_report=primer_report,
@@ -229,7 +230,9 @@ def qc(
         )
         if result is not None and not result.passed:
             failures += 1
-        items.append((primer_report, gene_report, stats, call, result, instrument, chem, layout))
+        items.append(
+            (primer_report, gene_report, stats, call, result, instrument, chem, layout, orient)
+        )
 
     if as_json:
         payload = [
@@ -246,6 +249,7 @@ def qc(
                 "instrument": asdict(instrument),
                 "fingerprint": asdict(chem),
                 "structure": asdict(layout),
+                "orientation": asdict(orient),
                 "gate": None
                 if result is None
                 else {
@@ -253,14 +257,14 @@ def qc(
                     "checks": [asdict(check) for check in result.checks],
                 },
             }
-            for report, _, stats, call, result, instrument, chem, layout in items
+            for report, _, stats, call, result, instrument, chem, layout, orient in items
         ]
         click.echo(jsonlib.dumps(payload, indent=2))
         if failures:
             raise SystemExit(1)
         return
 
-    for report, gene_report, stats, call, result, instrument, chem, layout in items:
+    for report, gene_report, stats, call, result, instrument, chem, layout, orient in items:
         click.echo(report.path)
         click.echo(f"  reads examined   {report.reads_examined}")
         click.echo(
@@ -286,6 +290,8 @@ def qc(
                 f"{name} {count / total:.0%}" for name, count in list(layout.archetypes.items())[:4]
             )
             click.echo(f"  structure        {parts}")
+        if orient.reads_examined:
+            click.echo(f"  orientation      {orient.dominant}; {orient.merge_advice}")
         click.echo(f"  primer state     {report.primer_state}")
         if gene_report.subfragment:
             click.echo(f"  subfragment      {gene_report.subfragment}")
@@ -323,6 +329,40 @@ def qc(
             click.echo(f"  {line}")
 
     if failures:
+        raise SystemExit(1)
+
+
+@main.command()
+@click.argument("source", type=click.Path(exists=True, path_type=str))
+@click.argument("destination", type=click.Path(path_type=str))
+@click.option(
+    "--leader/--no-leader",
+    "allow_leader",
+    default=None,
+    help="Trim barcode and spacer leaders (default: only when the file looks barcoded)",
+)
+@click.option("--max-reads", type=int, default=None, help="Cap reads written (default: all)")
+@click.pass_obj
+def trim(cfg, source, destination, allow_leader, max_reads):
+    """Trim primers, adapters and detected barcode leaders, then validate the result."""
+    from .qc import trim as trim_module
+
+    stats = trim_module.trim_file(
+        source, destination, allow_leader=allow_leader, max_reads=max_reads
+    )
+    click.echo(
+        f"{stats.reads} reads: {stats.trimmed} trimmed, {stats.unchanged} unchanged, "
+        f"{stats.empty} too short"
+    )
+    click.echo(
+        f"removed {stats.removed_5_total} bp from 5' ends and {stats.removed_3_total} bp "
+        f"from 3' ends; leader trimming {'on' if stats.leader_trimming else 'off'}"
+    )
+    validation = trim_module.validate_trimming(source, destination)
+    click.echo(f"validation: {'PASS' if validation.passed else 'FAIL'}")
+    for line in validation.evidence:
+        click.echo(f"  {line}")
+    if not validation.passed:
         raise SystemExit(1)
 
 

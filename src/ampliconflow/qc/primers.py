@@ -253,6 +253,7 @@ class PrimerHit:
     offset: int
     mismatches: int
     anchored: bool
+    length: int = 0
     variants: tuple[str, ...] = ()
 
 
@@ -301,6 +302,7 @@ def scan_read(
                         offset=offset,
                         mismatches=mismatches,
                         anchored=_is_anchored(end, offset, length, len(fragment), anchor_tolerance),
+                        length=length,
                         variants=pattern.variants,
                     )
                 )

@@ -24,6 +24,7 @@ from .identity import (
     signature_report,
 )
 from .instrument import InstrumentReport, infer_instrument
+from .orientation import OrientationReport, orientation_report
 from .primer_data import Primer
 from .primer_data import primers as primer_set
 from .primers import (
@@ -46,6 +47,7 @@ from .subfragment import (
     identify_subfragment,
     primer_position,
 )
+from .trim import TrimResult, TrimStats, TrimValidation, trim_file, trim_read, validate_trimming
 
 __all__ = [
     "EXPECTED_AMPLICON",
@@ -57,6 +59,7 @@ __all__ = [
     "FingerprintReport",
     "GateResult",
     "InstrumentReport",
+    "OrientationReport",
     "Primer",
     "PrimerHit",
     "PrimerReport",
@@ -64,6 +67,9 @@ __all__ = [
     "ReadStats",
     "SignatureReport",
     "StructureReport",
+    "TrimResult",
+    "TrimStats",
+    "TrimValidation",
     "Thresholds",
     "amplicon_length_ok",
     "check_16s",
@@ -84,6 +90,7 @@ __all__ = [
     "infer_instrument",
     "mismatch_budget",
     "method_key",
+    "orientation_report",
     "primer_position",
     "primer_set",
     "primers",
@@ -93,5 +100,8 @@ __all__ = [
     "signature_report",
     "structure_report",
     "subfragment",
+    "trim_file",
+    "trim_read",
+    "validate_trimming",
     "verdict",
 ]

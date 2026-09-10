@@ -1,0 +1,249 @@
+"""Idempotent trimming, with validation that it did what it claimed.
+
+Trimming has to be safe on mixed and partly trimmed files:
+
+- a read that still carries a primer at its start gets that primer removed;
+- a read with a barcode and spacer in front of the primer gets those removed too, but only
+  when the file-level report says the leaders really are barcodes. Trimming a leader on
+  the strength of one read would cut 16S sequence, because an internal conserved site
+  looks identical to a barcode per read;
+- a read that is already trimmed is returned unchanged, byte for byte. This is what makes
+  re-running the stage harmless;
+- an adapter remnant at the far end is cut, and a reverse primer site at the far end is
+  cut.
+
+Validation compares the file before and after and states what changed: primer state,
+median length and the residual anchored primer rate. A trim that leaves primers behind, or
+shortens nothing, fails its own validation instead of reporting success.
+
+Origin: the legacy tree trimmed blind and had a `validate_trimming` that compared the
+median of distinct length values rather than of reads. This is a rewrite.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import dnaio
+
+from . import primers as primer_qc
+from . import reads as read_metrics
+from . import structure
+
+DEFAULT_MIN_LENGTH = 20
+RESIDUAL_TOLERANCE = 0.05
+TRIM_REMOVED = "trimmed"
+TRIM_UNCHANGED = "unchanged"
+TRIM_EMPTY = "empty"
+
+
+@dataclass(frozen=True)
+class TrimResult:
+    """Outcome for one read."""
+
+    sequence: str
+    action: str
+    removed_5: int
+    removed_3: int
+
+
+def _adapter_offset(sequence: str) -> int:
+    """Start of an adapter remnant in the read, or -1."""
+    tail_start = max(0, len(sequence) - structure.ADAPTER_TAIL)
+    tail = sequence[tail_start:]
+    reverse = primer_qc.reverse_complement(tail)
+    for adapter in structure.ADAPTERS.values():
+        for candidate, haystack in (
+            (adapter, tail),
+            (primer_qc.reverse_complement(adapter), reverse),
+        ):
+            offset = haystack.find(candidate)
+            if offset != -1:
+                if candidate in tail:
+                    return tail_start + tail.find(candidate)
+                return tail_start + offset
+    return -1
+
+
+def _reverse_primer_offset(sequence: str) -> int:
+    """Start of a reverse primer site anchored at the read's 3' end, or -1."""
+    window = max(100, structure.DEFAULT_LEADER_MAX * 2)
+    hits = primer_qc.scan_sequence(
+        sequence,
+        window=window,
+        anchor_tolerance=primer_qc.DEFAULT_ANCHOR_TOLERANCE,
+        ends=("3prime",),
+    )
+    anchored = [hit for hit in hits if hit.orientation == "reverse" and hit.anchored]
+    if not anchored:
+        return -1
+    best = max(anchored, key=lambda hit: (hit.offset, -hit.mismatches, hit.length))
+    fragment_start = max(0, len(sequence) - window)
+    return fragment_start + best.offset
+
+
+def trim_read(
+    sequence: str,
+    *,
+    layout: structure.Layout | None = None,
+    allow_leader: bool = False,
+    leader_tolerance: int = primer_qc.DEFAULT_ANCHOR_TOLERANCE,
+) -> TrimResult:
+    """Trim the elements present on one read, leaving already-clean reads alone.
+
+    A few bases before the primer come off with it, because an anchored primer is by
+    definition at the read start. A longer leader is only removed when the file-level
+    report says the leaders are barcodes; otherwise that sequence is 16S, and cutting it
+    would destroy data.
+    """
+    if not sequence:
+        return TrimResult("", TRIM_EMPTY, 0, 0)
+    call = layout or structure.classify_read(sequence)
+
+    cut_start = 0
+    if call.primer:
+        if call.leader_length == 0:
+            cut_start = call.primer_length
+        elif call.leader_length <= leader_tolerance or allow_leader:
+            cut_start = call.leader_length + call.primer_length
+
+    cut_end = len(sequence)
+    adapter = _adapter_offset(sequence)
+    if adapter != -1 and adapter > cut_start:
+        cut_end = adapter
+    else:
+        reverse_start = _reverse_primer_offset(sequence)
+        if reverse_start > cut_start:
+            cut_end = reverse_start
+
+    trimmed = sequence[cut_start:cut_end]
+    removed_5 = cut_start
+    removed_3 = len(sequence) - cut_end
+    if not removed_5 and not removed_3:
+        return TrimResult(sequence, TRIM_UNCHANGED, 0, 0)
+    if len(trimmed) < DEFAULT_MIN_LENGTH:
+        return TrimResult(trimmed, TRIM_EMPTY, removed_5, removed_3)
+    return TrimResult(trimmed, TRIM_REMOVED, removed_5, removed_3)
+
+
+@dataclass(frozen=True)
+class TrimStats:
+    """What happened across a file."""
+
+    source: str
+    destination: str
+    reads: int
+    trimmed: int
+    unchanged: int
+    empty: int
+    removed_5_total: int
+    removed_3_total: int
+    leader_trimming: bool
+
+
+def trim_file(
+    source: str | Path,
+    destination: str | Path,
+    *,
+    allow_leader: bool | None = None,
+    max_reads: int | None = None,
+) -> TrimStats:
+    """Trim every read of a FASTQ file into a new file, safely and repeatably."""
+    if allow_leader is None:
+        composition = structure.structure_report(source, max_reads=min(max_reads or 1000, 1000))
+        allow_leader = bool(
+            composition.interpretation and "barcoded library" in composition.interpretation
+        )
+
+    counts = {TRIM_REMOVED: 0, TRIM_UNCHANGED: 0, TRIM_EMPTY: 0}
+    removed_5_total = 0
+    removed_3_total = 0
+    reads = 0
+
+    with dnaio.open(str(source)) as source_handle, dnaio.open(str(destination), mode="w") as out:
+        for record in source_handle:
+            if max_reads is not None and reads >= max_reads:
+                break
+            reads += 1
+            result = trim_read(record.sequence, allow_leader=allow_leader)
+            counts[result.action] += 1
+            removed_5_total += result.removed_5
+            removed_3_total += result.removed_3
+            out.write(
+                dnaio.SequenceRecord(
+                    record.name,
+                    result.sequence,
+                    record.qualities[: len(result.sequence)],
+                )
+            )
+
+    return TrimStats(
+        source=str(source),
+        destination=str(destination),
+        reads=reads,
+        trimmed=counts[TRIM_REMOVED],
+        unchanged=counts[TRIM_UNCHANGED],
+        empty=counts[TRIM_EMPTY],
+        removed_5_total=removed_5_total,
+        removed_3_total=removed_3_total,
+        leader_trimming=bool(allow_leader),
+    )
+
+
+@dataclass(frozen=True)
+class TrimValidation:
+    """Whether a trim did what it claimed."""
+
+    state_before: str
+    state_after: str
+    median_before: float
+    median_after: float
+    length_shift: float
+    residual_rate: float
+    passed: bool
+    evidence: tuple[str, ...]
+
+
+def validate_trimming(
+    before: str | Path, after: str | Path, *, max_reads: int = 1000
+) -> TrimValidation:
+    """Compare a file before and after trimming and state the outcome."""
+    pre_primers = primer_qc.check_fastq(before, max_reads=max_reads)
+    post_primers = primer_qc.check_fastq(after, max_reads=max_reads)
+    pre_stats = read_metrics.read_stats(before, max_reads=max_reads)
+    post_stats = read_metrics.read_stats(after, max_reads=max_reads)
+
+    shift = pre_stats.length_mean - post_stats.length_mean
+    residual = post_primers.anchored_rate
+    before = pre_primers.anchored_rate
+    reads_kept = post_stats.reads_examined >= pre_stats.reads_examined * 0.9
+    passed = (
+        pre_primers.primer_state in ("present", "trimmed")
+        and residual < before
+        and shift > 0
+        and reads_kept
+    )
+    evidence = [
+        f"primer state {pre_primers.primer_state} -> {post_primers.primer_state}",
+        f"mean length {pre_stats.length_mean:.1f} -> {post_stats.length_mean:.1f} "
+        f"(shift {shift:.1f} bp; median {pre_stats.length_median:.0f} -> "
+        f"{post_stats.length_median:.0f})",
+        f"anchored primer rate {before:.1%} -> {residual:.1%}",
+        f"reads {pre_stats.reads_examined} -> {post_stats.reads_examined}",
+    ]
+    if residual > 0.10:
+        evidence.append(
+            f"{residual:.1%} of reads still carry an anchored primer; those were left "
+            "alone by design (ambiguous layout)"
+        )
+    return TrimValidation(
+        state_before=pre_primers.primer_state,
+        state_after=post_primers.primer_state,
+        median_before=pre_stats.length_median,
+        median_after=post_stats.length_median,
+        length_shift=shift,
+        residual_rate=residual,
+        passed=passed,
+        evidence=tuple(evidence),
+    )

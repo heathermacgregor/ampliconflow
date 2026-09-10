@@ -39,6 +39,7 @@ from pathlib import Path
 import dnaio
 
 from . import primers as primer_qc
+from .primer_data import by_name
 
 DEFAULT_MAX_READS = 2_000
 DEFAULT_LEADER_MAX = 25
@@ -71,6 +72,7 @@ class Layout:
     leader: str
     primer: str | None = None
     primer_mismatches: int | None = None
+    primer_length: int = 0
     reverse_primer: str | None = None
     adapter: str | None = None
     internal_primer: str | None = None
@@ -82,6 +84,14 @@ class Layout:
         return self.archetype == OFFSET_PRIMER
 
 
+def _primer_length(name: str | None) -> int:
+    """Length of a primer's reference sequence, longest variant when names repeat."""
+    if not name:
+        return 0
+    variants = by_name().get(name.upper(), ())
+    return max((len(primer.seq) for primer in variants), default=0)
+
+
 def _adapter_in(sequence: str) -> str | None:
     """Adapter read-through at the far end of the read, either strand."""
     tail = sequence[-ADAPTER_TAIL:]
@@ -90,6 +100,21 @@ def _adapter_in(sequence: str) -> str | None:
         if adapter in tail or adapter in reverse:
             return name
     return None
+
+
+def _best_hit(hits: list, *, prefer: str):
+    """Pick the most specific hit at the relevant end.
+
+    Several primers often match the same site, and a shorter one is a prefix of a longer
+    one. Choosing the longest match avoids leaving primer residues behind after trimming.
+    """
+    if not hits:
+        return None
+    if prefer == "start":
+        # Fewest mismatches first, then nearest the read start, then the longest primer.
+        return max(hits, key=lambda hit: (-hit.mismatches, -hit.offset, hit.length))
+    # Fewest mismatches first, then nearest the read end, then the longest primer.
+    return max(hits, key=lambda hit: (-hit.mismatches, hit.offset, hit.length))
 
 
 def classify_read(
@@ -114,13 +139,13 @@ def classify_read(
         ends=("5prime", "3prime", "any"),
     )
 
-    forward = next(
-        (hit for hit in hits if hit.orientation == "forward" and hit.end == "5prime"),
-        None,
+    forward = _best_hit(
+        [hit for hit in hits if hit.orientation == "forward" and hit.end == "5prime"],
+        prefer="start",
     )
-    reverse = next(
-        (hit for hit in hits if hit.orientation == "reverse" and hit.end == "3prime"),
-        None,
+    reverse = _best_hit(
+        [hit for hit in hits if hit.orientation == "reverse" and hit.end == "3prime"],
+        prefer="end",
     )
     internal = next(
         (
@@ -159,6 +184,7 @@ def classify_read(
         leader=leader,
         primer=forward.name,
         primer_mismatches=forward.mismatches,
+        primer_length=_primer_length(forward.name),
         reverse_primer=reverse.name if reverse else None,
         adapter=adapter,
         internal_primer=internal.name if internal else None,
