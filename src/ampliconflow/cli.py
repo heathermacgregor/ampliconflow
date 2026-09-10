@@ -53,13 +53,110 @@ def find(cfg, query, **filters):
 
 @main.command()
 @click.argument("target")
-@click.option("--source", type=click.Choice(["local", "ena", "sra"]), default=None)
-@click.option("--engine", default=None, help="Force an engine backend")
-@click.option("--dry-run", is_flag=True, default=False)
+@click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))
+@click.option(
+    "--source", type=click.Choice(["local", "ena", "sra"]), default="local", show_default=True
+)
+@click.option(
+    "--max-reads", type=int, default=2000, show_default=True, help="Reads sampled per run"
+)
+@click.option("--trim/--no-trim", default=True, show_default=True)
+@click.option("--force", is_flag=True, default=False, help="Re-run stages whose artifacts exist")
+@click.option(
+    "--method",
+    "s16_method",
+    type=click.Choice(["auto", "primer", "signature", "alignment"]),
+    default="auto",
+    show_default=True,
+)
+@click.option("--min-16s-rate", type=float, default=0.5, show_default=True)
+@click.option("--phix-fail", type=float, default=0.01, show_default=True)
+@click.option("--adapter-warn", type=float, default=0.05, show_default=True)
+@click.option(
+    "--ignore-gate", is_flag=True, default=False, help="Do not fail the command when the gate fails"
+)
 @click.pass_obj
-def run(cfg, target, source, engine, dry_run):
-    """Process a selection set, accession, or local path end-to-end."""
-    raise NotImplementedError("run lands in P1 (local) / P3 (SRA)")
+def run(
+    cfg,
+    target,
+    out_dir,
+    source,
+    max_reads,
+    trim,
+    force,
+    s16_method,
+    min_16s_rate,
+    phix_fail,
+    adapter_warn,
+    ignore_gate,
+):
+    """Process a local directory end to end: discover, QC, gate, trim, manifest."""
+    from .pipeline import run_pipeline
+    from .qc.gate import Thresholds
+
+    if source != "local":
+        raise click.ClickException(
+            f"{source} ingest is not implemented yet (P2/P3); use --source local"
+        )
+    result = run_pipeline(
+        target,
+        Path(out_dir),
+        max_reads=max_reads,
+        do_trim=trim,
+        force=force,
+        method=s16_method,
+        thresholds=Thresholds(
+            min_16s_rate=min_16s_rate, phix_fail=phix_fail, adapter_warn=adapter_warn
+        ),
+    )
+    click.echo(f"study {result.manifest.study_accession}: {len(result.outcomes)} run(s)")
+    for outcome in result.outcomes:
+        state = "pass" if outcome.gate_passed else "FAIL"
+        trimmed = ""
+        if outcome.trimmed_path:
+            trimmed = f"  trimmed={outcome.trimmed_path}"
+        click.echo(
+            f"  {outcome.run_accession:<16} {state:<4} {outcome.identity_call} via "
+            f"{outcome.identity_method}, primers {outcome.primer_state}, "
+            f"reads {outcome.read_count}{trimmed}"
+        )
+        if outcome.failed_checks:
+            click.echo(f"    failed: {', '.join(outcome.failed_checks)}")
+    for line in result.manifest.notes:
+        click.echo(f"cohorts: {line}")
+    click.echo(f"manifest -> {result.out / 'manifest.json'}")
+    if not result.passed:
+        click.echo("gate failed for at least one run")
+        if not ignore_gate:
+            raise SystemExit(1)
+
+
+@main.command()
+@click.argument("run_dir", type=click.Path(exists=True, path_type=str))
+@click.pass_obj
+def status(cfg, run_dir):
+    """Show what a run directory contains, from its manifest."""
+    from .pipeline import read_manifest
+
+    manifest = read_manifest(Path(run_dir))
+    click.echo(f"study: {manifest.study_accession}")
+    click.echo(f"created: {manifest.created_at}")
+    click.echo(f"stages: {', '.join(manifest.stages)}")
+    click.echo(f"exit_status: {manifest.exit_status}")
+    if manifest.thresholds:
+        limits = ", ".join(f"{key}={value}" for key, value in manifest.thresholds.items())
+        click.echo(f"thresholds: {limits}")
+    for accession, verdict in manifest.verdicts.items():
+        gene = verdict.target_gene.value if verdict.target_gene else "unknown"
+        state = "pass" if verdict.passed else "fail"
+        primers = ",".join(verdict.primers) or "none"
+        click.echo(
+            f"  {accession:<16} {state:<4} {gene} {verdict.subfragment or '-'} primers={primers}"
+        )
+    for accession, path in manifest.per_run.items():
+        click.echo(f"  report {accession}: {path}")
+    for line in manifest.notes:
+        click.echo(f"  note: {line}")
 
 
 @main.command()
@@ -68,14 +165,6 @@ def run(cfg, target, source, engine, dry_run):
 def analyze(cfg, table):
     """Optional downstream: diversity, ordination, figures."""
     raise NotImplementedError("analyze lands in P5 (ampflow[downstream])")
-
-
-@main.command()
-@click.argument("run_dir")
-@click.pass_obj
-def status(cfg, run_dir):
-    """Show status of a run directory."""
-    raise NotImplementedError("status lands in P1")
 
 
 @main.command()

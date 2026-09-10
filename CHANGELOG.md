@@ -6,5 +6,26 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- QC layer (P1): primer detection with anchored, exact and internal rates; 16S identity
+  from anchored primers or a conserved-motif signature, chosen automatically; read length
+  and quality metrics; read layout classification; orientation and merge sanity; instrument
+  inference from headers; chemistry fingerprints from the reads; method cohorts; and a
+  pass/warn/fail gate that exits non-zero on failure. `ampflow qc` reports all of it.
+- Idempotent trimming with validation: trims only the elements present on each read,
+  returns already-trimmed reads unchanged, and fails its own validation if primers survive
+  or reads are lost. `ampflow trim`.
+- Local discovery (`sources.local`) with mate-aware grouping and capped read counts, plus
+  the local end-to-end path: `ampflow run` writes per-run QC reports and a manifest, and
+  `ampflow status` reads it back.
+- `ampflow publish` converts an h5ad into the web release layout (contract v0.1), and
+  `ampflow refs update|info` manages the probeBase primer snapshot.
+- Test controls taken from public runs (a mock community, LUCAS, CALeDNA), with the
+  expected behaviour of each documented in `docs/qc-controls.md`, and the metadata
+  workstream recorded in `docs/metadata-plan.md`.
+
+### Changed
+- `q30_warn` gate default lowered from 0.80 to 0.70 on control evidence.
+
+### Added (earlier)
 - P0 scaffold: package layout, CLI shell (`ampflow`), core models, config,
   source/QC/engine stubs, tests, CI.

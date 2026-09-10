@@ -1,0 +1,259 @@
+"""Local end-to-end: discover, QC, trim, and record what actually happened.
+
+Stages, in order, for a local directory (no network):
+
+    discover -> qc -> trim
+
+Each stage writes its artifacts under the output directory and records them in
+`manifest.json`. A stage whose artifacts already exist is skipped unless `force` is set,
+so a second run resumes instead of repeating work. The gate decides the exit status: a run
+whose reads fail QC is recorded as failed with its reasons, rather than quietly passing.
+
+Nothing is invented. Discovery uses file names only (see `sources.local`), the QC payload
+holds the numbers the checkers measured, and the manifest records which reads were left
+untrimmed and why. Every report keeps the thresholds it was judged against, so a verdict
+can be re-read against the settings that produced it.
+"""
+
+from __future__ import annotations
+
+import platform
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import dnaio
+
+from . import __version__
+from .models import QcVerdict, RunManifest
+from .qc import (
+    check_16s_reads,
+    check_primers,
+    cohort_report,
+    evidence_lines,
+    identity,
+    infer_instrument,
+    orientation_report,
+    read_fingerprint,
+    read_stats,
+    structure_report,
+)
+from .qc import (
+    gate as gate_module,
+)
+from .qc import (
+    trim as trim_module,
+)
+from .qc import (
+    verdict as gene_verdict,
+)
+from .sources.local import LocalBundle, RunFiles, discover
+from .storage import formats
+
+MANIFEST_NAME = "manifest.json"
+QC_DIR = "qc"
+TRIM_DIR = "trimmed"
+STAGES = ("discover", "qc", "trim")
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    """What happened to one run."""
+
+    run_accession: str
+    files: tuple[str, ...]
+    read_count: int | None
+    identity_call: str
+    identity_method: str
+    primer_state: str
+    gate_passed: bool
+    failed_checks: tuple[str, ...]
+    report_path: str
+    trimmed_path: str | None
+    trim_validation_passed: bool | None
+
+
+@dataclass(frozen=True)
+class PipelineResult:
+    """Outcome of a local end-to-end run."""
+
+    out: Path
+    bundle: LocalBundle
+    manifest: RunManifest
+    outcomes: tuple[RunOutcome, ...]
+
+    @property
+    def passed(self) -> bool:
+        return all(outcome.gate_passed for outcome in self.outcomes)
+
+
+def _tool_versions() -> dict[str, str]:
+    return {
+        "ampliconflow": __version__,
+        "python": platform.python_version(),
+        "dnaio": getattr(dnaio, "__version__", "unknown"),
+    }
+
+
+def _payload(
+    files: RunFiles,
+    *,
+    max_reads: int,
+    method: str,
+    thresholds: gate_module.Thresholds,
+    trimmed_path: Path | None,
+    trim_stats: trim_module.TrimStats | None,
+    trim_validation: trim_module.TrimValidation | None,
+) -> dict[str, Any]:
+    """Everything measured for one run, in one JSON document."""
+    primary = files.files[0]
+    primer_report = check_primers(primary, max_reads=max_reads)
+    gene_report = check_16s_reads(primary, max_reads=min(max_reads, 1000))
+    stats = read_stats(primary, max_reads=max_reads)
+    signature = identity.signature_report(primary, max_reads=min(max_reads, 1000))
+    call = identity.identity_call(
+        primer_report=primer_report,
+        signature=signature,
+        method=method,
+        min_rate=thresholds.min_16s_rate,
+    )
+    result = gate_module.evaluate(
+        identity=call, primer_report=primer_report, read_stats=stats, thresholds=thresholds
+    )
+    verdict = gene_verdict(gene_report, run_accession=files.accession)
+
+    return {
+        "run_accession": files.accession,
+        "files": [str(path) for path in files.files],
+        "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "read_count_capped": files.read_count_capped,
+        "reads": asdict(stats),
+        "primers": [asdict(stat) for stat in primer_report.stats],
+        "primer_state": primer_report.primer_state,
+        "contamination": primer_report.contamination,
+        "identity": asdict(call),
+        "signature": asdict(signature),
+        "instrument": asdict(infer_instrument(primary, max_reads=min(max_reads, 500))),
+        "fingerprint": asdict(read_fingerprint(primary, max_reads=min(max_reads, 1000))),
+        "structure": asdict(structure_report(primary, max_reads=min(max_reads, 1000))),
+        "orientation": asdict(orientation_report(primary, max_reads=min(max_reads, 1000))),
+        "gate": {
+            "passed": result.passed,
+            "thresholds": asdict(thresholds),
+            "checks": [asdict(check) for check in result.checks],
+        },
+        "verdict": verdict.model_dump(mode="json"),
+        "trim": None
+        if trim_stats is None
+        else {
+            "destination": str(trimmed_path),
+            "stats": asdict(trim_stats),
+            "validation": None if trim_validation is None else asdict(trim_validation),
+        },
+    }
+
+
+def run_pipeline(
+    source: str | Path,
+    out: str | Path,
+    *,
+    max_reads: int = 2_000,
+    do_trim: bool = True,
+    force: bool = False,
+    method: str = "auto",
+    thresholds: gate_module.Thresholds | None = None,
+) -> PipelineResult:
+    """Run discover, QC and trim over a local directory and write a manifest."""
+    limits = thresholds or gate_module.Thresholds()
+    out_dir = Path(out)
+    (out_dir / QC_DIR).mkdir(parents=True, exist_ok=True)
+    bundle = discover(source)
+
+    outcomes: list[RunOutcome] = []
+    verdicts: dict[str, QcVerdict] = {}
+    per_run: dict[str, str] = {}
+    counts: dict[str, int] = {}
+
+    for files in bundle.run_files:
+        report_path = out_dir / QC_DIR / f"{files.accession}.json"
+        trimmed_path = out_dir / TRIM_DIR / f"{files.accession}.trimmed.fastq.gz"
+
+        trim_stats: trim_module.TrimStats | None = None
+        trim_validation: trim_module.TrimValidation | None = None
+        if do_trim and (force or not trimmed_path.exists()):
+            (out_dir / TRIM_DIR).mkdir(parents=True, exist_ok=True)
+            trim_stats = trim_module.trim_file(files.files[0], trimmed_path, max_reads=max_reads)
+            trim_validation = trim_module.validate_trimming(
+                files.files[0], trimmed_path, max_reads=max_reads
+            )
+
+        if force or not report_path.exists():
+            payload = _payload(
+                files,
+                max_reads=max_reads,
+                method=method,
+                thresholds=limits,
+                trimmed_path=trimmed_path if trim_stats else None,
+                trim_stats=trim_stats,
+                trim_validation=trim_validation,
+            )
+            formats.write_json(report_path, payload)
+        else:
+            payload = formats.read_json(report_path)
+
+        verdict = QcVerdict.model_validate(payload["verdict"])
+        verdicts[files.accession] = verdict
+        per_run[files.accession] = str(report_path)
+        if files.read_count is not None:
+            counts[files.accession] = files.read_count
+
+        trim_section = payload.get("trim") or {}
+        validation = trim_section.get("validation") or {}
+        outcomes.append(
+            RunOutcome(
+                run_accession=files.accession,
+                files=tuple(str(path) for path in files.files),
+                read_count=files.read_count,
+                identity_call=payload["identity"]["call"],
+                identity_method=payload["identity"]["method"],
+                primer_state=payload["primer_state"],
+                gate_passed=bool(payload["gate"]["passed"]),
+                failed_checks=tuple(
+                    check["name"]
+                    for check in payload["gate"]["checks"]
+                    if check["status"] == "fail"
+                ),
+                report_path=str(report_path),
+                trimmed_path=str(trimmed_path) if trimmed_path.exists() else None,
+                trim_validation_passed=validation.get("passed"),
+            )
+        )
+
+    cohort = cohort_report(list(verdicts.values()))
+    stages = ["discover", "qc"] + (["trim"] if do_trim else [])
+    manifest = RunManifest(
+        study_accession=bundle.study.accession,
+        stages=stages,
+        artifacts={accession: path for accession, path in per_run.items()},
+        tool_versions=_tool_versions(),
+        exit_status=0 if all(outcome.gate_passed for outcome in outcomes) else 1,
+        created_at=datetime.now(timezone.utc),
+        per_run=per_run,
+        verdicts=verdicts,
+        counts=counts,
+        thresholds={
+            "min_16s_rate": limits.min_16s_rate,
+            "phix_fail": limits.phix_fail,
+            "adapter_warn": limits.adapter_warn,
+        },
+        cohorts=[key.label for key in cohort.groups],
+        notes=list(evidence_lines(cohort)) if cohort.total_runs > 1 else [],
+    )
+    formats.write_text(out_dir / MANIFEST_NAME, manifest.model_dump_json(indent=2))
+    return PipelineResult(out=out_dir, bundle=bundle, manifest=manifest, outcomes=tuple(outcomes))
+
+
+def read_manifest(out: str | Path) -> RunManifest:
+    """Load the manifest written by `run_pipeline`."""
+    return RunManifest.model_validate_json(formats.read_text(Path(out) / MANIFEST_NAME))

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 
 from pydantic import BaseModel, Field
@@ -80,3 +80,10 @@ class RunManifest(BaseModel):
     artifacts: dict[str, str] = Field(default_factory=dict)
     tool_versions: dict[str, str] = Field(default_factory=dict)
     exit_status: int = 0
+    created_at: datetime | None = None
+    per_run: dict[str, str] = Field(default_factory=dict)
+    verdicts: dict[str, QcVerdict] = Field(default_factory=dict)
+    counts: dict[str, int] = Field(default_factory=dict)
+    thresholds: dict[str, float] = Field(default_factory=dict)
+    cohorts: list[str] = Field(default_factory=list)
+    notes: list[str] = Field(default_factory=list)
