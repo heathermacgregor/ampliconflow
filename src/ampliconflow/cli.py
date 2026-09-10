@@ -199,6 +199,8 @@ def qc(
         )
         stats = checkers.read_stats(path, max_reads=max_reads)
         signature = checkers.signature_report(path, max_reads=min(max_reads, 1000))
+        instrument = checkers.infer_instrument(path, max_reads=min(max_reads, 500))
+        chem = checkers.read_fingerprint(path, max_reads=min(max_reads, 1000))
         try:
             call = checkers.identity_call(
                 primer_report=primer_report,
@@ -224,7 +226,7 @@ def qc(
         )
         if result is not None and not result.passed:
             failures += 1
-        items.append((primer_report, gene_report, stats, call, result))
+        items.append((primer_report, gene_report, stats, call, result, instrument, chem))
 
     if as_json:
         payload = [
@@ -238,6 +240,8 @@ def qc(
                 "contamination": report.contamination,
                 "reads": asdict(stats),
                 "identity": asdict(call),
+                "instrument": asdict(instrument),
+                "fingerprint": asdict(chem),
                 "gate": None
                 if result is None
                 else {
@@ -245,14 +249,14 @@ def qc(
                     "checks": [asdict(check) for check in result.checks],
                 },
             }
-            for report, _, stats, call, result in items
+            for report, _, stats, call, result, instrument, chem in items
         ]
         click.echo(jsonlib.dumps(payload, indent=2))
         if failures:
             raise SystemExit(1)
         return
 
-    for report, gene_report, stats, call, result in items:
+    for report, gene_report, stats, call, result, instrument, chem in items:
         click.echo(report.path)
         click.echo(f"  reads examined   {report.reads_examined}")
         click.echo(
@@ -266,6 +270,12 @@ def qc(
             )
         click.echo(f"  GC / N           {stats.gc_rate:.1%} / {stats.n_rate:.2%}")
         click.echo(f"  16S identity     {call.call} via {call.method} ({call.rate:.1%})")
+        click.echo(f"  instrument       {instrument.summary} (confidence {instrument.confidence})")
+        if chem.chemistry:
+            click.echo(
+                f"  chemistry        {chem.chemistry} (confidence {chem.confidence}, "
+                f"poly-G {chem.poly_g_rate:.1%}, 3' Q drop {chem.quality_drop:.1f})"
+            )
         click.echo(f"  primer state     {report.primer_state}")
         if gene_report.subfragment:
             click.echo(f"  subfragment      {gene_report.subfragment}")

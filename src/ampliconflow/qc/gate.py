@@ -28,7 +28,7 @@ class Thresholds:
     min_reads: int = 100
     phix_fail: float = 0.01
     adapter_warn: float = 0.05
-    q30_warn: float = 0.80
+    q30_warn: float = 0.70
     n_rate_warn: float = 0.01
 
 

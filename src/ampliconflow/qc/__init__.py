@@ -10,6 +10,8 @@ Import surface:
 from __future__ import annotations
 
 from . import gene, primers, subfragment
+from .fingerprint import FingerprintReport
+from .fingerprint import fingerprint as read_fingerprint
 from .gate import Check, GateResult, Thresholds, evaluate
 from .gene import GeneReport, check_16s, verdict
 from .gene import check_fastq as check_16s_reads
@@ -20,6 +22,7 @@ from .identity import (
     identity_call,
     signature_report,
 )
+from .instrument import InstrumentReport, infer_instrument
 from .primer_data import Primer
 from .primer_data import primers as primer_set
 from .primers import (
@@ -48,7 +51,9 @@ __all__ = [
     "GeneReport",
     "IdentityCall",
     "Check",
+    "FingerprintReport",
     "GateResult",
+    "InstrumentReport",
     "Primer",
     "PrimerHit",
     "PrimerReport",
@@ -64,9 +69,12 @@ __all__ = [
     "detect_primers",
     "evaluate",
     "expected_amplicon",
+    "fingerprint",
+    "read_fingerprint",
     "gene",
     "identify_subfragment",
     "identity_call",
+    "infer_instrument",
     "mismatch_budget",
     "primer_position",
     "primer_set",
