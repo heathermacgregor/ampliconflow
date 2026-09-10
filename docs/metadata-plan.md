@@ -14,15 +14,17 @@ built once, correctly.
 - the drop list (`should_drop`: submission bookkeeping, free text, internal ids);
 - `from_payload`, which reads the QC payload (identity, verdict, instrument, fingerprint,
   reads, files) for the `detected_from_reads` fields and layers archive fields on top.
+  Archive fields may be raw source names (ENA, BioSample): `COLUMN_MAP` plus
+  `map_archive_fields` rename them to our columns (units in the name, for example
+  `depth` -> `depth_m`) and drop the bookkeeping fields.
 
 The pipeline writes a `metadata` section in every run report and puts the resolved
 `platform` on the run verdict, so `qc/cohorts.py` now groups by target gene, subfragment,
 anchored primers and platform.
 
-Not yet built: the ENA/BioSample adapters and the source-field-to-column mapping (the
-builder expects archive fields already under our column names); the raw payload store and
-its per-study hashes; the ENVO and ISO 3166 controlled vocabularies; the unified
-`unknown` versus `not applicable` encoding.
+Not yet built: the ENA/BioSample adapters (the source-to-column mapping is in; the
+fetching is not); the raw payload store and its per-study hashes; the ENVO and ISO 3166
+controlled vocabularies; the unified `unknown` versus `not applicable` encoding.
 
 ## Requirements
 

@@ -91,3 +91,46 @@ def test_to_json_is_serialisable() -> None:
     run = metadata.RunMetadata("R1")
     run.add("platform", "MiSeq", source=metadata.ARCHIVE)
     json.dumps(run.to_json())  # must not raise
+
+
+def test_map_archive_fields_renames_and_drops() -> None:
+    mapped = metadata.map_archive_fields(
+        {
+            "instrument_platform": "ILLUMINA",
+            "library_strategy": "AMPLICON",
+            "collection_date": "2019-06-01",
+            "depth": "5",
+            "environment_biome": "soil",
+            "read_count": 1234,
+            "submission_date": "x",
+            "center_name": "y",
+            "empty_field": None,
+        }
+    )
+
+    assert mapped["platform"] == "ILLUMINA"
+    assert mapped["library_strategy"] == "AMPLICON"
+    assert mapped["depth_m"] == "5"
+    assert mapped["environment"] == "soil"
+    assert mapped["read_count"] == 1234
+    assert "submission_date" not in mapped
+    assert "center_name" not in mapped
+    assert "empty_field" not in mapped
+
+
+def test_from_payload_maps_raw_archive_names() -> None:
+    run = metadata.from_payload(
+        "R1",
+        {"identity": {"call": "16S"}},
+        archive={
+            "instrument_platform": "Illumina",
+            "library_strategy": "AMPLICON",
+            "submission_date": "x",
+        },
+    )
+    columns = run.columns()
+
+    assert columns["target_gene"] == "16S"
+    assert columns["platform"] == "Illumina"
+    assert columns["library_strategy"] == "AMPLICON"
+    assert "submission_date" not in columns

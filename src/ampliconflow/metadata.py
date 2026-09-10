@@ -67,6 +67,54 @@ def should_drop(source_field: str) -> bool:
     return name in DROP_EXACT or name.startswith(DROP_PREFIXES)
 
 
+# Source field -> our column, matched case-insensitively. A field not listed and not on the
+# drop list keeps its own lower-cased name. Units live in the column name (depth_m).
+COLUMN_MAP: dict[str, str] = {
+    "instrument_platform": "platform",
+    "instrument_model": "instrument_model",
+    "library_strategy": "library_strategy",
+    "library_source": "library_source",
+    "library_selection": "library_selection",
+    "library_layout": "library_layout",
+    "target_gene": "target_gene",
+    "read_count": "read_count",
+    "base_count": "base_count",
+    "collection_date": "collection_date",
+    "latitude": "latitude",
+    "longitude": "longitude",
+    "lat": "latitude",
+    "lon": "longitude",
+    "depth": "depth_m",
+    "country": "country",
+    "host": "host",
+    "environment_biome": "environment",
+    "environment_material": "environment",
+    "environment_feature": "environment",
+    "environment_site": "environment",
+}
+
+
+def snake(name: str) -> str:
+    """Our column name for a source field: mapped, else lower-cased."""
+    key = name.strip().lower()
+    return COLUMN_MAP.get(key, key)
+
+
+def map_archive_fields(raw: dict[str, Any]) -> dict[str, Any]:
+    """Map raw source fields (ENA, BioSample) to our columns, dropping bookkeeping.
+
+    A field with no value is skipped. When two source fields map to the same column
+    (environment_biome and environment_material, say) the first non-null value wins; the
+    caller can reconcile the rest if it cares.
+    """
+    mapped: dict[str, Any] = {}
+    for name, value in raw.items():
+        if value is None or should_drop(name):
+            continue
+        mapped.setdefault(snake(name), value)
+    return mapped
+
+
 def payload_hash(payload: dict[str, Any] | str) -> str:
     """Stable sha256 of a raw payload, before any parsing."""
     blob = payload if isinstance(payload, str) else json.dumps(payload, sort_keys=True, default=str)
@@ -188,8 +236,8 @@ def from_payload(
     """Build run metadata from a QC payload, then layer any archive fields on top.
 
     The payload is what our checkers measured, so those values are `detected_from_reads`.
-    Archive fields are expected under our column names (the source-to-column mapping is a
-    later step); bookkeeping fields are dropped here.
+    Archive fields may be raw source names (from ENA or BioSample); `map_archive_fields`
+    renames them to our columns and drops the bookkeeping fields.
     """
     metadata = RunMetadata(run_accession)
     identity = payload.get("identity") or {}
@@ -215,8 +263,6 @@ def from_payload(
     files = payload.get("files") or []
     metadata.add("library_layout", "paired" if len(files) >= 2 else "single", source=DETECTED)
 
-    for name, value in (archive or {}).items():
-        if should_drop(name):
-            continue
+    for name, value in map_archive_fields(archive or {}).items():
         metadata.add(name, value, source=ARCHIVE, retrieved_at=retrieved_at, payload_hash=archive_hash)
     return metadata
