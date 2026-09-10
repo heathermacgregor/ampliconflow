@@ -30,6 +30,11 @@ controlled vocabularies; the unified `unknown` versus `not applicable` encoding.
 
 - **Provenance for every field.** Date fetched, source URL, and the raw payload kept
   before any parsing, so the original is recoverable after our transformation.
+- **Fetch every level before parsing** (Rue, 2026-09-10). Pull the raw records for study,
+  project (BioProject), sample (BioSample), experiment, run and submission first, keep each
+  one (accession, URL, date, hash), and parse only afterwards. The raw submission, sample
+  and experiment fields (aliases, sample names, titles, descriptions) are usually the key
+  that maps a run to the paper's sample table, and a parse-first design discards them.
 - **One consistent column naming schema** across sources: ENA, BioSample, ENVO,
   publications, and anything added later.
 - **Drop useless information** from the final product rather than carrying it along.
@@ -100,8 +105,10 @@ SBS, so the disagreement is surfaced instead of hidden behind one value.
 
 ## Open questions
 
-- Raw payload per run or per study? Per study is far smaller; per run is more precise.
-  Current lean: per study, plus per-run hashes.
+- Raw payload per run or per study, or per level? Rue's call (2026-09-10): fetch all
+  levels raw first (study, project, sample, experiment, run, submission) and keep every
+  record keyed by accession with its own hash and URL; the parsed columns come after. A
+  study-level index points at its records.
 - How to encode "unknown" versus "not applicable" without turning both into null.
 - Whether the comparability share should be 10% or a fixed minimum run count.
 - Whether a `Library` entity is ever needed, or library prep stays as run attributes
