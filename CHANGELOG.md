@@ -21,7 +21,10 @@ Format follows Keep a Changelog; versioning follows SemVer.
   `ampflow refs update|info` manages the probeBase primer snapshot.
 - Test controls taken from public runs (a mock community, LUCAS, CALeDNA), with the
   expected behaviour of each documented in `docs/qc-controls.md`, and the metadata
-  workstream recorded in `docs/metadata-plan.md`.
+  workstream recorded in `docs/metadata-plan.md`. Two synthetic controls (a 2% PhiX
+  spike and a degraded-quality copy of the mock), built reproducibly by
+  `tools/make_controls.py` and labelled synthetic, close the operations the archive
+  cannot supply at fixture size.
 
 ### Changed
 - `q30_warn` gate default lowered from 0.80 to 0.70 on control evidence.

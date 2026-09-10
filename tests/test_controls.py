@@ -17,6 +17,9 @@ FIXTURES = Path(__file__).parent / "fixtures"
 MOCK = FIXTURES / "mock_DRR409460_r1_200.fastq.gz"
 LUCAS = FIXTURES / "lucas_primers_SRR24061660_r1_200.fastq.gz"
 CALEDNA = FIXTURES / "caledna_adapters_SRR13730750_r1_200.fastq.gz"
+# Synthetic controls (tools/make_controls.py): constructed ground truth, labelled synthetic.
+PHIX_SPIKE = FIXTURES / "mock_DRR409460_r1_200_phix2.fastq.gz"
+LOWQ = FIXTURES / "mock_DRR409460_r1_200_lowq.fastq.gz"
 
 
 def _call_for(path: Path) -> identity.IdentityCall:
@@ -65,6 +68,36 @@ def test_caledna_is_the_adapter_and_low_quality_control() -> None:
     assert result.passed is False
     assert "16S identity" in {check.name for check in result.failed}
     assert stats.q30_rate is not None and stats.q30_rate < 0.70
+
+
+def test_phix_spike_is_detected_and_fails_the_gate() -> None:
+    """Synthetic positive control for PhiX contamination: 2% of the mock reads are
+    replaced with PhiX174 reads that carry the detector's marker. Ground truth is
+    constructed (see tools/make_controls.py), so this control is labelled synthetic."""
+    primer_report = primer_qc.check_fastq(PHIX_SPIKE, max_reads=200)
+    call = _call_for(PHIX_SPIKE)
+    stats = reads.read_stats(PHIX_SPIKE, max_reads=200)
+    result = gate.evaluate(identity=call, primer_report=primer_report, read_stats=stats)
+
+    assert primer_report.contamination["PhiX"] >= 0.02
+    assert call.call == "16S"  # the spike does not change the library's identity
+    assert result.passed is False
+    assert "PhiX" in {check.name for check in result.failed}
+
+
+def test_degraded_quality_control_warns_but_keeps_identity() -> None:
+    """Synthetic control for degraded base quality: the mock quality strings are
+    rewritten to a low, 3'-tapering ramp (tools/make_controls.py). The identity is
+    unchanged, so the gate warns on base quality only and still passes."""
+    primer_report = primer_qc.check_fastq(LOWQ, max_reads=200)
+    call = _call_for(LOWQ)
+    stats = reads.read_stats(LOWQ, max_reads=200)
+    result = gate.evaluate(identity=call, primer_report=primer_report, read_stats=stats)
+
+    assert stats.q30_rate is not None and stats.q30_rate < 0.70
+    assert call.call == "16S"
+    assert result.passed is True
+    assert "base quality" in {check.name for check in result.warned}
 
 
 def test_rewritten_headers_leave_the_instrument_unknown() -> None:
