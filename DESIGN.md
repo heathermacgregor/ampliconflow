@@ -206,3 +206,23 @@ pytest, pre-commit, GitHub Actions CI (3.10-3.12). Console script
 3. Which environment grid sources are in scope for `--with-environment`?
 4. Do we keep a QIIME 2 dependency at all, or standardise on vsearch + DADA2
    standalone for the denoise path on thar?
+
+## 19. Storage and file formats
+
+Keep everything we store efficient and small (Rue, 2026-09-09).
+
+| data | format | why |
+|---|---|---|
+| tabular outputs (tables, metadata frames) | parquet with zstd | columnar, small, schema-carrying |
+| queryable caches / indexes | sqlite | one file, no server, good for lookups |
+| arrays (matrices, embeddings) | npz / npy | compact, no text conversion |
+| sequences / trees | gzipped FASTA, compressed Newick | standard, small |
+| config, provenance, selection sets | JSON, only when small | human-readable, diffs well |
+| logs | compressed + rotated | bounded disk use |
+
+Rules: never pickle (unsafe, version-fragile). Nothing uncompressed above about
+1 MB stays on disk in text form. One canonical copy per dataset, no stray
+duplicates. Bundled snapshots are the exception that may live in git, and only
+while small (the primer snapshot is 65 KB today; if we bundle full probeBase with
+sequences, ship parquet+zstd plus a JSON provenance sidecar, not pretty JSON).
+Scratch files are deleted when the task that created them ends.
