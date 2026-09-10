@@ -166,7 +166,10 @@ ampflow find --geo-near 37.87,-122.27 --radius-km 50 --gene 16S
 
 Single config object (`ampliconflow.toml` + env overrides + CLI flags).
 State root defaults to XDG (`~/.local/share/ampliconflow`) and is fully
-configurable. No hardcoded homes anywhere. Layout:
+configurable, and the scratch directory is user-settable too (`--tmp-dir`,
+`AMPLICONFLOW_TMP_DIR`, or the `tmp_dir` field; default `<system temp>/ampliconflow`).
+No hardcoded homes or hardcoded `/tmp` anywhere. `ampflow config show` prints the
+resolved paths. Layout:
 
 ```
 <root>/cache/       metadata + query caches
@@ -222,10 +225,13 @@ Keep everything we store efficient and small (Rue, 2026-09-09).
 
 Rules: never pickle (unsafe, version-fragile). Nothing uncompressed above about
 1 MB stays on disk in text form. One canonical copy per dataset, no stray
-duplicates. Bundled snapshots are the exception that may live in git, and only
-while small (the primer snapshot is 65 KB today; if we bundle full probeBase with
-sequences, ship parquet+zstd plus a JSON provenance sidecar, not pretty JSON).
-Scratch files are deleted when the task that created them ends.
+duplicates. Scratch never hardcodes `/tmp`: temporary work goes to the configured
+scratch directory (`Config.tmp_path()`), which the user sets via `--tmp-dir`,
+`AMPLICONFLOW_TMP_DIR` or the config file. Bundled snapshots are the exception
+that may live in git, and only while small (the primer snapshot is 65 KB today;
+if we bundle full probeBase with sequences, ship parquet+zstd plus a JSON
+provenance sidecar, not pretty JSON). Scratch files are deleted when the task
+that created them ends.
 
 ### Pipeline-created files
 

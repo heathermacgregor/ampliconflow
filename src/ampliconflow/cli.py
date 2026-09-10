@@ -13,15 +13,24 @@ from .config import Config
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(__version__, prog_name="ampflow")
 @click.option("--root", type=click.Path(path_type=str), default=None, help="State root directory")
+@click.option(
+    "--tmp-dir",
+    type=click.Path(path_type=str),
+    default=None,
+    envvar="AMPLICONFLOW_TMP_DIR",
+    help="Scratch directory (default: <system temp>/ampliconflow)",
+)
 @click.option("--no-cache", is_flag=True, default=False, help="Bypass the local metadata cache")
 @click.option("--json", "as_json", is_flag=True, default=False, help="Machine-readable output")
 @click.option("-v", "--verbose", count=True, help="Increase verbosity")
 @click.pass_context
-def main(ctx, root, no_cache, as_json, verbose):
+def main(ctx, root, tmp_dir, no_cache, as_json, verbose):
     """ampliconflow: find, process and analyse amplicon studies."""
     kwargs = {"cache_enabled": not no_cache, "verbose": verbose}
     if root:
         kwargs["root"] = root
+    if tmp_dir:
+        kwargs["tmp_dir"] = tmp_dir
     ctx.obj = Config(**kwargs)
 
 
@@ -76,6 +85,21 @@ def status(cfg, run_dir):
 def cache(cfg, refresh, clear):
     """Inspect or manage the local metadata cache."""
     raise NotImplementedError("cache lands in P2")
+
+
+@main.group()
+def config():
+    """Show resolved configuration (paths, cache, scratch)."""
+
+
+@config.command("show")
+@click.pass_obj
+def config_show(cfg):
+    """Print the resolved paths and settings."""
+    click.echo(f"root: {cfg.root}")
+    click.echo(f"tmp_dir: {cfg.tmp_path()}")
+    click.echo(f"cache_enabled: {cfg.cache_enabled}")
+    click.echo(f"cache_ttl_days: {cfg.cache_ttl_days}")
 
 
 @main.group()
