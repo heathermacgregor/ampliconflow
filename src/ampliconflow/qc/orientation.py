@@ -23,6 +23,7 @@ Origin: new. Motivated by the LUCAS failure; the legacy pipeline merged without 
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from . import primers as primer_qc
 
 DEFAULT_MAX_READS = 2_000
 DEFAULT_MIN_TAIL = 50
+ANCHORED_SHARE = 0.70  # a primer counts as the library's only if it anchors in this share of reads
 FORWARD = "forward"
 REVERSE = "reverse"
 BOTH_ENDS = "both_end_primers"
@@ -61,8 +63,16 @@ def classify_read(
     leader_max: int = primer_qc.DEFAULT_ANCHOR_TOLERANCE,
     max_mismatches: int = primer_qc.DEFAULT_MAX_MISMATCHES,
     error_rate: float = primer_qc.DEFAULT_ERROR_RATE,
+    expected_reverse_primers: frozenset[str] | None = None,
 ) -> Orientation:
-    """Classify one read's orientation and detect a concatenated-mate signature."""
+    """Classify one read's orientation and detect a concatenated-mate signature.
+
+    `expected_reverse_primers` is the set of primer names the library is seen to use as
+    a reverse primer at a read end, computed at file level by `orientation_report`. When
+    it is given, an internal reverse site counts as a concatenated junction only if it
+    names one of those primers. When it is None the read is judged alone, and every
+    internal reverse site counts.
+    """
     text = sequence.upper()
     if not text:
         return Orientation(NONE, False, False, False, False, 0)
@@ -75,6 +85,17 @@ def classify_read(
         anchor_tolerance=leader_max,
         ends=("5prime", "3prime", "any"),
     )
+    return _from_hits(text, hits, leader_max=leader_max, expected_reverse_primers=expected_reverse_primers)
+
+
+def _from_hits(
+    text: str,
+    hits: Sequence[primer_qc.PrimerHit],
+    *,
+    leader_max: int,
+    expected_reverse_primers: frozenset[str] | None = None,
+) -> Orientation:
+    """Turn scan hits into an orientation call (the shared core of both entry points)."""
     forward_5 = any(hit.orientation == "forward" and hit.end == "5prime" for hit in hits)
     reverse_5 = any(hit.orientation == "reverse" and hit.end == "5prime" for hit in hits)
     forward_3 = any(hit.orientation == "forward" and hit.end == "3prime" for hit in hits)
@@ -84,10 +105,17 @@ def classify_read(
     for hit in hits:
         if hit.end != "any":
             continue
+        if hit.orientation != "reverse":
+            continue
+        # A conserved region matches primers in both orientations, so a bare internal
+        # reverse hit is not a junction. Only a primer the library is seen to use as a
+        # reverse primer at a read end counts. Without this, 518R and friends flagged
+        # normal V3-V4 pairs as concatenated (docs/qc-controls.md).
+        if expected_reverse_primers is not None and hit.name not in expected_reverse_primers:
+            continue
         if hit.offset <= leader_max or hit.offset >= len(text) - leader_max:
             continue
-        if hit.orientation == "reverse":
-            tail = max(tail, len(text) - hit.offset)
+        tail = max(tail, len(text) - hit.offset)
 
     if tail >= DEFAULT_MIN_TAIL:
         label = CONCATENATED
@@ -121,8 +149,8 @@ def orientation_report(
     path: str | Path, *, max_reads: int = DEFAULT_MAX_READS
 ) -> OrientationReport:
     """Classify orientations across a FASTQ file."""
-    counts: Counter[str] = Counter()
-    reverse_3 = 0
+    scanned: list[tuple[str, list[primer_qc.PrimerHit]]] = []
+    anchored: Counter[str] = Counter()
     reads = 0
 
     with dnaio.open(str(path)) as handle:
@@ -130,10 +158,38 @@ def orientation_report(
             if reads >= max_reads:
                 break
             reads += 1
-            call = classify_read(record.sequence)
-            counts[call.label] += 1
-            if call.reverse_3:
-                reverse_3 += 1
+            text = record.sequence.upper()
+            hits = primer_qc.scan_sequence(
+                text,
+                window=max(100, primer_qc.DEFAULT_ANCHOR_TOLERANCE * 2),
+                max_mismatches=primer_qc.DEFAULT_MAX_MISMATCHES,
+                error_rate=primer_qc.DEFAULT_ERROR_RATE,
+                anchor_tolerance=primer_qc.DEFAULT_ANCHOR_TOLERANCE,
+                ends=("5prime", "3prime", "any"),
+            )
+            scanned.append((text, hits))
+            reverse_names = {h.name for h in hits if h.anchored and h.orientation == "reverse"}
+            for name in reverse_names:
+                anchored[name] += 1
+
+    # A junction is a primer this library uses as a reverse primer, so that primer must
+    # appear anchored at a read end somewhere in the file.
+    expected = frozenset(
+        name for name, count in anchored.items() if reads and count / reads >= ANCHORED_SHARE
+    )
+
+    counts: Counter[str] = Counter()
+    reverse_3 = 0
+    for text, hits in scanned:
+        call = _from_hits(
+            text,
+            hits,
+            leader_max=primer_qc.DEFAULT_ANCHOR_TOLERANCE,
+            expected_reverse_primers=expected,
+        )
+        counts[call.label] += 1
+        if call.reverse_3:
+            reverse_3 += 1
 
     total = reads or 1
     dominant = counts.most_common(1)[0][0] if counts else NONE

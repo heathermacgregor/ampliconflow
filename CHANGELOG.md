@@ -30,6 +30,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ### Changed
 - `q30_warn` gate default lowered from 0.80 to 0.70 on control evidence.
+- `qc/orientation.py` concatenated-mate detection counts an internal reverse site as a
+  junction only when it names a primer the library is seen to use as a reverse primer at
+  a read end (anchored in at least `ANCHORED_SHARE` 0.70 of reads). A real primer-bearing
+  mate pair was flagged as concatenated in 86% to 100% of reads under the old rule because
+  conserved-region primers match the middle of every 16S read; the pair now scores 0.0.
 
 ### Added (earlier)
 - P0 scaffold: package layout, CLI shell (`ampflow`), core models, config,

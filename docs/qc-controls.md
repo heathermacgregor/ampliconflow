@@ -21,9 +21,11 @@ synthetic: its ground truth is constructed, not observed.
 | PhiX contamination (**synthetic**) | mock `DRR409460` R1 with 2% of reads replaced by PhiX174 reads | a known contamination fraction, above the 1% fail threshold | built by `tools/make_controls.py` from the mock fixture and phiX174 `NC_001422.1` (genome cached at `tests/fixtures/phix174_NC_001422.fasta`); 4 of 200 reads replaced, seed 20260910 | PhiX 2.0%; 16S unchanged (signature 90.5%); gate FAILS on the PhiX check only |
 | degraded base quality (**synthetic**) | mock `DRR409460` R1 with quality strings rewritten to a low ramp | uniformly poor base quality, the failure the `q30_warn` threshold guards | built by `tools/make_controls.py`: first 70% of each read set to Q20, the last 30% tapering to Q10 | Q30 0.0%, mean Q 18.5 (down from 71.9% / 31.6); 16S unchanged; gate WARNS on base quality and still PASSES |
 | non-16S negative | 18S amplicon run `DRR014055` R1 | a real non-16S amplicon library | ENA, `https://ftp.sra.ebi.ac.uk/vol1/fastq/DRR014/DRR014055/DRR014055.fastq.gz` (first 6 MB fetched with an HTTP range request, first 200 reads kept) | 16S signature 42.5% (below the 50% floor); identity `not_16S`; median 482 bp; Q30 80.1%; gate FAILS on 16S identity |
+| orientation and mate classification | 16S V3-V4 pair, runs `DRR751721` R1 and R2 | a real paired library with primers present, so a mate can be told from a concatenated read | ENA, `https://ftp.sra.ebi.ac.uk/vol1/fastq/DRR751/DRR751721/DRR751721_{1,2}.fastq.gz` (first 4 MB fetched with an HTTP range request, first 200 reads kept) | R1 dominant forward, merge advice "merge as paired-end"; R2 dominant both-ends; `concatenated_rate` 0.0 for both; primers present, anchored 98.5% (R1) and 91.5% (R2) |
 
 Fixtures: `mock_DRR409460_r1_200.fastq.gz`, `lucas_primers_SRR24061660_r1_200.fastq.gz`,
 `caledna_adapters_SRR13730750_r1_200.fastq.gz`, `non16s_18s_DRR014055_200.fastq.gz`,
+`pair_16s_DRR751721_r1_200.fastq.gz`, `pair_16s_DRR751721_r2_200.fastq.gz`,
 `mock_DRR409460_r1_200_phix2.fastq.gz` (synthetic),
 `mock_DRR409460_r1_200_lowq.fastq.gz` (synthetic).
 Synthetic fixtures are rebuilt by `tools/make_controls.py`; the archive fixtures are
@@ -33,7 +35,7 @@ rebuilt by the range-request recipes recorded above.
 
 | operation | control needed | plan |
 |---|---|---|
-| paired-end merging | a real paired run with primers still present, or an R1/R2 pair whose orientation can be classified | `DRR409460` is primer-trimmed, so neither mate carries a primer site and neither can be classified as a mate; the same is true of the LUCAS file (already merged) and CALeDNA. Fetch a small paired 16S run with primers present, then assert the two mates classify as forward and reverse and that a merge spans the expected amplicon |
+| paired-end merging | a merge implementation, then an R1/R2 pair whose merged length can be asserted | the mate pair is now available (`DRR751721` R1 and R2) and classifies correctly, but the pipeline has no merge step, so there is nothing to assert a merged length against. Blocked on the merge feature, not on data |
 | chimera detection | a chimera-bearing library, or synthesised chimeras | the detector is not built yet; it is a separate feature. Synthesise chimeras from two mock references with a fixed seed once it exists, and label them synthetic |
 | concatenated mates and odd orientation | no real file has been found yet | currently covered by synthesised reads in `tests/test_orientation.py` (forward plus reverse site with a long tail). The LUCAS project turned out to be already merged, so it is a primers-present control rather than a concatenated one |
 
@@ -53,14 +55,13 @@ rebuilt by the range-request recipes recorded above.
   and LUCAS controls are clean, CALeDNA warns at 51.9% read-through. The synthetic PhiX
   spike (2%) fails the 1% threshold, so the threshold now separates a known spike from a
   clean library; the exact detection floor of the 50-mer match is still unmeasured.
-- **Orientation over-triggers on conserved-region primers.** Checking a real
-  primer-bearing mate pair (`DRR751721` R1 and R2, V3-V4, primers present) showed the
-  concatenated-mate rule fires on 86% to 100% of normal reads: conserved-region primers
-  (518R, 531R, 534R and friends) match the middle of every read, and the rule reads that
-  internal reverse site as a junction. Two attempted fixes were rejected. Requiring an
-  exact internal hit does not help (the conserved region matches exactly in many reads).
-  Skipping a site shadowed by a forward hit fixes R1 but breaks the synthetic control and
-  leaves R2 flagged. A correct fix needs the expected amplicon/primer-pair context from
-  `qc/subfragment.py`, which the orientation module does not carry; that is a separate
-  task. Until then treat `concatenated_rate` as a lower-confidence hint and never gate on
-  it. The paired-merge control is therefore still pending.
+- **Orientation no longer counts conserved-region hits as junctions.** The mate-pair
+  control (`DRR751721`) exposed the concatenated-mate rule firing on 86% to 100% of normal
+  reads: conserved-region primers (518R, 531R, 534R and friends) match the middle of every
+  V3-V4 read, and the rule read that internal reverse site as a junction. `orientation`
+  now builds the set of primers the library is seen to use as a reverse primer at a read
+  end (`ANCHORED_SHARE` 0.70 of the reads) and counts an internal reverse site as a
+  junction only when it names one of them. The real pair now scores 0.0 on a clean file.
+  Residual limit: a genuinely mixed library, or one whose second primer anchors in under
+  70% of reads, is not flagged (false negatives are preferred to false positives here).
+  `concatenated_rate` stays a hint, never a gate.

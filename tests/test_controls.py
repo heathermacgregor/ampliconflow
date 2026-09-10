@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ampliconflow.qc import gate, identity, instrument, reads
+from ampliconflow.qc import gate, identity, instrument, orientation, reads
 from ampliconflow.qc import primers as primer_qc
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -22,6 +22,9 @@ PHIX_SPIKE = FIXTURES / "mock_DRR409460_r1_200_phix2.fastq.gz"
 LOWQ = FIXTURES / "mock_DRR409460_r1_200_lowq.fastq.gz"
 # True negative control: a real 18S amplicon library, which must not read as 16S.
 NON16S = FIXTURES / "non16s_18s_DRR014055_200.fastq.gz"
+# Real primer-bearing mate pair (V3-V4), for orientation and mate classification.
+PAIR_R1 = FIXTURES / "pair_16s_DRR751721_r1_200.fastq.gz"
+PAIR_R2 = FIXTURES / "pair_16s_DRR751721_r2_200.fastq.gz"
 
 
 def _call_for(path: Path) -> identity.IdentityCall:
@@ -114,6 +117,23 @@ def test_18s_library_is_a_true_negative_control() -> None:
     assert call.call == "not_16S"
     assert result.passed is False
     assert "16S identity" in {check.name for check in result.failed}
+
+
+def test_real_mate_pair_classifies_as_forward_and_reverse() -> None:
+    """Orientation control: a real primer-bearing pair must read as one mate of a
+    pair, not as concatenated. The run is V3-V4 with primers present, and the reads
+    carry conserved-region primer look-alikes in the middle, which used to be read as
+    junctions (docs/qc-controls.md)."""
+    forward = orientation.orientation_report(PAIR_R1, max_reads=200)
+    reverse = orientation.orientation_report(PAIR_R2, max_reads=200)
+
+    # Neither mate is concatenated; the conserved-region look-alikes in the middle of
+    # every read must not be read as mate junctions.
+    assert forward.concatenated_rate < 0.10
+    assert reverse.concatenated_rate < 0.10
+    assert "do not merge" not in forward.merge_advice
+    assert forward.dominant == orientation.FORWARD
+    assert "merge as paired-end" in forward.merge_advice
 
 
 def test_rewritten_headers_leave_the_instrument_unknown() -> None:

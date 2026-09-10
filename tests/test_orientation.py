@@ -22,6 +22,9 @@ def concrete(primer_name: str) -> str:
 
 REVERSE_SITE = primer_qc.reverse_complement(concrete("806R"))
 AMPLICON = FWD_SITE + CORE + REVERSE_SITE
+# Concatenated mates carry two amplicons, so both primers still sit at a read end
+# (forward at 5', reverse at 3') and a second pair of sites sits in the middle.
+TWO_AMPLICONS = AMPLICON + FWD_SITE + CORE + REVERSE_SITE
 
 
 def write_fastq(path: Path, sequences: list[str]) -> Path:
@@ -51,7 +54,7 @@ def test_reverse_oriented_read_is_detected() -> None:
 
 
 def test_concatenated_mates_leave_a_signature() -> None:
-    call = orientation.classify_read(FWD_SITE + CORE + REVERSE_SITE + CORE)
+    call = orientation.classify_read(TWO_AMPLICONS)
 
     assert call.label == orientation.CONCATENATED
     assert call.concatenated_like is True
@@ -73,13 +76,23 @@ def test_report_advises_against_merging_reads_that_already_hold_both_primers(
 
 
 def test_report_flags_concatenated_files(tmp_path: Path) -> None:
-    concatenated = FWD_SITE + CORE + REVERSE_SITE + CORE
     report = orientation.orientation_report(
-        write_fastq(tmp_path / "concat.fastq", [concatenated] * 5)
+        write_fastq(tmp_path / "concat.fastq", [TWO_AMPLICONS] * 5)
     )
 
     assert report.concatenated_rate == 1.0
     assert "do not merge" in report.merge_advice
+
+
+def test_report_ignores_a_conserved_internal_site(tmp_path: Path) -> None:
+    """A lone internal reverse site is not a junction when the library never anchors
+    that primer elsewhere: it is a conserved-region look-alike, not a mate junction.
+    This is the false positive that flagged real V3-V4 pairs as concatenated."""
+    report = orientation.orientation_report(
+        write_fastq(tmp_path / "lookalike.fastq", [FWD_SITE + CORE + REVERSE_SITE + CORE] * 5)
+    )
+
+    assert report.concatenated_rate == 0.0
 
 
 def test_report_advises_merging_a_single_mate(tmp_path: Path) -> None:
