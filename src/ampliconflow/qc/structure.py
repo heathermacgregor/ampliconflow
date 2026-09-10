@@ -1,23 +1,28 @@
 """Read layout classification: what sits in front of the insert, per read.
 
-Real libraries are heterogeneous. In one file, some reads carry a 12 bp barcode plus a
+Real files are heterogeneous. In one file, some reads carry a 12 bp barcode plus a
 spacer before the primer, some start straight at the primer, some have been trimmed
 already, some have adapter read-through at the far end, and the occasional read holds two
 amplicons or a primer site in the middle. Rate-based checks show that mixture but do not
 decompose it, and trimming needs the decomposition: trim only the elements that are
 actually present on that read, and leave already-trimmed reads untouched.
 
+Terms, because they get used loosely: a *library* is the prepared pool of DNA (adapters,
+primers, barcodes, layout), a *file* is one FASTQ file and is the unit this report covers,
+and a *run* is one sequencing run, which has one file when single-end and two when paired.
+
 This module walks each read and labels the elements it finds, with offsets:
 
     [barcode][spacer][forward primer][insert][reverse primer or adapter remnant]
 
-The library-level report is a composition, for example: 55% barcode plus primer with a
+The file-level report is a composition, for example: 55% barcode plus primer with a
 modal leader of 14 bases, 20% already trimmed, 15% primer with adapter read-through, 10%
 carrying a primer site somewhere in the middle.
 
 Design consequences this supports:
 - Barcoded libraries show up as a modal leader length, so the primer site is not treated
-  as noise just because it does not start at base zero.
+  as noise just because it does not start at base zero. Barcode presence is a property of
+  the library preparation, which is why a design shows up across the reads of a file.
 - Trimming can be idempotent per read, which matters when a file is partly trimmed.
 - Odd layouts are flagged rather than silently trimmed: an internal primer site, a
   primer at both ends of a short read, adapter read-through.
@@ -73,7 +78,7 @@ class Layout:
 
     @property
     def barcoded(self) -> bool:
-        """Per-read call only; the library report decides whether leaders are barcodes."""
+        """Per-read call only; the file-level report decides whether leaders are barcodes."""
         return self.archetype == OFFSET_PRIMER
 
 
@@ -163,7 +168,7 @@ def classify_read(
 
 @dataclass(frozen=True)
 class StructureReport:
-    """Library-level layout composition."""
+    """File-level layout composition."""
 
     path: str
     reads_examined: int

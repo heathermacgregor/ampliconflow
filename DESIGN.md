@@ -37,6 +37,19 @@ cutadapt) are optional extras with runtime detection.
   cross-referenced 1:1 with BioProjects.
 - Hierarchy: project/study -> sample (`SAMEA`/`SAMN`) -> experiment -> run
   (`ERR`/`SRR`/`DRR`). Runs hold reads.
+- **Library** = the prepared pool of DNA loaded onto the sequencer, described by its
+  preparation attributes: strategy (`AMPLICON`), source, layout (single/paired),
+  selection, adapters, primers and, when multiplexed, indexes or barcodes. A library is
+  a property of the material, not a container we report on: one library can carry several
+  samples, and one sample can appear in several libraries. Archive metadata names these
+  attributes `library_*` (`library_strategy`, `library_layout`, `library_source`), which
+  is why `LibraryLayout` is an attribute of a run and not an entity.
+- **File** = one FASTQ file, meaning one mate of one run (`..._1.fastq.gz`). A paired run
+  has two files.
+- **Unit of each report.** Read-level QC covers one file (per mate). Run-level reports
+  combine the mates of one run. Study-level reports aggregate runs. "Library composition"
+  is not a unit we report on; where the QC code says file-level, it means exactly one
+  FASTQ file.
 
 ## 4. Architecture layers
 
