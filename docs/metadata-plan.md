@@ -38,6 +38,13 @@ Policy:
 - For a mixed study the options are: analyse per cohort; restrict to the dominant cohort;
   restrict to the region shared by all cohorts; or exclude the study. Whichever is chosen
   is recorded in the run manifest.
+- **Default for a mixed study: analyse per cohort.** Nothing else happens unless the user
+  asks, so this needs no answer in advance. The choice only becomes a real question when a
+  study-level comparison is requested across cohorts, and that prompt belongs at that
+  point, with the actual split in hand rather than now.
+- One parameter inside this policy is a judgement call and can be revisited with data:
+  the comparability share (10% of runs by default) that decides which small cohorts are
+  flagged. It is overridable, and the flag is a warning rather than a failure.
 
 ## Method signature fields (planned)
 
