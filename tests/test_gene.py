@@ -34,9 +34,19 @@ def test_check_16s_passes_for_an_amplicon_read() -> None:
     assert verdict.passed is True
     assert verdict.target_gene is TargetGene.RRNA_16S
     assert "27F" in verdict.primers
-    assert verdict.subfragment == "V1-V4"
+    # The read is 110 bp; a V1 to V4 span could not fit inside it, so no label.
+    assert verdict.subfragment is None
     assert verdict.confidence == 1.0
     assert any("length=" in line for line in verdict.evidence)
+
+
+def test_check_16s_labels_a_span_that_fits_the_read() -> None:
+    long_read = FWD_SITE + CORE * 12 + REV_SITE  # 880 bp, spans V1 through V4
+    verdict = gene.check_16s(long_read, run_accession="ERR9")
+
+    assert verdict.passed is True
+    assert verdict.subfragment == "V1-V4"
+    assert any("primer pair spans V1-V4" in line for line in verdict.evidence)
 
 
 def test_check_16s_rejects_a_short_sequence() -> None:
@@ -71,7 +81,7 @@ def test_check_16s_reads_report_and_verdict(tmp_path: Path) -> None:
     verdict = gene.verdict(report, run_accession="SRR9")
     assert verdict.passed is True
     assert verdict.run_accession == "SRR9"
-    assert verdict.subfragment == "V1-V4"
+    assert verdict.subfragment is None
     assert any("cap 10" in line for line in verdict.evidence)
 
 

@@ -102,17 +102,22 @@ def identify_subfragment(
     primers: Sequence[str],
     *,
     tolerance: int = DEFAULT_TOLERANCE,
+    max_span: int | None = None,
 ) -> str | None:
     """V-region label implied by a primer pair, for example 'V4' or 'V3-V4'.
 
-    Returns None when fewer than two primers resolve to coordinates, or when the
-    spanned interval covers no defined V-region.
+    Returns None when fewer than two primers resolve to coordinates, when the
+    spanned interval covers no defined V-region, or when `max_span` is given and
+    the spanned interval is longer than it. `max_span` guards against pairing two
+    incidental hits whose span could not fit inside the sequenced fragment.
     """
     resolved = [bounds for bounds in (primer_position(name) for name in primers) if bounds]
     if len(resolved) < 2:
         return None
     start = min(bounds[0] for bounds in resolved)
     end = max(bounds[1] for bounds in resolved)
+    if max_span is not None and (end - start) > max_span:
+        return None
     regions = region_for_positions(start, end, tolerance=tolerance)
     if not regions:
         return None

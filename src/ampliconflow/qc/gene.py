@@ -88,7 +88,9 @@ def check_16s(
     for hit in hits:
         if hit.name not in names:
             names.append(hit.name)
-    sub = subfragment.identify_subfragment(names) if len(names) >= 2 else None
+    sub = None
+    if len(names) >= 2:
+        sub = subfragment.identify_subfragment(names, max_span=int(length * 1.5))
     if sub:
         evidence.append(f"primer pair spans {sub}")
 
@@ -185,9 +187,11 @@ def verdict(report: GeneReport, *, run_accession: str | None = None) -> QcVerdic
         f"reads with a known 16S primer={report.reads_with_primer} ({report.rate:.1%})",
         f"mean length={report.mean_length:.0f}",
     ]
-    sub = (
-        subfragment.identify_subfragment(list(report.primers)) if len(report.primers) >= 2 else None
-    )
+    sub = None
+    if len(report.primers) >= 2:
+        sub = subfragment.identify_subfragment(
+            list(report.primers), max_span=int(report.mean_length * 1.5)
+        )
     if sub:
         evidence.append(f"primer pair spans {sub}")
     return QcVerdict(

@@ -33,6 +33,14 @@ def test_identify_subfragment_needs_two_known_primers() -> None:
     assert subfragment.identify_subfragment(["not-a-primer", "also-not"]) is None
 
 
+def test_max_span_guard_rejects_impossible_pairs() -> None:
+    # 27F to 806R spans about 800 bp of E. coli coordinates.
+    assert subfragment.identify_subfragment(["27F", "806R"], max_span=1200) == "V1-V4"
+    assert subfragment.identify_subfragment(["27F", "806R"], max_span=300) is None
+    # A short V4 pair still fits well inside a 300 bp cap.
+    assert subfragment.identify_subfragment(["515F", "806R"], max_span=450) == "V4"
+
+
 def test_region_for_positions_and_expected_lengths() -> None:
     assert subfragment.region_for_positions(576, 682) == ("V4",)
     assert subfragment.expected_amplicon("V4") == (250, 350)
