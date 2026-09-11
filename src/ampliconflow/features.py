@@ -22,6 +22,7 @@ import dnaio
 from . import engines, table
 from .engines.vsearch import Vsearch
 from .errors import EngineError, EngineNotAvailable
+from .refs import taxonomy as taxonomy_refs
 from .storage import formats
 
 DENOISE_DIR = "denoise"
@@ -47,6 +48,8 @@ class FeatureRun:
     min_feature_size: int
     engine_version: str | None
     reference: str | None
+    reference_sha256: str | None = None
+    reference_size_bytes: int | None = None
     stages: list[str] = field(default_factory=list)
     features: int = 0
     samples: int = 0
@@ -61,6 +64,8 @@ class FeatureRun:
             "identity": self.identity,
             "min_feature_size": self.min_feature_size,
             "reference": self.reference,
+            "reference_sha256": self.reference_sha256,
+            "reference_size_bytes": self.reference_size_bytes,
             "features": self.features,
             "samples": self.samples,
             "reads_mapped": self.reads_mapped,
@@ -239,7 +244,9 @@ def run_feature_stages(
 
     _summarise(run, feature_table, features_path, counts_path, taxonomy_path, reference)
     if not keep_intermediates:
-        _cleanup([*fastas.values(), *uniques.values(), *uc_paths, cluster_dir / "pooled.uniques.fa"])
+        _cleanup(
+            [*fastas.values(), *uniques.values(), *uc_paths, cluster_dir / "pooled.uniques.fa"]
+        )
     _write_state(out_dir, params, run.stages)
     return run
 
@@ -252,6 +259,11 @@ def _summarise(
     taxonomy_path: Path,
     reference: str | None,
 ) -> None:
+    if reference is not None:
+        found = taxonomy_refs.identity(reference)
+        if found is not None:
+            run.reference_sha256 = found["sha256"]
+            run.reference_size_bytes = found["size_bytes"]
     run.features = len(feature_table.features)
     run.samples = len(feature_table.samples)
     run.reads_mapped = feature_table.total_reads

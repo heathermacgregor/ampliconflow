@@ -10,6 +10,7 @@ import click
 from . import __version__, advice, presets, resources
 from .config import Settings, resolve_config
 from .errors import AmpliconflowError
+from .refs import taxonomy as taxonomy_refs
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
@@ -328,7 +329,10 @@ def run(
     if strict and warnings:
         raise click.ClickException(f"{len(warnings)} quality warning(s); refusing under --strict")
 
+    taxonomy_ref_value = settings.taxonomy_ref
     try:
+        if taxonomy_ref_value:
+            taxonomy_ref_value = str(taxonomy_refs.resolve(taxonomy_ref_value, cfg.root))
         result = run_pipeline(
             source_arg,
             Path(out_dir),
@@ -354,7 +358,7 @@ def run(
             merge_mismatches=settings.merge_mismatches,
             merge_error_rate=settings.merge_error_rate,
             engine=settings.engine,
-            taxonomy_ref=settings.taxonomy_ref,
+            taxonomy_ref=taxonomy_ref_value,
             table_mode=settings.table_mode,
             cluster_identity=settings.cluster_identity,
             min_feature_size=settings.min_feature_size,
@@ -892,6 +896,51 @@ def refs_info(snapshot):
         f"  revision: {source.get('revision', '-')}"
     )
     click.echo(f"entries: {payload.get('count')}  unique: {payload.get('unique_names', '-')}")
+
+
+@refs.group("taxonomy")
+def refs_taxonomy():
+    """Taxonomy reference data (sintax) for the taxonomy stage."""
+
+
+@refs_taxonomy.command("list")
+def refs_taxonomy_list():
+    """List the known taxonomy references."""
+    for reference in taxonomy_refs.known():
+        click.echo(f"{reference.name:<12} {reference.region:<8} {reference.description}")
+        click.echo(f"             {reference.url}")
+
+
+@refs_taxonomy.command("status")
+@click.pass_obj
+def refs_taxonomy_status(cfg):
+    """Show which references are present under <root>/refs, and their identity."""
+    click.echo(f"refs dir: {taxonomy_refs.refs_dir(cfg.root)}")
+    for reference in taxonomy_refs.known():
+        path = taxonomy_refs.path_for(reference.name, cfg.root)
+        if path.is_file():
+            found = taxonomy_refs.identity(path)
+            click.echo(
+                f"  {reference.name:<12} present  {found['size_bytes']} bytes  "
+                f"sha256 {found['sha256'][:12]}"
+            )
+        else:
+            click.echo(f"  {reference.name:<12} missing")
+
+
+@refs_taxonomy.command("fetch")
+@click.argument("name", type=click.Choice(list(taxonomy_refs.KNOWN)))
+@click.option("--force", is_flag=True, default=False, help="Rebuild even when present")
+@click.option("--ttl-days", type=int, default=None, help="Rebuild when older than this")
+@click.pass_obj
+def refs_taxonomy_fetch(cfg, name, force, ttl_days):
+    """Download and assemble a known taxonomy reference under <root>/refs."""
+    found = taxonomy_refs.fetch(name, cfg.root, force=force, ttl_days=ttl_days)
+    click.echo(f"{name}: {found['path']}")
+    click.echo(f"  {found['size_bytes']} bytes  sha256 {found['sha256'][:12]}")
+
+
+@click.argument("snapshot", required=False, type=click.Path(exists=True, path_type=str))
 
 
 def _run_summary(result) -> dict:

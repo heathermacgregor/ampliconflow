@@ -76,6 +76,8 @@ class FeatureTable(BaseModel):
     identity: float = 0.97
     min_feature_size: int = 8
     reference: str | None = None
+    reference_sha256: str | None = None
+    reference_size_bytes: int | None = None
     features: int = 0
     samples: int = 0
     reads_mapped: int = 0
