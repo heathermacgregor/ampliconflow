@@ -6,6 +6,14 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- Sample XML and custom columns: `ENASource.fetch_sample_xml` / `fetch_samples_xml` fetch a
+  sample's ENA/BioSample XML (batched: the XML API takes comma-separated accessions), keep
+  it raw, and parse the `SAMPLE_ATTRIBUTE` TAG/VALUE pairs. That surfaces the submitted
+  custom columns the portal field catalog does not carry (pH, soil type, nitrate, ...),
+  which the portal `filereport` rows drop. `metadata.snake` now turns a submitted tag into
+  a valid column name ("Soil type" -> `soil_type`).
+
+### Added
 - `ampflow run --source ena <study>` ingests a study from ENA: it fetches the study's
   metadata raw (study, project, sample, experiment, run, submission), keeps every record in
   the raw store, and writes a run table and a sample table with the BioSample attributes

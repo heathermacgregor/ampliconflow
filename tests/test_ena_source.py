@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import respx
 
-from ampliconflow.sources.ena import ENASource
+from ampliconflow.sources.ena import ENASource, parse_sample_xml
 from ampliconflow.sources.raw import RawStore
 
 RUN_ROW = {
@@ -84,3 +84,75 @@ def test_fetch_runs_parses_thin_models(tmp_path: Path) -> None:
     assert runs[0].layout.value == "paired"
     assert runs[0].read_count == 1000
     assert runs[0].urls[0] == "https://ftp.example/ERR1_1.fastq.gz"
+
+
+SAMPLE_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<SAMPLE_SET>
+  <SAMPLE accession="SAMEA1">
+    <TITLE>A sample</TITLE>
+    <SAMPLE_NAME><SCIENTIFIC_NAME>soil metagenome</SCIENTIFIC_NAME></SAMPLE_NAME>
+    <SAMPLE_ATTRIBUTES>
+      <SAMPLE_ATTRIBUTE><TAG>pH</TAG><VALUE>6.4</VALUE></SAMPLE_ATTRIBUTE>
+      <SAMPLE_ATTRIBUTE><TAG>Soil type</TAG><VALUE>loam</VALUE></SAMPLE_ATTRIBUTE>
+      <SAMPLE_ATTRIBUTE><TAG>collection date</TAG><VALUE>2019-06-01</VALUE></SAMPLE_ATTRIBUTE>
+    </SAMPLE_ATTRIBUTES>
+  </SAMPLE>
+</SAMPLE_SET>"""
+
+
+def test_parse_sample_xml_reads_custom_tags() -> None:
+    records = parse_sample_xml(SAMPLE_XML)
+    assert records[0]["accession"] == "SAMEA1"
+    assert records[0]["title"] == "A sample"
+    assert records[0]["scientific_name"] == "soil metagenome"
+    assert records[0]["attributes"]["pH"] == "6.4"
+    assert records[0]["attributes"]["Soil type"] == "loam"
+
+
+@respx.mock
+def test_fetch_sample_xml_keeps_raw_and_custom_attributes(tmp_path: Path) -> None:
+    respx.route(host="www.ebi.ac.uk").mock(return_value=httpx.Response(200, text=SAMPLE_XML))
+    store = RawStore(tmp_path / "raw")
+    source = ENASource(store=store)
+
+    sample = source.fetch_sample_xml("SAMEA1", study_accession="PRJEB1")
+
+    assert sample.accession == "SAMEA1"
+    assert sample.attributes["pH"] == "6.4"
+    kept = store.get("SAMEA1", "sample")
+    assert kept is not None and kept.payload.startswith("<?xml")
+
+
+@respx.mock
+def test_fetch_samples_xml_batches_into_one_request(tmp_path: Path) -> None:
+    calls: list[str] = []
+    one = SAMPLE_XML.split("<SAMPLE_SET>")[1].rsplit("</SAMPLE_SET>")[0]
+
+    def handler_two(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        body = (
+            "<?xml version=\"1.0\"?>\n<SAMPLE_SET>"
+            + one
+            + one.replace("SAMEA1", "SAMEA2")
+            + "</SAMPLE_SET>"
+        )
+        return httpx.Response(200, text=body)
+
+    respx.route(host="www.ebi.ac.uk").mock(side_effect=handler_two)
+    source = ENASource(store=tmp_path / "raw")
+
+    samples = source.fetch_samples_xml(["SAMEA1", "SAMEA2"], study_accession="PRJEB1", batch=100)
+
+    assert {s.accession for s in samples} == {"SAMEA1", "SAMEA2"}
+    assert len(calls) == 1  # one batched request, not two
+
+
+def test_custom_tags_map_to_valid_columns() -> None:
+    from ampliconflow import metadata
+
+    mapped = metadata.map_archive_fields(
+        {"pH": "6.4", "Soil type": "loam", "collection date": "2019-06-01"}
+    )
+    assert mapped["ph"] == "6.4"
+    assert mapped["soil_type"] == "loam"
+    assert mapped["collection_date"] == "2019-06-01"

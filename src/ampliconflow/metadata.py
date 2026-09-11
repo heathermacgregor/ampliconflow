@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -110,10 +111,20 @@ COLUMN_MAP: dict[str, str] = {
 }
 
 
+_NON_ALNUM = re.compile(r"[^a-z0-9]+")
+
+
 def snake(name: str) -> str:
-    """Our column name for a source field: mapped, else lower-cased."""
+    """Our column name for a source field.
+
+    A mapped name uses the mapping; otherwise the name is lower-cased and every run of
+    non-alphanumeric characters becomes a single underscore, so a submitted BioSample tag
+    such as "Soil type" or "Chemical oxygen demand (g/kg)" becomes a valid column name.
+    """
     key = name.strip().lower()
-    return COLUMN_MAP.get(key, key)
+    if key in COLUMN_MAP:
+        return COLUMN_MAP[key]
+    return _NON_ALNUM.sub("_", key).strip("_")
 
 
 def map_archive_fields(raw: dict[str, Any]) -> dict[str, Any]:

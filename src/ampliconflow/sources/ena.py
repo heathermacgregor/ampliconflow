@@ -22,7 +22,9 @@ Origin: the `sources/ena.py` stub. The legacy tree had three generations of ENA 
 from __future__ import annotations
 
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -37,6 +39,8 @@ USER_AGENT = "ampliconflow/0.0.1 (+https://github.com/)"
 PORTAL_RESULT = {"study": "study", "sample": "sample", "experiment": "experiment", "run": "read_run"}
 # Levels that only the browser XML API serves.
 XML_LEVELS = ("project", "submission")
+# The XML API accepts comma-separated accessions; fetch samples this many per request.
+SAMPLE_XML_BATCH = 100
 
 RUN_FIELDS = (
     "study_accession",
@@ -74,6 +78,36 @@ def _layout(text: str | None) -> LibraryLayout:
 
 def _ftp_urls(value: str | None) -> list[str]:
     return [f"https://{part}" for part in (value or "").split(";") if part]
+
+
+def parse_sample_xml(text: str) -> list[dict[str, Any]]:
+    """Parse ENA / BioSample SAMPLE XML into per-sample records.
+
+    A record carries the accession, the title, the scientific name and the submitted
+    SAMPLE_ATTRIBUTE tags. Those tags are the custom columns the portal field catalog does
+    not carry (pH, soil type, nitrate, ...), which is why the sample is fetched as XML.
+    """
+    root = ET.fromstring(text)
+    elements = [root] if root.tag == "SAMPLE" else root.findall(".//SAMPLE")
+    records: list[dict[str, Any]] = []
+    for element in elements:
+        attributes: dict[str, str] = {}
+        for attribute in element.findall(".//SAMPLE_ATTRIBUTE"):
+            tag = (attribute.findtext("TAG") or "").strip()
+            value = attribute.findtext("VALUE")
+            if tag and value is not None:
+                attributes[tag] = value.strip()
+        records.append(
+            {
+                "accession": (element.get("accession") or "").strip(),
+                "title": (element.findtext("TITLE") or "").strip() or None,
+                "scientific_name": (element.findtext(".//SCIENTIFIC_NAME") or "").strip() or None,
+                "attributes": attributes,
+                "xml": ET.tostring(element, encoding="unicode"),
+            }
+        )
+    return records
+
 
 
 class ENASource:
@@ -123,6 +157,51 @@ class ENASource:
         response = self.client.get(f"{self.xml_url}/{accession}")
         response.raise_for_status()
         return self._keep(accession, level, response.text, str(response.request.url))
+
+    def fetch_sample_xml(self, accession: str, *, study_accession: str | None = None) -> Sample:
+        """Fetch one sample as XML (custom attributes included), keep it raw, parse thin."""
+        response = self.client.get(f"{self.xml_url}/{accession}")
+        response.raise_for_status()
+        self._keep(accession, "sample", response.text, str(response.request.url))
+        records = parse_sample_xml(response.text)
+        record = records[0] if records else {"accession": accession, "attributes": {}}
+        return Sample(
+            accession=record["accession"] or accession,
+            study_accession=study_accession or "",
+            attributes=dict(record["attributes"]),
+        )
+
+    def fetch_samples_xml(
+        self,
+        accessions: list[str],
+        *,
+        study_accession: str | None = None,
+        batch: int = SAMPLE_XML_BATCH,
+    ) -> list[Sample]:
+        """Fetch many samples as XML, batched.
+
+        The XML API takes comma-separated accessions, so this is one request per `batch`
+        accessions rather than one per sample. Each sample's XML element is kept raw under
+        its own accession.
+        """
+        samples: list[Sample] = []
+        for start in range(0, len(accessions), batch):
+            chunk = accessions[start : start + batch]
+            response = self.client.get(f"{self.xml_url}/{','.join(chunk)}")
+            response.raise_for_status()
+            for record in parse_sample_xml(response.text):
+                if not record["accession"]:
+                    continue
+                self._keep(record["accession"], "sample", record["xml"], str(response.request.url))
+                samples.append(
+                    Sample(
+                        accession=record["accession"],
+                        study_accession=study_accession or "",
+                        attributes=dict(record["attributes"]),
+                    )
+                )
+        return samples
+
 
     def fetch_level(self, level: str, accession: str) -> RawRecord:
         if level in XML_LEVELS:
