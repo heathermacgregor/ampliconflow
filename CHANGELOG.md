@@ -11,7 +11,8 @@ Format follows Keep a Changelog; versioning follows SemVer.
   it raw, and parse the `SAMPLE_ATTRIBUTE` TAG/VALUE pairs. That surfaces the submitted
   custom columns the portal field catalog does not carry (pH, soil type, nitrate, ...),
   which the portal `filereport` rows drop. `metadata.snake` now turns a submitted tag into
-  a valid column name ("Soil type" -> `soil_type`).
+  a valid column name ("Soil type" -> `soil_type`). The ENA ingest enriches the sample
+  table from that XML, so `ampflow run --source ena` writes the custom columns too.
 
 ### Added
 - `ampflow run --source ena <study>` ingests a study from ENA: it fetches the study's

@@ -41,6 +41,33 @@ def _table(rows: list[dict[str, Any]], key_field: str) -> dict[str, dict[str, An
     return table
 
 
+
+def _sample_accessions(run_table: dict[str, dict[str, Any]]) -> list[str]:
+    """The sample accessions the ingested runs point at, in order, de-duplicated."""
+    seen: list[str] = []
+    for row in run_table.values():
+        accession = row.get("sample_accession")
+        if accession and str(accession) not in seen:
+            seen.append(str(accession))
+    return seen
+
+
+def _sample_custom_columns(source: Any, accessions: list[str]) -> dict[str, dict[str, Any]]:
+    """Custom columns from the sample XML (the portal rows do not carry them).
+
+    pH, soil type, nitrate and the rest of the submitted SAMPLE_ATTRIBUTE tags live only
+    in the XML, so they are fetched there (batched) and mapped to our column names.
+    """
+    fetch = getattr(source, "fetch_samples_xml", None)
+    if fetch is None or not accessions:
+        return {}
+    return {
+        sample.accession: metadata.map_archive_fields(sample.attributes)
+        for sample in fetch(accessions)
+        if sample.attributes
+    }
+
+
 def ingest_study(
     source: Any, study_accession: str, out: str | Path, *, max_runs: int | None = None
 ) -> dict[str, Any]:
@@ -48,6 +75,18 @@ def ingest_study(
     bundle = source.fetch_study_bundle(study_accession, max_runs=max_runs)
     run_table = _table(_rows(bundle["runs"]), "run_accession")
     sample_table = _table(_rows(bundle["samples"]), "sample_accession")
+
+    # Custom columns live in the sample XML, not the portal rows (Rue's call, 2026-09-10):
+    # pH, soil type, nitrate and the rest of the submitted tags. The portal value wins when
+    # a column exists in both; the XML only fills the columns the portal does not carry.
+    accessions = _sample_accessions(run_table) or list(sample_table)
+    for accession, columns in _sample_custom_columns(source, accessions).items():
+        row = sample_table.get(accession)
+        if row is None:
+            sample_table[accession] = {"sample_accession": accession, **columns}
+        else:
+            for key, value in columns.items():
+                row.setdefault(key, value)
 
     out_dir = Path(out) / INGEST_DIR
     out_dir.mkdir(parents=True, exist_ok=True)

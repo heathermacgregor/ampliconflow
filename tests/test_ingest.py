@@ -101,3 +101,37 @@ def test_cli_run_source_ena_ingests_a_study(tmp_path: Path) -> None:
     assert "2 run(s)" in result.output
     assert "2 sample(s)" in result.output
     assert (tmp_path / "out" / "metadata" / "PRJEB1.samples.json").exists()
+
+
+SAMPLE_XML = """<?xml version="1.0"?>
+<SAMPLE_SET>
+  <SAMPLE accession="SAMEA1"><SAMPLE_ATTRIBUTES>
+    <SAMPLE_ATTRIBUTE><TAG>pH</TAG><VALUE>6.4</VALUE></SAMPLE_ATTRIBUTE>
+    <SAMPLE_ATTRIBUTE><TAG>Soil type</TAG><VALUE>loam</VALUE></SAMPLE_ATTRIBUTE>
+  </SAMPLE_ATTRIBUTES></SAMPLE>
+  <SAMPLE accession="SAMEA2"><SAMPLE_ATTRIBUTES>
+    <SAMPLE_ATTRIBUTE><TAG>pH</TAG><VALUE>7.1</VALUE></SAMPLE_ATTRIBUTE>
+  </SAMPLE_ATTRIBUTES></SAMPLE>
+</SAMPLE_SET>"""
+
+
+def xml_handler(request: httpx.Request) -> httpx.Response:
+    if "/xml/" in request.url.path:
+        return httpx.Response(200, text=SAMPLE_XML)
+    return handler(request)
+
+
+@respx.mock
+def test_ingest_adds_sample_custom_columns(tmp_path: Path) -> None:
+    respx.route(host="www.ebi.ac.uk").mock(side_effect=xml_handler)
+    source = ENASource(store=tmp_path / "raw")
+
+    summary = ingest_study(source, "PRJEB1", tmp_path / "out", max_runs=1)
+
+    samples = json.loads(Path(summary["samples_path"]).read_text())
+    # custom columns come from the sample XML
+    assert samples["SAMEA1"]["ph"] == "6.4"
+    assert samples["SAMEA1"]["soil_type"] == "loam"
+    assert samples["SAMEA2"]["ph"] == "7.1"
+    # the portal value is kept where both carry a column
+    assert samples["SAMEA1"]["host"] == "soil"
