@@ -68,6 +68,30 @@ def _sample_custom_columns(source: Any, accessions: list[str]) -> dict[str, dict
     }
 
 
+
+def _experiment_columns(source: Any, run_table: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Library columns from the experiment XML, keyed by experiment accession.
+
+    The library construction protocol, the design description and the targeted loci live in
+    the experiment XML, not the flattened run report.
+    """
+    fetch = getattr(source, "fetch_experiments_xml", None)
+    if fetch is None:
+        return {}
+    accessions: list[str] = []
+    for row in run_table.values():
+        accession = row.get("experiment_accession")
+        if accession and str(accession) not in accessions:
+            accessions.append(str(accession))
+    if not accessions:
+        return {}
+    return {
+        record["accession"]: record["columns"]
+        for record in fetch(accessions)
+        if record.get("columns")
+    }
+
+
 def ingest_study(
     source: Any, study_accession: str, out: str | Path, *, max_runs: int | None = None
 ) -> dict[str, Any]:
@@ -75,6 +99,16 @@ def ingest_study(
     bundle = source.fetch_study_bundle(study_accession, max_runs=max_runs)
     run_table = _table(_rows(bundle["runs"]), "run_accession")
     sample_table = _table(_rows(bundle["samples"]), "sample_accession")
+
+    # The experiment XML carries the library construction protocol, the design description
+    # and the targeted loci. Each run names its experiment, so the columns merge into the
+    # run row; the portal value wins where both carry a column (setdefault).
+    experiments = _experiment_columns(source, run_table)
+    for row in run_table.values():
+        columns = experiments.get(str(row.get("experiment_accession")))
+        if columns:
+            for key, value in columns.items():
+                row.setdefault(key, value)
 
     # Custom columns live in the sample XML, not the portal rows (Rue's call, 2026-09-10):
     # pH, soil type, nitrate and the rest of the submitted tags. The portal value wins when

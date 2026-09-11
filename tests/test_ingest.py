@@ -115,8 +115,23 @@ SAMPLE_XML = """<?xml version="1.0"?>
 </SAMPLE_SET>"""
 
 
+EXPERIMENT_XML = """<?xml version="1.0"?>
+<EXPERIMENT_SET>
+  <EXPERIMENT accession="ERX1"><DESIGN><LIBRARY_DESCRIPTOR>
+    <LIBRARY_CONSTRUCTION_PROTOCOL>PCR with 341F/806R</LIBRARY_CONSTRUCTION_PROTOCOL>
+    <LIBRARY_LAYOUT><SINGLE/></LIBRARY_LAYOUT>
+  </LIBRARY_DESCRIPTOR></DESIGN></EXPERIMENT>
+  <EXPERIMENT accession="ERX2"><DESIGN><LIBRARY_DESCRIPTOR>
+    <LIBRARY_CONSTRUCTION_PROTOCOL>PCR with 515F/926R</LIBRARY_CONSTRUCTION_PROTOCOL>
+    <LIBRARY_LAYOUT><PAIRED/></LIBRARY_LAYOUT>
+  </LIBRARY_DESCRIPTOR></DESIGN></EXPERIMENT>
+</EXPERIMENT_SET>"""
+
+
 def xml_handler(request: httpx.Request) -> httpx.Response:
     if "/xml/" in request.url.path:
+        if "ERX" in request.url.path:
+            return httpx.Response(200, text=EXPERIMENT_XML)
         return httpx.Response(200, text=SAMPLE_XML)
     return handler(request)
 
@@ -135,3 +150,17 @@ def test_ingest_adds_sample_custom_columns(tmp_path: Path) -> None:
     assert samples["SAMEA2"]["ph"] == "7.1"
     # the portal value is kept where both carry a column
     assert samples["SAMEA1"]["host"] == "soil"
+
+
+@respx.mock
+def test_ingest_adds_experiment_library_columns(tmp_path: Path) -> None:
+    respx.route(host="www.ebi.ac.uk").mock(side_effect=xml_handler)
+    source = ENASource(store=tmp_path / "raw")
+
+    summary = ingest_study(source, "PRJEB1", tmp_path / "out", max_runs=1)
+
+    runs = json.loads(Path(summary["runs_path"]).read_text())
+    assert runs["ERR1"]["library_construction_protocol"] == "PCR with 341F/806R"
+    assert runs["ERR2"]["library_construction_protocol"] == "PCR with 515F/926R"
+    # the portal value wins where both carry the column
+    assert runs["ERR1"]["library_strategy"] == "AMPLICON"

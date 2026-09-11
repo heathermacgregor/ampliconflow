@@ -13,6 +13,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
   which the portal `filereport` rows drop. `metadata.snake` now turns a submitted tag into
   a valid column name ("Soil type" -> `soil_type`). The ENA ingest enriches the sample
   table from that XML, so `ampflow run --source ena` writes the custom columns too.
+- Experiment XML (library columns): `ENASource.fetch_experiment_xml` / `fetch_experiments_xml`
+  fetch an experiment's XML (batched), keep it raw, and parse the library descriptor
+  (name, strategy, source, selection, layout), the library construction protocol, the
+  design description, the instrument model and the targeted loci. The ENA ingest merges
+  those into the run rows it writes.
 
 ### Added
 - `ampflow run --source ena <study>` ingests a study from ENA: it fetches the study's

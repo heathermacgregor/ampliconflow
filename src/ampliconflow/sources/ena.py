@@ -39,8 +39,8 @@ USER_AGENT = "ampliconflow/0.0.1 (+https://github.com/)"
 PORTAL_RESULT = {"study": "study", "sample": "sample", "experiment": "experiment", "run": "read_run"}
 # Levels that only the browser XML API serves.
 XML_LEVELS = ("project", "submission")
-# The XML API accepts comma-separated accessions; fetch samples this many per request.
-SAMPLE_XML_BATCH = 100
+# The XML API accepts comma-separated accessions; fetch this many per request.
+XML_BATCH = 100
 
 RUN_FIELDS = (
     "study_accession",
@@ -74,6 +74,71 @@ RUN_FIELDS = (
 
 def _layout(text: str | None) -> LibraryLayout:
     return LibraryLayout.PAIRED if (text or "").upper() == "PAIRED" else LibraryLayout.SINGLE
+
+
+
+
+def _text(element: Any, path: str, default: str | None = None) -> str | None:
+    node = element.find(path) if element is not None else None
+    if node is None:
+        return default
+    text = (node.text or "").strip()
+    return text or default
+
+
+def _library_layout(library: Any) -> str | None:
+    if library is None:
+        return None
+    node = library.find("LIBRARY_LAYOUT")
+    if node is None or len(node) == 0:
+        return None
+    return node[0].tag.strip().lower()
+
+
+def parse_experiment_xml(text: str) -> list[dict[str, Any]]:
+    """Parse ENA experiment XML into per-experiment records.
+
+    Carries the library descriptor (name, strategy, source, selection, layout and the
+    construction protocol), the design description, the instrument model and any
+    EXPERIMENT_ATTRIBUTE tags. The library construction protocol is free text, so it is
+    where the PCR conditions and primer detail often survive.
+    """
+    root = ET.fromstring(text)
+    elements = [root] if root.tag == "EXPERIMENT" else root.findall(".//EXPERIMENT")
+    records: list[dict[str, Any]] = []
+    for element in elements:
+        library = element.find("DESIGN/LIBRARY_DESCRIPTOR")
+        study_ref = element.find("STUDY_REF")
+        sample_desc = element.find("SAMPLE_DESCRIPTOR")
+        attributes: dict[str, str] = {}
+        for attribute in element.findall(".//EXPERIMENT_ATTRIBUTE"):
+            tag = (attribute.findtext("TAG") or "").strip()
+            value = attribute.findtext("VALUE")
+            if tag and value is not None:
+                attributes[tag] = value.strip()
+        columns = {
+            "library_name": _text(library, "LIBRARY_NAME"),
+            "library_strategy": _text(library, "LIBRARY_STRATEGY"),
+            "library_source": _text(library, "LIBRARY_SOURCE"),
+            "library_selection": _text(library, "LIBRARY_SELECTION"),
+            "library_layout": _library_layout(library),
+            "library_construction_protocol": _text(library, "LIBRARY_CONSTRUCTION_PROTOCOL"),
+            "design_description": _text(element, "DESIGN/DESIGN_DESCRIPTION"),
+            "instrument_model": _text(element, ".//INSTRUMENT_MODEL"),
+            "targeted_loci": _text(element, ".//TARGETED_LOCI"),
+        }
+        records.append(
+            {
+                "accession": (element.get("accession") or "").strip(),
+                "study_accession": study_ref.get("accession") if study_ref is not None else None,
+                "sample_accession": sample_desc.get("accession") if sample_desc is not None else None,
+                "biosample_accession": _text(element, ".//SAMPLE_DESCRIPTOR//EXTERNAL_ID"),
+                "columns": {key: value for key, value in columns.items() if value is not None},
+                "attributes": attributes,
+                "xml": ET.tostring(element, encoding="unicode"),
+            }
+        )
+    return records
 
 
 def _ftp_urls(value: str | None) -> list[str]:
@@ -176,7 +241,7 @@ class ENASource:
         accessions: list[str],
         *,
         study_accession: str | None = None,
-        batch: int = SAMPLE_XML_BATCH,
+        batch: int = XML_BATCH,
     ) -> list[Sample]:
         """Fetch many samples as XML, batched.
 
@@ -202,6 +267,31 @@ class ENASource:
                 )
         return samples
 
+
+
+    def fetch_experiment_xml(self, accession: str) -> dict[str, Any]:
+        """Fetch one experiment's XML, keep it raw, and return its mapped library columns."""
+        response = self.client.get(f"{self.xml_url}/{accession}")
+        response.raise_for_status()
+        self._keep(accession, "experiment", response.text, str(response.request.url))
+        records = parse_experiment_xml(response.text)
+        return records[0] if records else {"accession": accession, "columns": {}, "attributes": {}}
+
+    def fetch_experiments_xml(
+        self, accessions: list[str], *, batch: int = XML_BATCH
+    ) -> list[dict[str, Any]]:
+        """Fetch many experiments as XML, batched, keeping each element raw."""
+        records: list[dict[str, Any]] = []
+        for start in range(0, len(accessions), batch):
+            chunk = accessions[start : start + batch]
+            response = self.client.get(f"{self.xml_url}/{','.join(chunk)}")
+            response.raise_for_status()
+            for record in parse_experiment_xml(response.text):
+                if not record["accession"]:
+                    continue
+                self._keep(record["accession"], "experiment", record["xml"], str(response.request.url))
+                records.append(record)
+        return records
 
     def fetch_level(self, level: str, accession: str) -> RawRecord:
         if level in XML_LEVELS:

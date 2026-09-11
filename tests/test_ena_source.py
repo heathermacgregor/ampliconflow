@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import respx
 
-from ampliconflow.sources.ena import ENASource, parse_sample_xml
+from ampliconflow.sources.ena import ENASource, parse_experiment_xml, parse_sample_xml
 from ampliconflow.sources.raw import RawStore
 
 RUN_ROW = {
@@ -156,3 +156,51 @@ def test_custom_tags_map_to_valid_columns() -> None:
     assert mapped["ph"] == "6.4"
     assert mapped["soil_type"] == "loam"
     assert mapped["collection_date"] == "2019-06-01"
+
+
+EXPERIMENT_XML = """<?xml version="1.0"?>
+<EXPERIMENT_SET>
+  <EXPERIMENT accession="ERX1" alias="A">
+    <TITLE>An experiment</TITLE>
+    <STUDY_REF accession="PRJEB1"/>
+    <DESIGN>
+      <DESIGN_DESCRIPTION>16S V3-V4 library</DESIGN_DESCRIPTION>
+      <SAMPLE_DESCRIPTOR accession="ERS1">
+        <IDENTIFIERS><EXTERNAL_ID namespace="BioSample">SAMEA1</EXTERNAL_ID></IDENTIFIERS>
+      </SAMPLE_DESCRIPTOR>
+      <LIBRARY_DESCRIPTOR>
+        <LIBRARY_NAME>lib1</LIBRARY_NAME>
+        <LIBRARY_STRATEGY>AMPLICON</LIBRARY_STRATEGY>
+        <LIBRARY_SOURCE>GENOMIC</LIBRARY_SOURCE>
+        <LIBRARY_SELECTION>PCR</LIBRARY_SELECTION>
+        <LIBRARY_LAYOUT><PAIRED/></LIBRARY_LAYOUT>
+        <LIBRARY_CONSTRUCTION_PROTOCOL>PCR with 341F/806R</LIBRARY_CONSTRUCTION_PROTOCOL>
+      </LIBRARY_DESCRIPTOR>
+    </DESIGN>
+    <PLATFORM><ILLUMINA><INSTRUMENT_MODEL>Illumina MiSeq</INSTRUMENT_MODEL></ILLUMINA></PLATFORM>
+  </EXPERIMENT>
+</EXPERIMENT_SET>"""
+
+
+def test_parse_experiment_xml_reads_library_columns() -> None:
+    record = parse_experiment_xml(EXPERIMENT_XML)[0]
+    assert record["accession"] == "ERX1"
+    assert record["biosample_accession"] == "SAMEA1"
+    assert record["columns"]["library_strategy"] == "AMPLICON"
+    assert record["columns"]["library_layout"] == "paired"
+    assert record["columns"]["library_construction_protocol"] == "PCR with 341F/806R"
+    assert record["columns"]["design_description"] == "16S V3-V4 library"
+    assert record["columns"]["instrument_model"] == "Illumina MiSeq"
+
+
+@respx.mock
+def test_fetch_experiment_xml_keeps_raw(tmp_path: Path) -> None:
+    respx.route(host="www.ebi.ac.uk").mock(return_value=httpx.Response(200, text=EXPERIMENT_XML))
+    store = RawStore(tmp_path / "raw")
+    source = ENASource(store=store)
+
+    record = source.fetch_experiment_xml("ERX1")
+
+    assert record["columns"]["library_name"] == "lib1"
+    kept = store.get("ERX1", "experiment")
+    assert kept is not None and kept.payload.startswith("<?xml")
