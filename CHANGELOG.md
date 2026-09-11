@@ -6,6 +6,12 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- ENA source and a raw metadata store: `sources/raw.py` keeps every fetched record (study,
+  project, sample, experiment, run, submission) with its accession, level, URL, fetch date
+  and payload hash before any parsing, and `sources/ena.py` fetches those levels from the
+  ENA portal and browser XML APIs and parses thin `Study`/`Sample`/`Run` models from the
+  records already on disk. The raw-first rule is Rue's (2026-09-10): the raw submission,
+  sample and experiment fields are what maps a run to the paper's sample table.
 - Metadata layer (`metadata.py`): every run field carries a value, a source, a retrieval
   time and a payload hash. Conflicting values are kept and ranked by the documented source
   order (`FIELD_SOURCES`) instead of being silently resolved; bookkeeping fields are

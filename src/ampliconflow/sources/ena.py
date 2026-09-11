@@ -1,24 +1,227 @@
-"""ENA portal-API source (studies PRJEB/ERP, BioProjects PRJNA)."""
+"""ENA source: fetch the raw metadata levels, keep them, then parse.
+
+Rue's requirement (2026-09-10): fetch every level raw first (study, project, sample,
+experiment, run, submission), keep each record, then parse. The raw submission, sample and
+experiment records (aliases, sample names, titles, descriptions) are usually the key that
+maps a run to the paper's sample table.
+
+Fetching:
+
+- study, sample, experiment and run come from the ENA portal API (`filereport`); the run
+  report is flattened across the four levels and also names the submission accession.
+- project (BioProject `PRJ...`) and submission come from the ENA browser XML API.
+
+Every response is handed to a `RawStore` before anything is parsed. The models
+(`Study`, `Sample`, `Run`) are a thin parse of records already on disk, so the original is
+always recoverable.
+
+Origin: the `sources/ena.py` stub. The legacy tree had three generations of ENA fetchers
+(see PROVENANCE.md); this is the one kept, with the raw-first rule applied.
+"""
 
 from __future__ import annotations
 
-from ..models import Run, Sample, Study
+import tempfile
+from pathlib import Path
+
+import httpx
+
+from ..models import DataSource, LibraryLayout, Run, Sample, Study
+from .raw import RawRecord, RawStore
+
+PORTAL_URL = "https://www.ebi.ac.uk/ena/portal/api"
+XML_URL = "https://www.ebi.ac.uk/ena/browser/api/xml"
+USER_AGENT = "ampliconflow/0.0.1 (+https://github.com/)"
+
+# Portal result type per level. Runs live under `read_run`.
+PORTAL_RESULT = {"study": "study", "sample": "sample", "experiment": "experiment", "run": "read_run"}
+# Levels that only the browser XML API serves.
+XML_LEVELS = ("project", "submission")
+
+RUN_FIELDS = (
+    "study_accession",
+    "secondary_study_accession",
+    "sample_accession",
+    "secondary_sample_accession",
+    "experiment_accession",
+    "run_accession",
+    "submission_accession",
+    "scientific_name",
+    "tax_id",
+    "library_strategy",
+    "library_source",
+    "library_selection",
+    "library_layout",
+    "instrument_platform",
+    "instrument_model",
+    "target_gene",
+    "read_count",
+    "base_count",
+    "fastq_ftp",
+    "study_title",
+    "sample_title",
+    "experiment_title",
+    "sample_description",
+    "host",
+    "collection_date",
+    "country",
+)
+
+
+def _layout(text: str | None) -> LibraryLayout:
+    return LibraryLayout.PAIRED if (text or "").upper() == "PAIRED" else LibraryLayout.SINGLE
+
+
+def _ftp_urls(value: str | None) -> list[str]:
+    return [f"https://{part}" for part in (value or "").split(";") if part]
 
 
 class ENASource:
+    """Fetch ENA metadata raw, keep it, and expose thin parsed models."""
+
     name = "ena"
 
-    def __init__(self, client=None):
-        self.client = client  # httpx.Client injected in P2
+    def __init__(
+        self,
+        client: httpx.Client | None = None,
+        *,
+        store: RawStore | Path | str | None = None,
+        portal_url: str = PORTAL_URL,
+        xml_url: str = XML_URL,
+        timeout: float = 30.0,
+    ):
+        self.client = client or httpx.Client(
+            timeout=timeout, headers={"User-Agent": USER_AGENT}, follow_redirects=True
+        )
+        self.store = store if isinstance(store, RawStore) else (RawStore(store) if store else None)
+        self.portal_url = portal_url.rstrip("/")
+        self.xml_url = xml_url.rstrip("/")
 
-    def fetch_study(self, accession: str) -> Study:  # pragma: no cover - P2
-        raise NotImplementedError("ENA ingest lands in P2")
+    def _raw_store(self) -> RawStore:
+        if self.store is None:
+            self.store = RawStore(Path(tempfile.gettempdir()) / "ampliconflow" / "raw")
+        return self.store
 
-    def fetch_samples(self, study_accession: str) -> list[Sample]:
-        raise NotImplementedError("ENA ingest lands in P2")
+    def _keep(self, accession: str, level: str, payload: object, url: str) -> RawRecord:
+        return self._raw_store().put(accession, level, payload, url)
+
+    # -- fetching ---------------------------------------------------------------
+
+    def fetch_portal(
+        self, level: str, accession: str, *, fields: tuple[str, ...] | None = None
+    ) -> RawRecord:
+        """Fetch one portal record, keeping the raw rows before any parsing."""
+        params = {"result": PORTAL_RESULT.get(level, level), "format": "json", "accession": accession}
+        if fields:
+            params["fields"] = ",".join(fields)
+        response = self.client.get(f"{self.portal_url}/filereport", params=params)
+        response.raise_for_status()
+        return self._keep(accession, level, response.json(), str(response.request.url))
+
+    def fetch_xml(self, level: str, accession: str) -> RawRecord:
+        """Fetch one browser-XML record (project, submission), keeping the raw text."""
+        response = self.client.get(f"{self.xml_url}/{accession}")
+        response.raise_for_status()
+        return self._keep(accession, level, response.text, str(response.request.url))
+
+    def fetch_level(self, level: str, accession: str) -> RawRecord:
+        if level in XML_LEVELS:
+            return self.fetch_xml(level, accession)
+        return self.fetch_portal(level, accession, fields=RUN_FIELDS if level == "run" else None)
+
+    def fetch_run(self, run_accession: str) -> RawRecord:
+        return self.fetch_portal("run", run_accession, fields=RUN_FIELDS)
+
+    def fetch_bundle(self, run_accession: str) -> dict[str, RawRecord]:
+        """Fetch every level for a run, raw, and keep each record.
+
+        The run report names the other accessions, so the run record is fetched first and
+        the rest follow from it.
+        """
+        bundle: dict[str, RawRecord] = {}
+        run = self.fetch_run(run_accession)
+        bundle["run"] = run
+        rows = run.payload if isinstance(run.payload, list) else [run.payload]
+        row = rows[0] if rows and isinstance(rows[0], dict) else {}
+
+        accessions = {
+            "study": row.get("study_accession") or row.get("secondary_study_accession"),
+            "sample": row.get("sample_accession") or row.get("secondary_sample_accession"),
+            "experiment": row.get("experiment_accession"),
+            "submission": row.get("submission_accession"),
+        }
+        for level, accession in accessions.items():
+            if not accession:
+                continue
+            bundle[level] = self.fetch_level(level, accession)
+
+        project = row.get("secondary_study_accession")
+        if project and project.upper().startswith("PRJ"):
+            bundle["project"] = self.fetch_xml("project", project)
+        return bundle
+
+    # -- parsing (thin, from the raw records) -----------------------------------
 
     def fetch_runs(self, study_accession: str) -> list[Run]:
-        raise NotImplementedError("ENA ingest lands in P2")
+        """Runs of a study, from raw records kept during discovery."""
+        params = {
+            "result": "read_run",
+            "format": "json",
+            "query": f"study_accession={study_accession}",
+            "fields": ",".join(RUN_FIELDS),
+        }
+        response = self.client.get(f"{self.portal_url}/filereport", params=params)
+        response.raise_for_status()
+        self._keep(study_accession, "run", response.json(), str(response.request.url))
+        runs: list[Run] = []
+        for row in response.json():
+            accession = row.get("run_accession")
+            if not accession:
+                continue
+            runs.append(
+                Run(
+                    accession=accession,
+                    sample_accession=row.get("sample_accession") or accession,
+                    layout=_layout(row.get("library_layout")),
+                    read_count=int(row["read_count"]) if row.get("read_count") else None,
+                    urls=_ftp_urls(row.get("fastq_ftp")),
+                )
+            )
+        return runs
 
-    def search(self, **filters) -> list[Study]:
-        raise NotImplementedError("ENA discovery lands in P2")
+    def fetch_samples(self, study_accession: str) -> list[Sample]:
+        params = {
+            "result": "sample",
+            "format": "json",
+            "query": f"study_accession={study_accession}",
+        }
+        response = self.client.get(f"{self.portal_url}/filereport", params=params)
+        response.raise_for_status()
+        self._keep(study_accession, "sample", response.json(), str(response.request.url))
+        samples: list[Sample] = []
+        for row in response.json():
+            accession = row.get("sample_accession")
+            if not accession:
+                continue
+            samples.append(
+                Sample(
+                    accession=accession,
+                    study_accession=study_accession,
+                    attributes={key: str(value) for key, value in row.items()},
+                )
+            )
+        return samples
+
+    def fetch_study(self, accession: str) -> Study:
+        record = self.fetch_portal("study", accession)
+        rows = record.payload if isinstance(record.payload, list) else [record.payload]
+        row = rows[0] if rows and isinstance(rows[0], dict) else {}
+        return Study(
+            accession=accession,
+            source=DataSource.ENA,
+            title=row.get("study_title") or row.get("study_name"),
+            platform=row.get("instrument_platform"),
+        )
+
+    def search(self, **filters):  # pragma: no cover - discovery lands later
+        raise NotImplementedError("ENA discovery lands with the find layer")

@@ -1,0 +1,124 @@
+"""Raw metadata records, kept before parsing.
+
+Rue's requirement (2026-09-10): fetch every level raw first (study, project, sample,
+experiment, run, submission), keep each record with its accession, URL, fetch date and
+payload hash, and parse only afterwards. The raw submission, sample and experiment fields
+(aliases, sample names, titles, descriptions) are usually what maps a run to the paper's
+sample table, and a parse-first design discards them.
+
+A record is written under `<root>/<accession>/<level>.json` (or `.xml` for a text payload)
+and listed in `<root>/index.json`. Nothing is parsed here: the store is the recoverable
+original that the metadata layer parses from.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+INDEX_NAME = "index.json"
+
+
+def _sha256(payload: Any) -> str:
+    blob = payload if isinstance(payload, str) else json.dumps(payload, sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+@dataclass(frozen=True)
+class RawRecord:
+    """One raw record: an accession, a level, where it came from, and the payload."""
+
+    accession: str
+    level: str
+    url: str
+    fetched_at: str
+    sha256: str
+    payload: Any
+    path: str | None = None
+
+    def to_index(self) -> dict[str, Any]:
+        return {
+            "accession": self.accession,
+            "level": self.level,
+            "url": self.url,
+            "fetched_at": self.fetched_at,
+            "sha256": self.sha256,
+            "path": self.path,
+        }
+
+
+class RawStore:
+    """Keeps the raw payload for every fetched record, hashed and dated."""
+
+    def __init__(self, root: str | Path):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _index_path(self) -> Path:
+        return self.root / INDEX_NAME
+
+    def index(self) -> dict[str, list[dict[str, Any]]]:
+        path = self._index_path()
+        if not path.exists():
+            return {}
+        return json.loads(path.read_text())
+
+    def _write_index(self, record: RawRecord) -> None:
+        index = self.index()
+        entries = [entry for entry in index.get(record.accession, []) if entry["level"] != record.level]
+        entries.append(record.to_index())
+        index[record.accession] = entries
+        self._index_path().write_text(json.dumps(index, indent=2, sort_keys=True))
+
+    def put(
+        self,
+        accession: str,
+        level: str,
+        payload: Any,
+        url: str,
+        *,
+        fetched_at: str | None = None,
+    ) -> RawRecord:
+        record = RawRecord(
+            accession=accession,
+            level=level,
+            url=url,
+            fetched_at=fetched_at or _now(),
+            sha256=_sha256(payload),
+            payload=payload,
+        )
+        destination = self.root / accession / f"{level}.json"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(payload, str):
+            destination = destination.with_suffix(".xml")
+            destination.write_text(payload)
+        else:
+            destination.write_text(json.dumps(payload, indent=2, sort_keys=True, default=str))
+        record = replace(record, path=str(destination))
+        self._write_index(record)
+        return record
+
+    def get(self, accession: str, level: str) -> RawRecord | None:
+        for entry in self.index().get(accession, []):
+            if entry["level"] != level:
+                continue
+            path = Path(entry["path"])
+            payload: Any = path.read_text() if path.suffix == ".xml" else json.loads(path.read_text())
+            return RawRecord(
+                accession=entry["accession"],
+                level=entry["level"],
+                url=entry["url"],
+                fetched_at=entry["fetched_at"],
+                sha256=entry["sha256"],
+                payload=payload,
+                path=entry["path"],
+            )
+        return None
