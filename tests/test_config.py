@@ -1,5 +1,6 @@
 """Tests for configuration, including the user-settable scratch directory."""
 
+import json
 import tempfile
 
 from click.testing import CliRunner
@@ -94,3 +95,11 @@ def test_preset_flag_reaches_show():
     assert result.exit_code == 0
     assert "preset: fast" in result.output
     assert "min_feature_size: 20" in result.output
+
+
+def test_config_show_json():
+    result = CliRunner().invoke(main, ["--json", "config", "show"])
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    assert "settings" in payload
+    assert payload["preset"]

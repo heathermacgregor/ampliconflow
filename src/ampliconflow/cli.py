@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import click
@@ -47,6 +48,7 @@ def main(ctx, root, tmp_dir, config_path, preset, no_cache, as_json, verbose):
         tmp_dir=tmp_dir,
         no_cache=no_cache,
         verbose=verbose,
+        as_json=as_json,
     )
 
 
@@ -149,6 +151,13 @@ def find(cfg, query, **filters):
 @click.option("--cluster-identity", type=float, default=0.97, show_default=True)
 @click.option("--min-feature-size", type=int, default=8, show_default=True)
 @click.option("--sintax-cutoff", type=float, default=0.80, show_default=True)
+@click.option(
+    "--table-format",
+    type=click.Choice(["parquet", "csv", "tsv"]),
+    default="parquet",
+    show_default=True,
+    help="Count-table format; CSV/TSV are explicit exports (gzipped)",
+)
 @click.option("--threads", type=int, default=2, show_default=True, help="Threads per engine call")
 @click.option(
     "--keep-intermediates",
@@ -204,6 +213,7 @@ def run(
     cluster_identity,
     min_feature_size,
     sintax_cutoff,
+    table_format,
     threads,
     keep_intermediates,
     strict,
@@ -262,6 +272,7 @@ def run(
             "cluster_identity": eff("cluster_identity", cluster_identity, base.cluster_identity),
             "min_feature_size": eff("min_feature_size", min_feature_size, base.min_feature_size),
             "sintax_cutoff": eff("sintax_cutoff", sintax_cutoff, base.sintax_cutoff),
+            "table_format": eff("table_format", table_format, base.table_format),
             "keep_intermediates": eff(
                 "keep_intermediates", keep_intermediates, base.keep_intermediates
             ),
@@ -335,11 +346,17 @@ def run(
             cluster_identity=settings.cluster_identity,
             min_feature_size=settings.min_feature_size,
             sintax_cutoff=settings.sintax_cutoff,
+            table_format=settings.table_format,
             keep_intermediates=settings.keep_intermediates,
             threads=settings.threads,
         )
     except AmpliconflowError as error:
         raise click.ClickException(str(error)) from error
+    if cfg.as_json:
+        click.echo(json.dumps(_run_summary(result), indent=2, default=str))
+        if not result.passed and not ignore_gate:
+            raise SystemExit(1)
+        return
     click.echo(f"study {result.manifest.study_accession}: {len(result.outcomes)} run(s)")
     for outcome in result.outcomes:
         state = "pass" if outcome.gate_passed else "FAIL"
@@ -379,6 +396,9 @@ def status(cfg, run_dir):
     from .pipeline import read_manifest
 
     manifest = read_manifest(Path(run_dir))
+    if cfg.as_json:
+        click.echo(manifest.model_dump_json(indent=2))
+        return
     click.echo(f"study: {manifest.study_accession}")
     click.echo(f"created: {manifest.created_at}")
     click.echo(f"stages: {', '.join(manifest.stages)}")
@@ -425,6 +445,9 @@ def config():
 @click.pass_obj
 def config_show(cfg):
     """Print the resolved paths, preset and settings."""
+    if cfg.as_json:
+        click.echo(json.dumps(_config_summary(cfg), indent=2))
+        return
     click.echo(f"root: {cfg.root}")
     click.echo(f"tmp_dir: {cfg.tmp_path()}")
     click.echo(f"cache_enabled: {cfg.cache_enabled}")
@@ -845,6 +868,48 @@ def refs_info(snapshot):
         f"  revision: {source.get('revision', '-')}"
     )
     click.echo(f"entries: {payload.get('count')}  unique: {payload.get('unique_names', '-')}")
+
+
+def _run_summary(result) -> dict:
+    """The machine-readable shape of a run, for the global --json."""
+    manifest = result.manifest
+    return {
+        "study": manifest.study_accession,
+        "stages": manifest.stages,
+        "exit_status": manifest.exit_status,
+        "passed": result.passed,
+        "runs": [
+            {
+                "run_accession": outcome.run_accession,
+                "gate_passed": outcome.gate_passed,
+                "identity_call": outcome.identity_call,
+                "identity_method": outcome.identity_method,
+                "primer_state": outcome.primer_state,
+                "read_count": outcome.read_count,
+                "trimmed_path": outcome.trimmed_path,
+                "merged_path": outcome.merged_path,
+                "failed_checks": list(outcome.failed_checks),
+            }
+            for outcome in result.outcomes
+        ],
+        "feature_table": None
+        if manifest.feature_table is None
+        else manifest.feature_table.model_dump(),
+        "manifest": str(result.out / "manifest.json"),
+    }
+
+
+def _config_summary(cfg) -> dict:
+    """The machine-readable shape of the resolved configuration."""
+    return {
+        "root": str(cfg.root),
+        "tmp_dir": str(cfg.tmp_path()),
+        "cache_enabled": cfg.cache_enabled,
+        "cache_ttl_days": cfg.cache_ttl_days,
+        "preset": cfg.preset,
+        "config_path": str(cfg.config_path) if cfg.config_path else None,
+        "settings": cfg.settings.model_dump(),
+    }
 
 
 if __name__ == "__main__":  # pragma: no cover

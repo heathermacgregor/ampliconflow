@@ -177,7 +177,12 @@ def write_taxonomy_table(path: str | Path, table: FeatureTable) -> Path:
 
 def read_count_table(path: str | Path) -> FeatureTable:
     """Read a count table back (used to resume a finished run without the mapping)."""
-    data = formats.read_table(path)
+    source = Path(path)
+    data = (
+        formats.read_table(source)
+        if source.name.endswith(".parquet")
+        else formats.read_delimited(source)
+    )
     ids = list(data["feature_id"])
     sequences = list(data.get("sequence", [""] * len(ids)))
     meta = {"feature_id", "sequence", "taxonomy"}
@@ -191,7 +196,7 @@ def read_count_table(path: str | Path) -> FeatureTable:
         sample: {
             fid: int(value)
             for fid, value in zip(ids, data[sample], strict=True)
-            if value
+            if value not in ("", None)
         }
         for sample in samples
     }

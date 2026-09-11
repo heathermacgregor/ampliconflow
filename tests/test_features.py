@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ampliconflow import features, table
-from ampliconflow.errors import EngineNotAvailable
+from ampliconflow.errors import EngineError, EngineNotAvailable
 from ampliconflow.storage import formats
 
 # What the fake vsearch writes, keyed by the output flag in argv.
@@ -222,4 +222,29 @@ def test_missing_engine_raises_actionably(tmp_path: Path) -> None:
     with pytest.raises(EngineNotAvailable):
         features.run_feature_stages(
             build_samples(tmp_path), tmp_path / "out", engine="dada2", finder=finder
+        )
+
+
+def test_csv_table_format_round_trips(tmp_path: Path) -> None:
+    run = features.run_feature_stages(
+        build_samples(tmp_path),
+        tmp_path / "out",
+        table_format="csv",
+        runner=make_runner([]),
+        finder=finder,
+    )
+    counts = tmp_path / "out" / "table" / "counts.csv.gz"
+    assert counts.exists()
+    assert run.artifacts["counts"].endswith("counts.csv.gz")
+    data = formats.read_delimited(counts)
+    assert data["feature_id"] == ["f1", "f2"]
+    assert data["S1"] == ["2", "1"]
+    restored = table.read_count_table(counts)
+    assert restored.count("S1", "f1") == 2
+
+
+def test_unknown_table_format_raises(tmp_path: Path) -> None:
+    with pytest.raises(EngineError):
+        features.run_feature_stages(
+            build_samples(tmp_path), tmp_path / "out", table_format="xlsx", finder=finder
         )

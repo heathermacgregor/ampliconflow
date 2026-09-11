@@ -11,7 +11,9 @@ pickle. Intermediate files are deleted unless explicitly kept.
 
 from __future__ import annotations
 
+import csv
 import gzip
+import io
 import json
 from pathlib import Path
 from typing import Any
@@ -99,6 +101,44 @@ def read_table(path: str | Path) -> dict[str, list[Any]]:
             "parquet input needs pyarrow; install ampliconflow[publish] or pyarrow>=15"
         ) from error
     return pq.read_table(Path(path)).to_pydict()
+
+
+def write_delimited(
+    path: str | Path, columns: dict[str, list[Any]], *, delimiter: str | None = None
+) -> Path:
+    """Write columns as delimited text, gzipped when the name ends in ``.gz``.
+
+    An explicit export (CSV/TSV) is the only time a table is not parquet; the delimiter
+    follows the name (``.tsv`` is a tab) unless one is given.
+    """
+    target = Path(path)
+    if delimiter is None:
+        delimiter = "\t" if ".tsv" in target.name else ","
+    keys = list(columns)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, delimiter=delimiter, lineterminator="\n")
+    writer.writerow(keys)
+    for row in zip(*(columns[key] for key in keys), strict=True):
+        writer.writerow(["" if value is None else value for value in row])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.suffix == ".gz":
+        with gzip.open(target, "wt", encoding="utf-8") as handle:
+            handle.write(buffer.getvalue())
+    else:
+        target.write_text(buffer.getvalue(), encoding="utf-8")
+    return target
+
+
+def read_delimited(path: str | Path) -> dict[str, list[Any]]:
+    """Read a delimited table (gzipped or not) into plain column lists."""
+    source = Path(path)
+    delimiter = "\t" if ".tsv" in source.name else ","
+    reader = csv.DictReader(io.StringIO(read_text(source)), delimiter=delimiter)
+    columns: dict[str, list[Any]] = {name: [] for name in (reader.fieldnames or [])}
+    for row in reader:
+        for name in columns:
+            columns[name].append(row.get(name, ""))
+    return columns
 
 
 def footprint(root: Path) -> dict[str, int]:

@@ -20,12 +20,16 @@ from pathlib import Path
 from . import engines, table
 from .engines.vsearch import Vsearch
 from .errors import EngineError, EngineNotAvailable
+from .storage import formats
 
 DENOISE_DIR = "denoise"
 CLUSTER_DIR = "cluster"
 TAXONOMY_DIR = "taxonomy"
 TABLE_DIR = "table"
 STATE_NAME = "features_state.json"
+
+# The table suffix per requested format. CSV/TSV are explicit exports, so they gzip.
+TABLE_SUFFIX = {"parquet": ".parquet", "csv": ".csv.gz", "tsv": ".tsv.gz"}
 
 # The stage order, and the name each contributes to the manifest.
 STAGES = ("denoise", "cluster", "taxonomy", "table")
@@ -116,6 +120,7 @@ def run_feature_stages(
     identity: float = 0.97,
     min_feature_size: int = 8,
     sintax_cutoff: float = 0.80,
+    table_format: str = "parquet",
     keep_intermediates: bool = False,
     force: bool = False,
     runner: engines.Runner | None = None,
@@ -129,6 +134,10 @@ def run_feature_stages(
     """
     if mode not in ("asv", "otu"):
         raise EngineError(f"unknown table mode: {mode!r} (expected 'asv' or 'otu')")
+    if table_format not in TABLE_SUFFIX:
+        raise EngineError(
+            f"unknown table format: {table_format!r} (expected ', '.join(TABLE_SUFFIX))"
+        )
     out_dir = Path(out)
     reference = str(taxonomy_ref) if taxonomy_ref is not None else None
     backend = _backend(engine, runner=runner, finder=finder, threads=threads)
@@ -147,7 +156,9 @@ def run_feature_stages(
     cluster_dir = out_dir / CLUSTER_DIR
     taxonomy_dir = out_dir / TAXONOMY_DIR
     table_dir = out_dir / TABLE_DIR
-    counts_path = table_dir / "counts.parquet"
+    suffix = TABLE_SUFFIX[table_format]
+    counts_path = table_dir / f"counts{suffix}"
+    taxonomy_path = table_dir / f"taxonomy{suffix}"
     features_path = cluster_dir / "features.fa"
 
     if not force:
@@ -155,7 +166,9 @@ def run_feature_stages(
         if state is not None:
             feature_table = table.read_count_table(counts_path)
             run.stages = list(state.get("stages", STAGES))
-            _summarise(run, feature_table, features_path, counts_path, table_dir, reference)
+            _summarise(
+                run, feature_table, features_path, counts_path, taxonomy_path, reference
+            )
             return run
 
     # 1. denoise: dereplicate each sample to uniques.
@@ -202,11 +215,15 @@ def run_feature_stages(
     feature_table = table.build_table(features, per_sample, taxonomy)
     if force or not counts_path.exists():
         table_dir.mkdir(parents=True, exist_ok=True)
-        table.write_count_table(counts_path, feature_table)
-        table.write_taxonomy_table(table_dir / "taxonomy.parquet", feature_table)
+        if table_format == "parquet":
+            table.write_count_table(counts_path, feature_table)
+            table.write_taxonomy_table(taxonomy_path, feature_table)
+        else:
+            formats.write_delimited(counts_path, table.count_columns(feature_table))
+            formats.write_delimited(taxonomy_path, table.taxonomy_columns(feature_table))
     run.stages.append("table")
 
-    _summarise(run, feature_table, features_path, counts_path, table_dir, reference)
+    _summarise(run, feature_table, features_path, counts_path, taxonomy_path, reference)
     if not keep_intermediates:
         _cleanup([*uniques.values(), *uc_paths, cluster_dir / "pooled.uniques.fa"])
     _write_state(out_dir, params, run.stages)
@@ -218,7 +235,7 @@ def _summarise(
     feature_table: table.FeatureTable,
     features_path: Path,
     counts_path: Path,
-    table_dir: Path,
+    taxonomy_path: Path,
     reference: str | None,
 ) -> None:
     run.features = len(feature_table.features)
@@ -227,13 +244,11 @@ def _summarise(
     run.artifacts = {
         "features": str(features_path),
         "counts": str(counts_path),
-        "taxonomy": str(table_dir / "taxonomy.parquet"),
+        "taxonomy": str(taxonomy_path),
     }
     if reference is not None:
         run.artifacts["taxonomy_reference"] = reference
 
 
 def _write_state(out_dir: Path, params: dict, stages: list[str]) -> None:
-    from .storage import formats
-
     formats.write_json(out_dir / STATE_NAME, {"params": params, "stages": list(stages)})

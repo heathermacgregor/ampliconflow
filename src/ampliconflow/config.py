@@ -81,7 +81,9 @@ class Settings(BaseModel):
     sintax_cutoff: float = 0.80
     taxonomy_ref: str | None = None
     keep_intermediates: bool = False
-    # machine
+    # table output and machine
+    table_format: str = "parquet"
+    jobs: int = 1
     threads: int = 2
 
 
@@ -96,6 +98,7 @@ class Config(BaseModel):
         description="Scratch directory; defaults to <system temp>/ampliconflow",
     )
     verbose: int = Field(default=0)
+    as_json: bool = Field(default=False, description="Machine-readable output")
     preset: str = Field(default=presets.DEFAULT_PRESET, description="Resolved preset name")
     config_path: Path | None = Field(default=None, description="Config file actually read")
     settings: Settings = Field(default_factory=Settings)
@@ -143,6 +146,7 @@ def resolve_config(
     tmp_dir: str | Path | None = None,
     no_cache: bool = False,
     verbose: int = 0,
+    as_json: bool = False,
     env: Any = None,
 ) -> Config:
     """Build the effective configuration from the whole precedence chain.
@@ -176,6 +180,7 @@ def resolve_config(
         cache_ttl_days=int(env.get("AMPLICONFLOW_CACHE_TTL_DAYS", 7)),
         tmp_dir=Path(tmp_dir) if tmp_dir else _default_tmp_dir(),
         verbose=verbose,
+        as_json=as_json,
         preset=resolved.name,
         config_path=candidate if candidate.is_file() else None,
         settings=settings,

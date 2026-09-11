@@ -283,3 +283,29 @@ def test_run_from_a_samplesheet(tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.output
     assert "SRR9" in result.output
+
+
+def test_run_json_output(tmp_path: Path) -> None:
+    source = build_input(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(
+        main,
+        [
+            "--json", "run", str(source), "--out", str(tmp_path / "o"),
+            "--max-reads", "100", "--no-warnings",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["study"] == "PRJNA999999"
+    assert payload["runs"][0]["run_accession"] == "SRR111"
+    assert payload["passed"] is True
+
+
+def test_status_json_output(tmp_path: Path) -> None:
+    source = build_input(tmp_path)
+    out = tmp_path / "out"
+    pipeline.run_pipeline(source, out, max_reads=100)
+    result = CliRunner().invoke(main, ["--json", "status", str(out)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["study_accession"] == "PRJNA999999"
