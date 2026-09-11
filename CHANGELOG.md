@@ -6,6 +6,10 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- Engines interface (`engines/`): `available`, `version` and `require`, with a `Runner`
+  seam so the binary is injected and CI needs no engine installed. The vsearch backend
+  (`engines/vsearch.py`) builds and runs dereplicate, UNOISE3, cluster, usearch_global
+  mapping and sintax taxonomy commands. P1.5, docs/engines-plan.md.
 - Sample XML and custom columns: `ENASource.fetch_sample_xml` / `fetch_samples_xml` fetch a
   sample's ENA/BioSample XML (batched: the XML API takes comma-separated accessions), keep
   it raw, and parse the `SAMPLE_ATTRIBUTE` TAG/VALUE pairs. That surfaces the submitted

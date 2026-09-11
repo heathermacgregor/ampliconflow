@@ -1,0 +1,92 @@
+"""Tests for the engine interface and the vsearch backend (no binary needed)."""
+
+from __future__ import annotations
+
+import pytest
+
+from ampliconflow import engines
+from ampliconflow.errors import EngineError, EngineNotAvailable
+from ampliconflow.engines.vsearch import Vsearch
+
+
+def test_available_uses_the_finder() -> None:
+    finder = lambda name: "/usr/bin/" + name if name == "vsearch" else None
+    assert engines.available(finder=finder) == {
+        "vsearch": True,
+        "cutadapt": False,
+        "dada2": False,
+    }
+
+
+def test_version_reads_the_first_line() -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        calls.append(argv)
+        return 0, "vsearch v2.28.1_linux_x86_64\n", ""
+
+    found = engines.version("vsearch", runner=runner, finder=lambda name: "/usr/bin/vsearch")
+    assert found == "vsearch v2.28.1_linux_x86_64"
+    assert calls == [["vsearch", "--version"]]
+
+
+def test_version_is_none_when_missing() -> None:
+    assert engines.version("vsearch", finder=lambda name: None) is None
+
+
+def test_require_raises_when_missing() -> None:
+    with pytest.raises(EngineNotAvailable):
+        engines.require("vsearch", finder=lambda name: None)
+
+
+def test_require_passes_when_present() -> None:
+    engines.require("vsearch", finder=lambda name: "/usr/bin/vsearch")
+
+
+def test_require_rejects_an_unknown_engine() -> None:
+    with pytest.raises(EngineNotAvailable):
+        engines.require("nope")
+
+
+def test_vsearch_command_builders() -> None:
+    vsearch = Vsearch(threads=4)
+    assert vsearch.dereplicate_argv("reads.fa", "uniques.fa") == [
+        "vsearch", "--derep_fulllength", "reads.fa", "--output", "uniques.fa",
+        "--sizeout", "--fasta_width", "0",
+    ]
+    assert vsearch.unoise_argv("uniques.fa", "zotus.fa", min_size=8) == [
+        "vsearch", "--cluster_unoise", "uniques.fa", "--sizein", "--minsize", "8",
+        "--centroids", "zotus.fa", "--threads", "4",
+    ]
+    assert vsearch.cluster_argv("uniques.fa", "otus.fa", identity=0.97) == [
+        "vsearch", "--cluster_size", "uniques.fa", "--id", "0.97", "--sizein",
+        "--centroids", "otus.fa", "--threads", "4",
+    ]
+    assert vsearch.map_argv("reads.fa", "zotus.fa", "map.uc", identity=0.97) == [
+        "vsearch", "--usearch_global", "reads.fa", "--db", "zotus.fa", "--id", "0.97",
+        "--uc", "map.uc", "--strand", "plus", "--threads", "4",
+    ]
+    assert vsearch.sintax_argv("zotus.fa", "ref.udb", "tax.tsv") == [
+        "vsearch", "--sintax", "zotus.fa", "--db", "ref.udb", "--tabbedout", "tax.tsv",
+        "--sintax_cutoff", "0.80", "--strand", "both", "--threads", "4",
+    ]
+
+
+def test_vsearch_runs_through_the_injected_runner() -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        calls.append(argv)
+        return 0, "", ""
+
+    Vsearch(runner=runner).dereplicate("reads.fa", "uniques.fa")
+    assert calls[0][0] == "vsearch"
+    assert "--derep_fulllength" in calls[0]
+
+
+def test_vsearch_failure_raises_engine_error() -> None:
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        return 1, "", "Fatal error: bad input"
+
+    with pytest.raises(EngineError):
+        Vsearch(runner=runner).dereplicate("reads.fa", "uniques.fa")

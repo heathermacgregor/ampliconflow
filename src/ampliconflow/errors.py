@@ -19,3 +19,7 @@ class QcError(AmpliconflowError):
 
 class EngineNotAvailable(AmpliconflowError):
     """A required analysis engine (vsearch/dada2/cutadapt) is missing."""
+
+
+class EngineError(AmpliconflowError):
+    """An analysis engine ran but failed (non-zero exit)."""
