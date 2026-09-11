@@ -91,6 +91,15 @@ COLUMN_MAP: dict[str, str] = {
     "environment_material": "environment",
     "environment_feature": "environment",
     "environment_site": "environment",
+    # Partial-fill fields the ENA column survey named as worth carrying
+    # (docs/metadata-coverage.md); units in the column name where one applies.
+    "sample_title": "sample_title",
+    "project_name": "project_name",
+    "isolation_source": "isolation_source",
+    "altitude": "altitude_m",
+    "environmental_medium": "environment",
+    "broad_scale_environmental_context": "environment",
+    "local_environmental_context": "environment",
 }
 
 

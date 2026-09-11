@@ -148,3 +148,24 @@ def test_from_payload_maps_raw_archive_names() -> None:
     assert columns["platform"] == "Illumina"
     assert columns["library_strategy"] == "AMPLICON"
     assert "submission_date" not in columns
+
+
+def test_map_archive_fields_covers_survey_partials() -> None:
+    """The ENA column survey named these partial-fill fields as worth carrying."""
+    mapped = metadata.map_archive_fields(
+        {
+            "sample_title": "Soil sample 12",
+            "project_name": "Global soil survey",
+            "isolation_source": "rhizosphere",
+            "altitude": "1200",
+            "broad_scale_environmental_context": "terrestrial",
+            "local_environmental_context": "grassland",
+            "environmental_medium": "soil",
+        }
+    )
+    assert mapped["sample_title"] == "Soil sample 12"
+    assert mapped["project_name"] == "Global soil survey"
+    assert mapped["isolation_source"] == "rhizosphere"
+    assert mapped["altitude_m"] == "1200"
+    # first non-null environment synonym wins
+    assert mapped["environment"] == "terrestrial"

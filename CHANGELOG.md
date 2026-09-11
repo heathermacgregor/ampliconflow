@@ -51,6 +51,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
   never valid.
 
 ### Changed
+- `metadata.COLUMN_MAP` extended to the partial-fill fields the ENA column survey
+  (`docs/metadata-coverage.md`) named as worth carrying: `altitude` to `altitude_m`,
+  `isolation_source`, `sample_title`, `project_name`, and the environment synonyms
+  `broad_scale_environmental_context`, `local_environmental_context` and
+  `environmental_medium`, all mapping to `environment`.
 - `q30_warn` gate default lowered from 0.80 to 0.70 on control evidence.
 - `qc/orientation.py` concatenated-mate detection counts an internal reverse site as a
   junction only when it names a primer the library is seen to use as a reverse primer at
