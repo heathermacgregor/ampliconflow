@@ -21,13 +21,16 @@ Origin: the `sources/ena.py` stub. The legacy tree had three generations of ENA 
 
 from __future__ import annotations
 
+import json
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 
+from ..cache import MetadataCache, cache_key
 from ..models import DataSource, LibraryLayout, Run, Sample, Study
 from .raw import RawRecord, RawStore
 
@@ -188,6 +191,7 @@ class ENASource:
         portal_url: str = PORTAL_URL,
         xml_url: str = XML_URL,
         timeout: float = 30.0,
+        cache: MetadataCache | None = None,
     ):
         self.client = client or httpx.Client(
             timeout=timeout, headers={"User-Agent": USER_AGENT}, follow_redirects=True
@@ -195,6 +199,7 @@ class ENASource:
         self.store = store if isinstance(store, RawStore) else (RawStore(store) if store else None)
         self.portal_url = portal_url.rstrip("/")
         self.xml_url = xml_url.rstrip("/")
+        self.cache = cache
 
     def _raw_store(self) -> RawStore:
         if self.store is None:
@@ -203,6 +208,25 @@ class ENASource:
 
     def _keep(self, accession: str, level: str, payload: object, url: str) -> RawRecord:
         return self._raw_store().put(accession, level, payload, url)
+
+    def _get(self, url: str, params: dict | None = None) -> tuple[str, str]:
+        """Fetch a URL as text, through the cache when one is configured.
+
+        Returns (text, canonical_url). On a cache hit the canonical URL stands in for the
+        response URL, so a cached record and a live one read the same in the raw store.
+        """
+        key = cache_key(url, params)
+        canonical = url if not params else f"{url}?{urlencode(sorted(params.items()))}"
+        if self.cache is not None:
+            cached = self.cache.get(key)
+            if cached is not None:
+                return cached, canonical
+        response = self.client.get(url, params=params)
+        response.raise_for_status()
+        text = response.text
+        if self.cache is not None:
+            self.cache.put(key, text, url=str(response.request.url))
+        return text, str(response.request.url)
 
     # -- fetching ---------------------------------------------------------------
 
@@ -213,22 +237,19 @@ class ENASource:
         params = {"result": PORTAL_RESULT.get(level, level), "format": "json", "accession": accession}
         if fields:
             params["fields"] = ",".join(fields)
-        response = self.client.get(f"{self.portal_url}/filereport", params=params)
-        response.raise_for_status()
-        return self._keep(accession, level, response.json(), str(response.request.url))
+        text, url = self._get(f"{self.portal_url}/filereport", params)
+        return self._keep(accession, level, json.loads(text), url)
 
     def fetch_xml(self, level: str, accession: str) -> RawRecord:
         """Fetch one browser-XML record (project, submission), keeping the raw text."""
-        response = self.client.get(f"{self.xml_url}/{accession}")
-        response.raise_for_status()
-        return self._keep(accession, level, response.text, str(response.request.url))
+        text, url = self._get(f"{self.xml_url}/{accession}")
+        return self._keep(accession, level, text, url)
 
     def fetch_sample_xml(self, accession: str, *, study_accession: str | None = None) -> Sample:
         """Fetch one sample as XML (custom attributes included), keep it raw, parse thin."""
-        response = self.client.get(f"{self.xml_url}/{accession}")
-        response.raise_for_status()
-        self._keep(accession, "sample", response.text, str(response.request.url))
-        records = parse_sample_xml(response.text)
+        text, url = self._get(f"{self.xml_url}/{accession}")
+        self._keep(accession, "sample", text, url)
+        records = parse_sample_xml(text)
         record = records[0] if records else {"accession": accession, "attributes": {}}
         return Sample(
             accession=record["accession"] or accession,
@@ -252,12 +273,11 @@ class ENASource:
         samples: list[Sample] = []
         for start in range(0, len(accessions), batch):
             chunk = accessions[start : start + batch]
-            response = self.client.get(f"{self.xml_url}/{','.join(chunk)}")
-            response.raise_for_status()
-            for record in parse_sample_xml(response.text):
+            text, url = self._get(f"{self.xml_url}/{','.join(chunk)}")
+            for record in parse_sample_xml(text):
                 if not record["accession"]:
                     continue
-                self._keep(record["accession"], "sample", record["xml"], str(response.request.url))
+                self._keep(record["accession"], "sample", record["xml"], url)
                 samples.append(
                     Sample(
                         accession=record["accession"],
@@ -271,10 +291,9 @@ class ENASource:
 
     def fetch_experiment_xml(self, accession: str) -> dict[str, Any]:
         """Fetch one experiment's XML, keep it raw, and return its mapped library columns."""
-        response = self.client.get(f"{self.xml_url}/{accession}")
-        response.raise_for_status()
-        self._keep(accession, "experiment", response.text, str(response.request.url))
-        records = parse_experiment_xml(response.text)
+        text, url = self._get(f"{self.xml_url}/{accession}")
+        self._keep(accession, "experiment", text, url)
+        records = parse_experiment_xml(text)
         return records[0] if records else {"accession": accession, "columns": {}, "attributes": {}}
 
     def fetch_experiments_xml(
@@ -284,12 +303,11 @@ class ENASource:
         records: list[dict[str, Any]] = []
         for start in range(0, len(accessions), batch):
             chunk = accessions[start : start + batch]
-            response = self.client.get(f"{self.xml_url}/{','.join(chunk)}")
-            response.raise_for_status()
-            for record in parse_experiment_xml(response.text):
+            text, url = self._get(f"{self.xml_url}/{','.join(chunk)}")
+            for record in parse_experiment_xml(text):
                 if not record["accession"]:
                     continue
-                self._keep(record["accession"], "experiment", record["xml"], str(response.request.url))
+                self._keep(record["accession"], "experiment", record["xml"], url)
                 records.append(record)
         return records
 
@@ -335,9 +353,8 @@ class ENASource:
         params = {"result": result, "format": "json", "query": f"study_accession={study_accession}"}
         if fields:
             params["fields"] = ",".join(fields)
-        response = self.client.get(f"{self.portal_url}/filereport", params=params)
-        response.raise_for_status()
-        return self._keep(study_accession, result, response.json(), str(response.request.url))
+        text, url = self._get(f"{self.portal_url}/filereport", params)
+        return self._keep(study_accession, result, json.loads(text), url)
 
     def fetch_study_bundle(
         self, study_accession: str, *, max_runs: int | None = None
@@ -371,11 +388,11 @@ class ENASource:
             "query": f"study_accession={study_accession}",
             "fields": ",".join(RUN_FIELDS),
         }
-        response = self.client.get(f"{self.portal_url}/filereport", params=params)
-        response.raise_for_status()
-        self._keep(study_accession, "run", response.json(), str(response.request.url))
+        text, url = self._get(f"{self.portal_url}/filereport", params)
+        rows = json.loads(text)
+        self._keep(study_accession, "run", rows, url)
         runs: list[Run] = []
-        for row in response.json():
+        for row in rows:
             accession = row.get("run_accession")
             if not accession:
                 continue
@@ -396,11 +413,11 @@ class ENASource:
             "format": "json",
             "query": f"study_accession={study_accession}",
         }
-        response = self.client.get(f"{self.portal_url}/filereport", params=params)
-        response.raise_for_status()
-        self._keep(study_accession, "sample", response.json(), str(response.request.url))
+        text, url = self._get(f"{self.portal_url}/filereport", params)
+        rows = json.loads(text)
+        self._keep(study_accession, "sample", rows, url)
         samples: list[Sample] = []
-        for row in response.json():
+        for row in rows:
             accession = row.get("sample_accession")
             if not accession:
                 continue

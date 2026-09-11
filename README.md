@@ -13,6 +13,7 @@ End-to-end amplicon processing with a built-in study discovery layer.
 - `ampflow refs update|info` - probeBase primer snapshot
 - `ampflow analyze` - optional downstream diversity and ordination
 - `ampflow config show|presets|suggest` - resolved settings, presets, machine suggestion
+- `ampflow cache [--clear]` - inspect or clear the metadata response cache
 
 Status: P0-P1 done. The QC checkers, layout classification, trimming, merging and the
 local end-to-end path (discover -> qc -> trim -> merge -> manifest) work today, and

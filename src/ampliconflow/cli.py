@@ -288,10 +288,18 @@ def run(
     if source == "ena":
         if not target:
             raise click.ClickException("--source ena needs a study accession")
+        from .cache import MetadataCache
         from .ingest import ingest_study
         from .sources.ena import ENASource
 
-        summary = ingest_study(ENASource(), target, Path(out_dir), max_runs=max_runs)
+        response_cache = (
+            MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days)
+            if cfg.cache_enabled
+            else None
+        )
+        summary = ingest_study(
+            ENASource(cache=response_cache), target, Path(out_dir), max_runs=max_runs
+        )
         click.echo(
             f"study {summary['study_accession']}: {summary['runs']} run(s), "
             f"{summary['samples']} sample(s)"
@@ -434,12 +442,22 @@ def analyze(cfg, table):
 
 
 @main.command()
-@click.option("--refresh", is_flag=True, default=False)
-@click.option("--clear", is_flag=True, default=False)
+@click.option("--clear", is_flag=True, default=False, help="Remove every cached response")
 @click.pass_obj
-def cache(cfg, refresh, clear):
-    """Inspect or manage the local metadata cache."""
-    raise NotImplementedError("cache lands in P2")
+def cache(cfg, clear):
+    """Inspect or clear the metadata response cache."""
+    from .cache import MetadataCache
+
+    store = MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days)
+    if clear:
+        click.echo(f"cleared {store.clear()} entries from {store.directory}")
+        return
+    stats = store.stats()
+    click.echo(f"cache: {store.directory}")
+    click.echo(
+        f"entries: {stats['count']}  size_bytes: {stats['size_bytes']}  "
+        f"ttl_days: {stats.get('ttl_days', cfg.cache_ttl_days)}"
+    )
 
 
 @main.group()

@@ -82,8 +82,10 @@ header synonyms, and the manifest schema. These are interface contracts, not kno
 
 Done: config file and precedence; presets incl. machine-aware `auto`; the warning engine and
 `--strict`/`--no-warnings`; full pass-through of QC, gate, trim, merge and engine knobs into
-`run`; the samplesheet input; `ampflow config show|presets|suggest`.
+`run`; the samplesheet input; `ampflow config show|presets|suggest`; the global `--json`
+output on `run`/`status`/`config show`; `--table-format parquet|csv|tsv`; per-sample
+parallelism with `--jobs`; and the disk metadata cache (`cache.py`, wired into the ENA
+source, managed with `ampflow cache [--clear]`).
 
-Pending: the global `--json` flag is still a no-op (only `qc --json` works); per-sample
-parallelism and the metadata cache are still open (P6/P7); CSV/TSV export of a table is not
-built.
+Still open: nothing in this plan. SRA ingest and the downstream `analyze` layer remain
+separate milestones (P3/P5).
