@@ -86,7 +86,9 @@ optional at runtime; `core` never imports them.
 
 - `LocalSource`: directory of FASTQ/FASTA + manifest/metadata TSV.
 - `ENASource`: ENA portal API by study/BioProject; filereport for runs.
-- `SRASource`: NCBI e-utils / SRA toolkit by `PRJNA`/`SRP`.
+- `SRASource`: NCBI e-utils / SRA toolkit by `PRJNA`/`SRP`. ENA is the primary rail
+  (it mirrors most SRA runs); SRA/NCBI fills the gaps the portal does not carry
+  (section 7), so it is scheduled later (P3).
 
 All normalize to the same on-disk layout and `Study/Sample/Run` objects, so
 nothing downstream knows where data came from. Live queries by default;
@@ -124,7 +126,13 @@ step inside `find`.
 ## 9. Enrichment (opt-in flags)
 
 - `--with-publications`: paper metadata via PMC/EuropePMC (+ citation DB).
-- `--with-environment`: coordinates -> environmental covariates.
+- `--with-environment`: coordinates -> environmental covariates. Sources in scope,
+  tiered from the legacy config's 54 API definitions:
+  - **Tier 1 (always useful):** SoilGrids (soil properties, incl. pH), OpenMeteo
+    (climate), USGS NWIS (water quality), USGS MRDS (mineral deposits), EPA TRI
+    (pollution).
+  - **Tier 2 (site-specific):** USGS NURE (geochemistry), GeoRoc (rock geochemistry),
+    tectonic plates.
 - `--geo-from-publication`: text-mined lat/lon from papers, flagged as
   `geo_source: publication`.
 
@@ -209,6 +217,10 @@ pytest, pre-commit, GitHub Actions CI (3.10-3.12). Console script
 
 - **P0** scaffold: package, CLI shell, CI, tests wired (this commit).
 - **P1** local end-to-end + QC labels (no network).
+- **P1.4** reference data: the taxonomy reference the P1.5 taxonomy stage assigns
+  against (SILVA / GTDB / GSR; a cached classifier under `<root>/refs/`, one canonical
+  copy with a TTL). The primer DB is done (`refs/probebase.py`, `ampflow refs update|info`);
+  the taxonomy reference is not, and the taxonomy stage cannot run without it.
 - **P1.5** sequences to ASV/OTU table: the `engines` interface (runtime detection,
   version into the manifest) with `vsearch` and `dada2`/`qiime2` backends, and the
   pipeline stages `denoise -> cluster -> taxonomy -> table`, writing the count table as
@@ -238,7 +250,7 @@ pytest, pre-commit, GitHub Actions CI (3.10-3.12). Console script
 
 1. License: MIT assumed (placeholder) - confirm lab preference.
 2. Distribution home: PyPI public, or lab-internal index first?
-3. Which environment grid sources are in scope for `--with-environment`?
+3. Environment sources: tiered in section 9 (Tier 1 / Tier 2) - confirm the tiering.
 4. Do we keep a QIIME 2 dependency at all, or standardise on vsearch + DADA2
    standalone for the denoise path on thar?
 
