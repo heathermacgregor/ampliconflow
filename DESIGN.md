@@ -209,10 +209,29 @@ pytest, pre-commit, GitHub Actions CI (3.10-3.12). Console script
 
 - **P0** scaffold: package, CLI shell, CI, tests wired (this commit).
 - **P1** local end-to-end + QC labels (no network).
+- **P1.5** sequences to ASV/OTU table: the `engines` interface (runtime detection,
+  version into the manifest) with `vsearch` and `dada2`/`qiime2` backends, and the
+  pipeline stages `denoise -> cluster -> taxonomy -> table`, writing the count table as
+  parquet+zstd and taxonomy assignments as parquet (section 19). Absorbs the legacy
+  `build-table` (`docs/triage.md` `cli/commands/build_table.py`, status adapt) and
+  salvages the dereplication recipe from the dropped `VsearchAnalyzer` (PROVENANCE.md).
+  Closes the gap between P1 (trimmed reads) and P5 (downstream), both of which assume a
+  feature table already exists.
+- **P1.6** QC completion: the alignment tier of 16S identity (a reference DB behind
+  `qc/identity.py`, currently raising), chimera detection (`docs/qc-controls.md` marks it
+  unbuilt), and a real control for concatenated mates and odd orientation (synthetic-only
+  today). Each lands with the control that exercises it.
+- **P1.7** metadata completion: the BioSample adapter, the ENVO and ISO 3166
+  controlled vocabularies, the study-level records index, and the `unknown` vs
+  `not applicable` encoding (`docs/metadata-plan.md`). Prerequisite for the `find`
+  environment and geography filters in P2.
 - **P2** `find` over ENA (metadata prefilter + QC confirmation) + cache.
 - **P3** SRA source.
 - **P4** enrichment: publications, environment, geo-from-publication.
 - **P5** downstream diversity (optional extra).
+- **P5.5** report + release contract: the study-level `report` stage (section 11;
+  the legacy `report` layer is triaged "later") and `ampflow publish` frozen as the
+  versioned artifact contract the separate portal consumes (`docs/webapp-plan.md` W0).
 - **P6** polish: docs, release, publish to PyPI/GitHub.
 
 ## 18. Open questions

@@ -12,9 +12,11 @@ End-to-end amplicon processing with a built-in study discovery layer.
 - `ampflow refs update|info` - probeBase primer snapshot
 - `ampflow analyze` - optional downstream diversity and ordination
 
-Status: P1 in progress. The QC checkers, layout classification, trimming and the local
-end-to-end path (discover -> qc -> trim -> manifest) work today. `find`, ENA/SRA ingest,
-the engines and downstream are stubs. See [DESIGN.md](DESIGN.md) for the architecture and
+Status: P0-P1 done. The QC checkers, layout classification, trimming, merging and the
+local end-to-end path (discover -> qc -> trim -> merge -> manifest) work today, and
+`ampflow run --source ena` ingests a study's metadata raw-first. Next: P1.5 (the
+engines and the ASV/OTU table), P1.6 (QC completion), P1.7 (metadata completion).
+`find`, SRA ingest, enrichment and downstream are not built. See [DESIGN.md](DESIGN.md) for the architecture and
 milestones, [docs/qc-controls.md](docs/qc-controls.md) for the controls behind the QC
 thresholds, and [docs/metadata-plan.md](docs/metadata-plan.md) for the metadata workstream.
 

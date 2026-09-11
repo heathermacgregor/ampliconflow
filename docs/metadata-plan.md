@@ -22,9 +22,10 @@ The pipeline writes a `metadata` section in every run report and puts the resolv
 `platform` on the run verdict, so `qc/cohorts.py` now groups by target gene, subfragment,
 anchored primers and platform.
 
-Not yet built: the ENA/BioSample adapters (the source-to-column mapping is in; the
-fetching is not); the raw payload store and its per-study hashes; the ENVO and ISO 3166
-controlled vocabularies; the unified `unknown` versus `not applicable` encoding.
+Built since: the ENA adapter and the raw payload store (`sources/ena.py`,
+`sources/raw.py`; raw-first, hashed per record, at every level). Not yet built: the
+BioSample adapter; the ENVO and ISO 3166 controlled vocabularies; the study-level
+records index; the unified `unknown` versus `not applicable` encoding.
 
 ## Requirements
 
