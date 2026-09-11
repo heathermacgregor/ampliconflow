@@ -16,6 +16,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ..errors import ConfigError
+
 TEXT_KEEP_BYTES = 1_000_000  # 1 MB: at or below stays plain, above gets gzipped
 
 
@@ -65,6 +67,38 @@ def read_text(path: Path) -> str:
         with gzip.open(path, "rt", encoding="utf-8") as handle:
             return handle.read()
     return path.read_text(encoding="utf-8")
+
+
+def write_table(
+    path: str | Path, columns: dict[str, list[Any]], *, compression: str = "zstd"
+) -> Path:
+    """Write a columnar table as parquet (DESIGN section 19). Needs pyarrow.
+
+    pyarrow is an optional dependency (`ampliconflow[publish]`), so it is imported here
+    rather than at module import: `core` must work without it.
+    """
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError as error:  # pragma: no cover - depends on the environment
+        raise ConfigError(
+            "parquet output needs pyarrow; install ampliconflow[publish] or pyarrow>=15"
+        ) from error
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    pq.write_table(pa.table(columns), path, compression=compression)
+    return path
+
+
+def read_table(path: str | Path) -> dict[str, list[Any]]:
+    """Read a parquet table into plain column lists. Needs pyarrow."""
+    try:
+        import pyarrow.parquet as pq
+    except ImportError as error:  # pragma: no cover - depends on the environment
+        raise ConfigError(
+            "parquet input needs pyarrow; install ampliconflow[publish] or pyarrow>=15"
+        ) from error
+    return pq.read_table(Path(path)).to_pydict()
 
 
 def footprint(root: Path) -> dict[str, int]:

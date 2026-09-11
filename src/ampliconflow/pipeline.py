@@ -25,9 +25,9 @@ from typing import Any
 
 import dnaio
 
-from . import __version__
-from . import metadata
-from .models import QcVerdict, RunManifest, TargetGene
+from . import __version__, features, metadata
+from .engines import Runner, which
+from .models import FeatureTable, QcVerdict, RunManifest, TargetGene
 from .qc import (
     check_16s_reads,
     check_primers,
@@ -56,6 +56,7 @@ MANIFEST_NAME = "manifest.json"
 QC_DIR = "qc"
 TRIM_DIR = "trimmed"
 MERGED_DIR = "merged"
+FOOTPRINT_NAME = "footprint.json"
 STAGES = ("discover", "qc", "trim", "merge")
 
 
@@ -193,8 +194,22 @@ def run_pipeline(
     force: bool = False,
     method: str = "auto",
     thresholds: gate_module.Thresholds | None = None,
+    engine: str | None = None,
+    taxonomy_ref: str | Path | None = None,
+    table_mode: str = "asv",
+    cluster_identity: float = 0.97,
+    min_feature_size: int = 8,
+    keep_intermediates: bool = False,
+    threads: int = 2,
+    engine_runner: Runner | None = None,
+    engine_finder=which,
 ) -> PipelineResult:
-    """Run discover, QC and trim over a local directory and write a manifest."""
+    """Run discover, QC, trim and, when an engine is named, the feature stages.
+
+    The feature stages (denoise -> cluster -> taxonomy -> table) run only when `engine`
+    is given, so a local QC run stays engine-free. `engine_runner`/`engine_finder` exist
+    so tests can drive the stages without a real vsearch binary.
+    """
     limits = thresholds or gate_module.Thresholds()
     out_dir = Path(out)
     (out_dir / QC_DIR).mkdir(parents=True, exist_ok=True)
@@ -204,6 +219,7 @@ def run_pipeline(
     verdicts: dict[str, QcVerdict] = {}
     per_run: dict[str, str] = {}
     counts: dict[str, int] = {}
+    feature_reads: dict[str, Path] = {}
 
     for files in bundle.run_files:
         report_path = out_dir / QC_DIR / f"{files.accession}.json"
@@ -275,10 +291,43 @@ def run_pipeline(
             )
         )
 
+        # The feature stages read trimmed (or merged) reads; fall back to the source.
+        if merged_path.exists():
+            feature_reads[files.accession] = merged_path
+        elif trimmed_path.exists():
+            feature_reads[files.accession] = trimmed_path
+        else:
+            feature_reads[files.accession] = files.files[0]
+
+    feature_run: features.FeatureRun | None = None
+    if engine is not None:
+        feature_run = features.run_feature_stages(
+            feature_reads,
+            out_dir,
+            engine=engine,
+            taxonomy_ref=taxonomy_ref,
+            mode=table_mode,
+            identity=cluster_identity,
+            min_feature_size=min_feature_size,
+            keep_intermediates=keep_intermediates,
+            force=force,
+            runner=engine_runner,
+            finder=engine_finder,
+            threads=threads,
+        )
+
     cohort = cohort_report(list(verdicts.values()))
     stages = ["discover", "qc"] + (["trim"] if do_trim else [])
     if do_merge and any(len(files.files) >= 2 for files in bundle.run_files):
         stages.append("merge")
+    if feature_run is not None:
+        stages.extend(feature_run.stages)
+    notes = list(evidence_lines(cohort)) if cohort.total_runs > 1 else []
+    if feature_run is not None:
+        notes.append(
+            f"feature table: {feature_run.features} features x {feature_run.samples} "
+            f"samples via {feature_run.engine} ({feature_run.mode})"
+        )
     manifest = RunManifest(
         study_accession=bundle.study.accession,
         stages=stages,
@@ -295,9 +344,13 @@ def run_pipeline(
             "adapter_warn": limits.adapter_warn,
         },
         cohorts=[key.label for key in cohort.groups],
-        notes=list(evidence_lines(cohort)) if cohort.total_runs > 1 else [],
+        notes=notes,
+        feature_table=None
+        if feature_run is None
+        else FeatureTable.model_validate(feature_run.to_json()),
     )
     formats.write_text(out_dir / MANIFEST_NAME, manifest.model_dump_json(indent=2))
+    formats.write_json(out_dir / FOOTPRINT_NAME, {"bytes": formats.footprint(out_dir)})
     return PipelineResult(out=out_dir, bundle=bundle, manifest=manifest, outcomes=tuple(outcomes))
 
 

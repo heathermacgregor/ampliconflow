@@ -67,6 +67,21 @@ class QcVerdict(BaseModel):
     evidence: list[str] = Field(default_factory=list)
 
 
+class FeatureTable(BaseModel):
+    """The feature table a run produced (docs/engines-plan.md)."""
+
+    engine: str
+    engine_version: str | None = None
+    mode: str = "asv"
+    identity: float = 0.97
+    min_feature_size: int = 8
+    reference: str | None = None
+    features: int = 0
+    samples: int = 0
+    reads_mapped: int = 0
+    artifacts: dict[str, str] = Field(default_factory=dict)
+
+
 class SelectionSet(BaseModel):
     query: dict = Field(default_factory=dict)
     created_at: date
@@ -88,3 +103,4 @@ class RunManifest(BaseModel):
     thresholds: dict[str, float] = Field(default_factory=dict)
     cohorts: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    feature_table: FeatureTable | None = None

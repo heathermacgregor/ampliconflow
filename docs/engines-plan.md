@@ -95,12 +95,17 @@ are the inputs the legacy `build-table` consumed.
 
 ## To build
 
-1. The `engines` interface (detect, version, run) plus a backend registry.
-2. The vsearch backend: derep, UNOISE3 (ASV) and cluster (OTU), `.uc` mapping, sintax.
-3. The taxonomy stage against the P1.4 reference.
-4. The table writer (parquet + zstd) and the footprint report.
-5. Tests: mock the process runner and assert the stage wiring and the table shape; one
-   real control on thar.
+1. [x] The `engines` interface (detect, version, run) plus a backend registry.
+2. [x] The vsearch backend: derep, UNOISE3 (ASV) and cluster (OTU), `.uc` mapping, sintax.
+3. [x] The taxonomy stage against the P1.4 reference (`features.run_feature_stages`).
+4. [x] The table writer (parquet + zstd) and the footprint report.
+5. [x] Tests: mock the process runner and assert the stage wiring and the table shape.
+
+Status 2026-09-11: the four stages are wired into `run_pipeline` (opt-in via `--engine`),
+the table writer and footprint land in `table.py` / `pipeline.py`, and the CLI carries
+`--engine`, `--taxonomy-ref`, `--table-mode`, `--cluster-identity`, `--min-feature-size`,
+`--threads` and `--keep-intermediates`. The one real vsearch control on thar is still
+outstanding - it needs P1.4's taxonomy reference and a real run, not the CI mock.
 
 ## Testing and hosts
 

@@ -1,0 +1,238 @@
+"""The P1.5 feature stages: denoise -> cluster -> taxonomy -> table (docs/engines-plan.md).
+
+These turn trimmed reads (one file per sample) into a feature table through an engine. No
+engine is imported by `core`: the stage picks the backend by name, requires it, and records
+its version in the manifest. Every stage is skipped when its artifact already exists, and a
+finished run resumes from the count table, so repeated calls do not repeat work.
+
+Intermediates (the per-sample uniques and the ``.uc`` mapping) are deleted at stage end
+unless ``keep_intermediates`` is set (DESIGN section 19). The kept artifacts are the pooled
+features FASTA, the count table, and - when a reference is given - the taxonomy table.
+"""
+
+from __future__ import annotations
+
+import shutil
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import engines, table
+from .engines.vsearch import Vsearch
+from .errors import EngineError, EngineNotAvailable
+
+DENOISE_DIR = "denoise"
+CLUSTER_DIR = "cluster"
+TAXONOMY_DIR = "taxonomy"
+TABLE_DIR = "table"
+STATE_NAME = "features_state.json"
+
+# The stage order, and the name each contributes to the manifest.
+STAGES = ("denoise", "cluster", "taxonomy", "table")
+
+
+@dataclass
+class FeatureRun:
+    """What a feature run produced, for the manifest."""
+
+    engine: str
+    mode: str
+    identity: float
+    min_feature_size: int
+    engine_version: str | None
+    reference: str | None
+    stages: list[str] = field(default_factory=list)
+    features: int = 0
+    samples: int = 0
+    reads_mapped: int = 0
+    artifacts: dict[str, str] = field(default_factory=dict)
+
+    def to_json(self) -> dict:
+        return {
+            "engine": self.engine,
+            "engine_version": self.engine_version,
+            "mode": self.mode,
+            "identity": self.identity,
+            "min_feature_size": self.min_feature_size,
+            "reference": self.reference,
+            "features": self.features,
+            "samples": self.samples,
+            "reads_mapped": self.reads_mapped,
+            "artifacts": self.artifacts,
+        }
+
+
+def _backend(engine: str, *, runner: engines.Runner | None, finder, threads: int) -> Vsearch:
+    if engine != "vsearch":
+        raise EngineNotAvailable(
+            f"engine '{engine}' has no feature backend yet; only 'vsearch' is wired"
+        )
+    engines.require("vsearch", finder=finder)
+    return Vsearch(runner=runner, threads=threads)
+
+
+def _concat(paths: list[Path], dest: Path) -> None:
+    with open(dest, "wb") as out:
+        for path in paths:
+            with open(path, "rb") as handle:
+                shutil.copyfileobj(handle, out)
+
+
+def _cleanup(paths: list[Path]) -> None:
+    for path in paths:
+        Path(path).unlink(missing_ok=True)
+
+
+def _params(mode: str, identity: float, min_feature_size: int, reference: str | None) -> dict:
+    return {
+        "mode": mode,
+        "identity": identity,
+        "min_feature_size": min_feature_size,
+        "reference": reference,
+    }
+
+
+def _resume(out_dir: Path, params: dict, counts_path: Path) -> dict | None:
+    """The saved state when it matches this run's parameters, else None."""
+    state_path = out_dir / STATE_NAME
+    if not counts_path.exists() or not state_path.exists():
+        return None
+    try:
+        state = __import__("json").loads(state_path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return None
+    if state.get("params") != params:
+        return None
+    return state
+
+
+def run_feature_stages(
+    samples: Mapping[str, str | Path],
+    out: str | Path,
+    *,
+    engine: str = "vsearch",
+    taxonomy_ref: str | Path | None = None,
+    mode: str = "asv",
+    identity: float = 0.97,
+    min_feature_size: int = 8,
+    keep_intermediates: bool = False,
+    force: bool = False,
+    runner: engines.Runner | None = None,
+    finder=engines.which,
+    threads: int = 2,
+) -> FeatureRun:
+    """Run the four stages over per-sample reads and write a feature table.
+
+    `samples` maps a run accession to its (trimmed or merged) reads. A run resumes from
+    the count table when it exists and the parameters match, unless `force` is set.
+    """
+    if mode not in ("asv", "otu"):
+        raise EngineError(f"unknown table mode: {mode!r} (expected 'asv' or 'otu')")
+    out_dir = Path(out)
+    reference = str(taxonomy_ref) if taxonomy_ref is not None else None
+    backend = _backend(engine, runner=runner, finder=finder, threads=threads)
+    version = engines.version("vsearch", runner=runner, finder=finder)
+    run = FeatureRun(
+        engine=engine,
+        mode=mode,
+        identity=identity,
+        min_feature_size=min_feature_size,
+        engine_version=version,
+        reference=reference,
+    )
+    params = _params(mode, identity, min_feature_size, reference)
+
+    denoise_dir = out_dir / DENOISE_DIR
+    cluster_dir = out_dir / CLUSTER_DIR
+    taxonomy_dir = out_dir / TAXONOMY_DIR
+    table_dir = out_dir / TABLE_DIR
+    counts_path = table_dir / "counts.parquet"
+    features_path = cluster_dir / "features.fa"
+
+    if not force:
+        state = _resume(out_dir, params, counts_path)
+        if state is not None:
+            feature_table = table.read_count_table(counts_path)
+            run.stages = list(state.get("stages", STAGES))
+            _summarise(run, feature_table, features_path, counts_path, table_dir, reference)
+            return run
+
+    # 1. denoise: dereplicate each sample to uniques.
+    uniques: dict[str, Path] = {}
+    for accession, reads in samples.items():
+        dest = denoise_dir / f"{accession}.uniques.fa"
+        uniques[accession] = dest
+        if force or not dest.exists():
+            denoise_dir.mkdir(parents=True, exist_ok=True)
+            backend.dereplicate(reads, dest)
+    run.stages.append("denoise")
+
+    # 2. cluster: pool the uniques and cluster to features (UNOISE3 or identity).
+    if force or not features_path.exists():
+        cluster_dir.mkdir(parents=True, exist_ok=True)
+        pooled = cluster_dir / "pooled.uniques.fa"
+        _concat(list(uniques.values()), pooled)
+        if mode == "asv":
+            backend.unoise(pooled, features_path, min_size=min_feature_size)
+        else:
+            backend.cluster(pooled, features_path, identity=identity)
+    run.stages.append("cluster")
+    features = table.read_features(features_path)
+
+    # 3. taxonomy: against a named reference (P1.4 supplies it; skipped without one).
+    taxonomy: dict[str, str] = {}
+    tax_path = taxonomy_dir / "features.tax.tsv"
+    if reference is not None:
+        if force or not tax_path.exists():
+            taxonomy_dir.mkdir(parents=True, exist_ok=True)
+            backend.taxonomy(features_path, Path(reference), tax_path)
+        taxonomy = table.parse_sintax(tax_path)
+        run.stages.append("taxonomy")
+
+    # 4. table: map each sample's reads to the features, then write the count table.
+    per_sample: dict[str, dict[str, int]] = {}
+    uc_paths: list[Path] = []
+    for accession, reads in samples.items():
+        uc_path = denoise_dir / f"{accession}.map.uc"
+        uc_paths.append(uc_path)
+        if force or not uc_path.exists():
+            backend.map_reads(reads, features_path, uc_path, identity=identity)
+        per_sample[accession] = table.parse_uc(uc_path)
+    feature_table = table.build_table(features, per_sample, taxonomy)
+    if force or not counts_path.exists():
+        table_dir.mkdir(parents=True, exist_ok=True)
+        table.write_count_table(counts_path, feature_table)
+        table.write_taxonomy_table(table_dir / "taxonomy.parquet", feature_table)
+    run.stages.append("table")
+
+    _summarise(run, feature_table, features_path, counts_path, table_dir, reference)
+    if not keep_intermediates:
+        _cleanup([*uniques.values(), *uc_paths, cluster_dir / "pooled.uniques.fa"])
+    _write_state(out_dir, params, run.stages)
+    return run
+
+
+def _summarise(
+    run: FeatureRun,
+    feature_table: table.FeatureTable,
+    features_path: Path,
+    counts_path: Path,
+    table_dir: Path,
+    reference: str | None,
+) -> None:
+    run.features = len(feature_table.features)
+    run.samples = len(feature_table.samples)
+    run.reads_mapped = feature_table.total_reads
+    run.artifacts = {
+        "features": str(features_path),
+        "counts": str(counts_path),
+        "taxonomy": str(table_dir / "taxonomy.parquet"),
+    }
+    if reference is not None:
+        run.artifacts["taxonomy_reference"] = reference
+
+
+def _write_state(out_dir: Path, params: dict, stages: list[str]) -> None:
+    from .storage import formats
+
+    formats.write_json(out_dir / STATE_NAME, {"params": params, "stages": list(stages)})

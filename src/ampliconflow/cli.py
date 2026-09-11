@@ -8,6 +8,7 @@ import click
 
 from . import __version__
 from .config import Config
+from .errors import AmpliconflowError
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
@@ -85,6 +86,36 @@ def find(cfg, query, **filters):
 @click.option(
     "--ignore-gate", is_flag=True, default=False, help="Do not fail the command when the gate fails"
 )
+@click.option(
+    "--engine",
+    type=click.Choice(["vsearch", "dada2"]),
+    default=None,
+    help="Run the feature stages (denoise -> table) with this engine",
+)
+@click.option(
+    "--taxonomy-ref",
+    type=click.Path(path_type=str),
+    default=None,
+    help="Sintax reference for the taxonomy stage (default: skip taxonomy)",
+)
+@click.option(
+    "--table-mode",
+    type=click.Choice(["asv", "otu"]),
+    default="asv",
+    show_default=True,
+    help="ASV (UNOISE3) or OTU (cluster at --cluster-identity)",
+)
+@click.option("--cluster-identity", type=float, default=0.97, show_default=True)
+@click.option("--min-feature-size", type=int, default=8, show_default=True)
+@click.option(
+    "--threads", type=int, default=2, show_default=True, help="Threads per engine call"
+)
+@click.option(
+    "--keep-intermediates",
+    is_flag=True,
+    default=False,
+    help="Keep the denoise uniques and the .uc mapping",
+)
 @click.pass_obj
 def run(
     cfg,
@@ -101,6 +132,13 @@ def run(
     phix_fail,
     adapter_warn,
     ignore_gate,
+    engine,
+    taxonomy_ref,
+    table_mode,
+    cluster_identity,
+    min_feature_size,
+    threads,
+    keep_intermediates,
 ):
     """Process a local directory end to end: discover, QC, gate, trim, manifest."""
     from .pipeline import run_pipeline
@@ -124,18 +162,28 @@ def run(
         raise click.ClickException(
             f"{source} ingest is not implemented yet (P2/P3); use --source local or ena"
         )
-    result = run_pipeline(
-        target,
-        Path(out_dir),
-        max_reads=max_reads,
-        do_trim=trim,
-        do_merge=merge_mates,
-        force=force,
-        method=s16_method,
-        thresholds=Thresholds(
-            min_16s_rate=min_16s_rate, phix_fail=phix_fail, adapter_warn=adapter_warn
-        ),
-    )
+    try:
+        result = run_pipeline(
+            target,
+            Path(out_dir),
+            max_reads=max_reads,
+            do_trim=trim,
+            do_merge=merge_mates,
+            force=force,
+            method=s16_method,
+            thresholds=Thresholds(
+                min_16s_rate=min_16s_rate, phix_fail=phix_fail, adapter_warn=adapter_warn
+            ),
+            engine=engine,
+            taxonomy_ref=taxonomy_ref,
+            table_mode=table_mode,
+            cluster_identity=cluster_identity,
+            min_feature_size=min_feature_size,
+            keep_intermediates=keep_intermediates,
+            threads=threads,
+        )
+    except AmpliconflowError as error:
+        raise click.ClickException(str(error)) from error
     click.echo(f"study {result.manifest.study_accession}: {len(result.outcomes)} run(s)")
     for outcome in result.outcomes:
         state = "pass" if outcome.gate_passed else "FAIL"
@@ -154,6 +202,12 @@ def run(
             click.echo(f"    failed: {', '.join(outcome.failed_checks)}")
     for line in result.manifest.notes:
         click.echo(f"cohorts: {line}")
+    if result.manifest.feature_table is not None:
+        feature = result.manifest.feature_table
+        click.echo(
+            f"feature table: {feature.features} features x {feature.samples} samples via "
+            f"{feature.engine} ({feature.mode}); counts -> {feature.artifacts.get('counts')}"
+        )
     click.echo(f"manifest -> {result.out / 'manifest.json'}")
     if not result.passed:
         click.echo("gate failed for at least one run")

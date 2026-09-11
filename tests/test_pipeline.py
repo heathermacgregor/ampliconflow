@@ -6,6 +6,7 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 from ampliconflow import pipeline
@@ -170,3 +171,74 @@ def test_cli_exit_codes_follow_the_gate(tmp_path: Path) -> None:
     )
     assert ignored.exit_code == 0
     assert "gate failed" in ignored.output
+
+
+def _fake_vsearch(calls: list[list[str]]):
+    """A fake vsearch for the feature stages: writes canned output per flag."""
+
+    outputs = {
+        "--output": ">u1;size=3\nACGTACGT\n",
+        "--centroids": ">f1;size=3\nACGTACGT\n",
+        "--uc": "H\tread1\tf1\t*\t*\t99.0\t8\t0\t0\t.\n",
+        "--tabbedout": "f1\td:Bacteria,p:Pseudomonadota\n",
+    }
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        calls.append(argv)
+        for flag, content in outputs.items():
+            if flag in argv:
+                dest = Path(argv[argv.index(flag) + 1])
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(content)
+        return 0, "", ""
+
+    return runner
+
+
+def test_run_pipeline_with_engine_wires_the_feature_stages(tmp_path: Path) -> None:
+    source = build_input(tmp_path)
+    out = tmp_path / "out"
+    calls: list[list[str]] = []
+    result = pipeline.run_pipeline(
+        source,
+        out,
+        max_reads=200,
+        engine="vsearch",
+        taxonomy_ref=tmp_path / "ref.udb",
+        engine_runner=_fake_vsearch(calls),
+        engine_finder=lambda name: "/usr/bin/" + name,
+    )
+
+    assert result.manifest.stages == [
+        "discover", "qc", "trim", "denoise", "cluster", "taxonomy", "table",
+    ]
+    feature = result.manifest.feature_table
+    assert feature is not None
+    assert (feature.engine, feature.mode) == ("vsearch", "asv")
+    assert (feature.features, feature.samples) == (1, 1)
+    assert feature.reference == str(tmp_path / "ref.udb")
+    assert (out / "table" / "counts.parquet").exists()
+    assert (out / "footprint.json").exists()
+
+
+def test_run_pipeline_without_engine_stays_engine_free(tmp_path: Path) -> None:
+    source = build_input(tmp_path)
+    result = pipeline.run_pipeline(source, tmp_path / "out", max_reads=200)
+    assert result.manifest.feature_table is None
+    assert "denoise" not in result.manifest.stages
+
+
+@pytest.mark.skipif(shutil.which("vsearch") is not None, reason="vsearch is installed here")
+def test_cli_engine_without_the_binary_is_a_clean_error(tmp_path: Path) -> None:
+    source = build_input(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(
+        main,
+        [
+            "run", str(source), "--out", str(tmp_path / "o"),
+            "--max-reads", "100", "--engine", "vsearch",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "vsearch" in result.output
+    assert "Traceback" not in result.output
