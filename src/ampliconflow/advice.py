@@ -112,6 +112,14 @@ def warnings_for(settings, machine: resources.Machine | None = None) -> list[War
                 f"threads={settings.threads} exceeds {machine.cores} cores: oversubscription",
             )
         )
+    if settings.jobs > machine.cores:
+        out.append(
+            Warning(
+                "RS002",
+                "warn",
+                f"jobs={settings.jobs} exceeds {machine.cores} cores: oversubscription",
+            )
+        )
     return out
 
 

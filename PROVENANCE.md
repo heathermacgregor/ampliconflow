@@ -4,6 +4,11 @@ Every adopted, adapted, rewritten, merged, or dropped element of ampliconflow is
 tracked here. Source of truth for the adoption: `workflow_16s` at revision
 `de25d93` (2026-07-17). The legacy tree is treated as read-only.
 
+Every increment that adds or changes a module updates this ledger in the same
+commit, after a look at the legacy tree (`workflow_16s` @ `de25d93`) for a
+counterpart to adopt, adapt, or drop. If the legacy tree is not to hand, say so and
+mark the row `pending` rather than guessing.
+
 Statuses: **adopted** (kept, same behaviour), **adapted** (same intent, changed
 implementation), **rewritten** (idea kept, code new), **merged** (several legacy
 implementations collapsed into one), **dropped** (not carried over, reason
@@ -50,6 +55,22 @@ given), **new** (no legacy counterpart), **pending** (needs verification).
 | `qc/merge.py` :: overlap-based paired-end merging | none | new | merges a mate pair into one read: longest suffix/prefix overlap within a mismatch budget (`min(max_mismatches, overlap * error_rate)`), higher-quality base kept in the overlap, no external engine | the orientation checker already advised "merge as paired-end"; the paired-merge control needs an operation to assert a merged length against, and FLASH/PEAR are external binaries the core must not require |
 | `qc/trim.py` :: idempotent trimming and validation | `qc/primer_qc.py` :: `validate_trimming` | rewritten | trims the primer, adapter and (only when the file-level report says barcoded) leader elements present on each read; already-trimmed reads come back byte for byte; validation is a strict improvement test (anchored rate falls, length shifts, reads kept) and names the reads left alone | the legacy `validate_trimming` compared the median of distinct length values rather than of reads, and trimmed without knowing what was on each read |
 
+| `engines/__init__.py` :: `detect`/`require`/`version`, `KNOWN` registry | `upstream/sequences/analysis.py` :: `VsearchAnalyzer` (dropped) | rewritten | one engine interface: name -> binary -> version, an injectable runner, actionable `EngineNotAvailable`; no async/sqlite machinery | the legacy analyzer was dropped (see below); this keeps the "one engine interface" idea without its broken timeout path or filename+size cache key |
+| `engines/vsearch.py` | `upstream/sequences/analysis.py` (dereplication recipe of the dropped `VsearchAnalyzer`) | adapted | pure command builders for derep, UNOISE3, `--cluster_size`, `--usearch_global` and sintax, run through an injected runner with explicit threads | salvage of the dereplication recipe, as the dropped-row note promised; the argv is asserted in tests without the binary |
+| `table.py` | `cli/commands/build_table.py` (triage: adapt) | adapted | parse the vsearch `.uc` counts and `--sintax` tabbed output into a features x samples table; parquet+zstd by default, csv/tsv gzipped on request; pyarrow imported lazily | table contract is DESIGN section 19; the legacy multi-method support and provenance tracking wait until the metadata layer needs them |
+| `features.py` :: the four stages | `cli/commands/build_table.py` + legacy per-project glue | rewritten | denoise -> cluster -> taxonomy -> table as resume-aware stages over the engine; intermediates deleted unless kept; a finished run resumes from the count table | the legacy ran ad-hoc per project; each stage records its artifact, engine and reference so a run is auditable |
+| `pipeline.py` :: feature block, `footprint.json` | none | new | opt-in engine stages inside `run_pipeline`; the manifest records engine, version, reference and parameters; a per-run footprint report | the legacy `.uc` files reached 11 GB on LUCAS; a summary-only artifact plus a footprint makes storage growth visible |
+| `storage/formats.py` :: `write_table`/`read_table`, `write_delimited`/`read_delimited` | none | new | parquet+zstd through a lazy pyarrow import; delimited export gzipped; `core` stays pyarrow-free | DESIGN section 19: no sizeable text on disk, one canonical copy |
+| `models.py` :: `FeatureTable` | `models.py` :: `RunManifest` | adapted | the manifest carries the feature-table record (engine, mode, reference, counts) | a table is only meaningful with the engine and reference that produced it |
+| `config.py` :: `Settings`, `resolve_config`, TOML file | `cli/config.py` (Pydantic + .env), `config/config_schema.py` (98 classes) | adapted | one small `Settings` model, a TOML config file, precedence defaults < preset < file < environment < CLI | the legacy config was a Pydantic model with `.env` plus a 72 KB, 98-class schema; we keep one model and one file, and drop the schema for now |
+| `presets.py` :: `auto`/`balanced`/`fast`/`thorough`/`small-machine` | none found in the local legacy copies | new | named preset bundles; `auto` is the default | the legacy copies read had no preset concept |
+| `resources.py` :: machine detection + suggestion | `core/auto_tune.py` | pending | cores and `/proc/meminfo`, `suggest_preset`/`suggest_threads` | the legacy `core/auto_tune.py` (9 KB) was not readable here (tree on thar); confirm overlap before claiming adoption |
+| `advice.py` :: quality warnings + `--strict` | `cli/commands/process.py` :: per-sample `qc_warnings` roll-up | adapted | a settings-level warning engine (coded, level warn/high) checked before a run; `--strict` refuses | the legacy warned per sample after processing; warning on the chosen options beforehand is cheaper to act on |
+| `sources/local.py` :: `read_samplesheet` | none found in the local legacy copies | new | TSV/CSV sample -> r1[, r2] reader, loose headers, paths relative to the sheet, line-named errors | no samplesheet input existed in the legacy copies read |
+| `pipeline.py` :: `_run_jobs`, `--jobs` | `cli/commands/process.py` :: `ThreadPoolExecutor(max_workers=workers)` | adapted | a process pool over runs (picklable job bundle) rather than threads over samples | the legacy used threads, which the GIL limits for the per-read QC work; one process per run scales |
+| `cli.py` :: global `--json` | none | new | `run`, `status` and `config show` emit machine-readable output | the flag existed but was inert |
+| `cli.py` :: `--table-format` | `cli/commands/build_table.py` (multi-format output) | adapted | parquet default; csv/tsv explicit, gzipped exports | DESIGN section 19: "CSV/TSV only on explicit request" |
+
 ## Pending verification (leads from the deep read, not yet confirmed)
 
 | claim | source | status | note |
@@ -62,6 +83,8 @@ given), **new** (no legacy counterpart), **pending** (needs verification).
 | geocoding and ENVO caches have no TTL and default off | `api/sequence/ena/coordinate_fallback.py`, geodesy helpers | pending | stale results and silent no-cache behaviour; verify at port time. |
 | `SOILGRIDS_API_URL` contains a stray space (`v 2.0`) | `config/*` (env data constants) | pending | malformed URL; fix when the enrichment layer is adopted. |
 | legacy probeBase endpoints (`/lists/probes/`, `/search/results/reference/`, `/results/{id}/`) | `upstream/sequences/primers/probebase.py` L17-19 | resolved 2026-09-09 | live check: the list page and its CSV export work; detail-page shape confirmed on probe 2; the legacy `/search/results/reference/` hop is unnecessary because the export replaces it. Remaining work is the updater's timeout/backoff tuning, not endpoint discovery. |
+
+| ENA response cache (to build as `cache.py`) | `api/sequence/ena/ena_cache.py` :: `cache_get`/`cache_set`/`cache_clear`/`cache_stats` | pending | adopt the disk cache: key on the request URL, TTL, atomic write (tmp+rename), a metadata sidecar; change MD5 to sha256 and hours to days, store under `<root>/cache` | the legacy cache is sound and small; wiring it into `sources/ena.py` is gap #4, not done yet |
 
 ## Dropped or not carried over
 

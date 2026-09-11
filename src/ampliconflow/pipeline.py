@@ -17,7 +17,9 @@ can be re-read against the settings that produced it.
 
 from __future__ import annotations
 
+import multiprocessing
 import platform
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -202,6 +204,95 @@ def _payload(
     return payload
 
 
+@dataclass(frozen=True)
+class _RunJob:
+    """One run's work: everything `_process_run` needs, in a picklable bundle."""
+
+    files: RunFiles
+    out_dir: Path
+    max_reads: int
+    do_trim: bool
+    do_merge: bool
+    force: bool
+    method: str
+    thresholds: gate_module.Thresholds
+    qc_window: int
+    qc_mismatches: int
+    qc_error_rate: float
+    qc_anchor_tolerance: int
+    lead_trim: bool | None
+    merge_min_overlap: int
+    merge_mismatches: int
+    merge_error_rate: float
+
+
+def _process_run(job: _RunJob) -> dict[str, Any]:
+    """QC, trim, merge and the report for one run. Pure: only touched files change."""
+    files = job.files
+    out_dir = job.out_dir
+    report_path = out_dir / QC_DIR / f"{files.accession}.json"
+    trimmed_path = out_dir / TRIM_DIR / f"{files.accession}.trimmed.fastq.gz"
+    merged_path = out_dir / MERGED_DIR / f"{files.accession}.merged.fastq.gz"
+
+    trim_stats: trim_module.TrimStats | None = None
+    trim_validation: trim_module.TrimValidation | None = None
+    if job.do_trim and (job.force or not trimmed_path.exists()):
+        (out_dir / TRIM_DIR).mkdir(parents=True, exist_ok=True)
+        trim_stats = trim_module.trim_file(
+            files.files[0], trimmed_path, allow_leader=job.lead_trim, max_reads=job.max_reads
+        )
+        trim_validation = trim_module.validate_trimming(
+            files.files[0], trimmed_path, max_reads=job.max_reads
+        )
+
+    # Merging needs both mates; a single-end run is left alone.
+    merge_stats: merge_module.MergeStats | None = None
+    if job.do_merge and len(files.files) >= 2 and (job.force or not merged_path.exists()):
+        (out_dir / MERGED_DIR).mkdir(parents=True, exist_ok=True)
+        merge_stats = merge_module.merge_file(
+            files.files[0], files.files[1], merged_path,
+            min_overlap=job.merge_min_overlap, max_mismatches=job.merge_mismatches,
+            error_rate=job.merge_error_rate, max_reads=job.max_reads,
+        )
+
+    if job.force or not report_path.exists():
+        payload = _payload(
+            files,
+            max_reads=job.max_reads,
+            method=job.method,
+            thresholds=job.thresholds,
+            qc_window=job.qc_window,
+            qc_mismatches=job.qc_mismatches,
+            qc_error_rate=job.qc_error_rate,
+            qc_anchor_tolerance=job.qc_anchor_tolerance,
+            trimmed_path=trimmed_path if trim_stats else None,
+            trim_stats=trim_stats,
+            trim_validation=trim_validation,
+            merged_path=merged_path if merge_stats else None,
+            merge_stats=merge_stats,
+        )
+        formats.write_json(report_path, payload)
+    else:
+        payload = formats.read_json(report_path)
+    return payload
+
+
+def _mp_context():
+    """A start method that does not fork a multi-threaded parent (Python 3.12+)."""
+    try:
+        return multiprocessing.get_context("forkserver")
+    except ValueError:  # pragma: no cover - not every platform offers forkserver
+        return multiprocessing.get_context()
+
+
+def _run_jobs(jobs: list[_RunJob], count: int) -> list[dict[str, Any]]:
+    """Run the per-run jobs, in parallel processes when asked and worthwhile."""
+    if count > 1 and len(jobs) > 1:
+        with ProcessPoolExecutor(max_workers=count, mp_context=_mp_context()) as pool:
+            return list(pool.map(_process_run, jobs))
+    return [_process_run(job) for job in jobs]
+
+
 def run_pipeline(
     source: str | Path,
     out: str | Path,
@@ -228,6 +319,7 @@ def run_pipeline(
     sintax_cutoff: float = 0.80,
     table_format: str = "parquet",
     keep_intermediates: bool = False,
+    jobs: int = 1,
     threads: int = 2,
     engine_runner: Runner | None = None,
     engine_finder=which,
@@ -249,51 +341,33 @@ def run_pipeline(
     counts: dict[str, int] = {}
     feature_reads: dict[str, Path] = {}
 
-    for files in bundle.run_files:
+    job_list = [
+        _RunJob(
+            files=files,
+            out_dir=out_dir,
+            max_reads=max_reads,
+            do_trim=do_trim,
+            do_merge=do_merge,
+            force=force,
+            method=method,
+            thresholds=limits,
+            qc_window=qc_window,
+            qc_mismatches=qc_mismatches,
+            qc_error_rate=qc_error_rate,
+            qc_anchor_tolerance=qc_anchor_tolerance,
+            lead_trim=lead_trim,
+            merge_min_overlap=merge_min_overlap,
+            merge_mismatches=merge_mismatches,
+            merge_error_rate=merge_error_rate,
+        )
+        for files in bundle.run_files
+    ]
+    payloads = _run_jobs(job_list, max(1, jobs))
+
+    for files, payload in zip(bundle.run_files, payloads, strict=True):
         report_path = out_dir / QC_DIR / f"{files.accession}.json"
         trimmed_path = out_dir / TRIM_DIR / f"{files.accession}.trimmed.fastq.gz"
         merged_path = out_dir / MERGED_DIR / f"{files.accession}.merged.fastq.gz"
-
-        trim_stats: trim_module.TrimStats | None = None
-        trim_validation: trim_module.TrimValidation | None = None
-        if do_trim and (force or not trimmed_path.exists()):
-            (out_dir / TRIM_DIR).mkdir(parents=True, exist_ok=True)
-            trim_stats = trim_module.trim_file(
-                files.files[0], trimmed_path, allow_leader=lead_trim, max_reads=max_reads
-            )
-            trim_validation = trim_module.validate_trimming(
-                files.files[0], trimmed_path, max_reads=max_reads
-            )
-
-        # Merging needs both mates; a single-end run is left alone.
-        merge_stats: merge_module.MergeStats | None = None
-        if do_merge and len(files.files) >= 2 and (force or not merged_path.exists()):
-            (out_dir / MERGED_DIR).mkdir(parents=True, exist_ok=True)
-            merge_stats = merge_module.merge_file(
-                files.files[0], files.files[1], merged_path,
-                min_overlap=merge_min_overlap, max_mismatches=merge_mismatches,
-                error_rate=merge_error_rate, max_reads=max_reads,
-            )
-
-        if force or not report_path.exists():
-            payload = _payload(
-                files,
-                max_reads=max_reads,
-                method=method,
-                thresholds=limits,
-                qc_window=qc_window,
-                qc_mismatches=qc_mismatches,
-                qc_error_rate=qc_error_rate,
-                qc_anchor_tolerance=qc_anchor_tolerance,
-                trimmed_path=trimmed_path if trim_stats else None,
-                trim_stats=trim_stats,
-                trim_validation=trim_validation,
-                merged_path=merged_path if merge_stats else None,
-                merge_stats=merge_stats,
-            )
-            formats.write_json(report_path, payload)
-        else:
-            payload = formats.read_json(report_path)
 
         verdict = QcVerdict.model_validate(payload["verdict"])
         verdicts[files.accession] = verdict

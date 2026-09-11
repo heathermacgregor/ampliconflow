@@ -160,6 +160,9 @@ def find(cfg, query, **filters):
 )
 @click.option("--threads", type=int, default=2, show_default=True, help="Threads per engine call")
 @click.option(
+    "--jobs", type=int, default=1, show_default=True, help="Runs processed in parallel"
+)
+@click.option(
     "--keep-intermediates",
     is_flag=True,
     default=False,
@@ -215,6 +218,7 @@ def run(
     sintax_cutoff,
     table_format,
     threads,
+    jobs,
     keep_intermediates,
     strict,
     show_warnings,
@@ -277,6 +281,7 @@ def run(
                 "keep_intermediates", keep_intermediates, base.keep_intermediates
             ),
             "threads": eff("threads", threads, base.threads),
+            "jobs": eff("jobs", jobs, base.jobs),
         }
     )
 
@@ -348,6 +353,7 @@ def run(
             sintax_cutoff=settings.sintax_cutoff,
             table_format=settings.table_format,
             keep_intermediates=settings.keep_intermediates,
+            jobs=settings.jobs,
             threads=settings.threads,
         )
     except AmpliconflowError as error:

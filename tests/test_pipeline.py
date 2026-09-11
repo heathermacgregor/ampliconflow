@@ -309,3 +309,22 @@ def test_status_json_output(tmp_path: Path) -> None:
     result = CliRunner().invoke(main, ["--json", "status", str(out)])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["study_accession"] == "PRJNA999999"
+
+
+def test_parallel_runs_match_sequential(tmp_path: Path, socket_enabled) -> None:
+    root = tmp_path / "PRJNA999999"
+    root.mkdir()
+    shutil.copy(MOCK, root / "SRR1.fastq.gz")
+    shutil.copy(MOCK, root / "SRR2.fastq.gz")
+
+    sequential = pipeline.run_pipeline(root, tmp_path / "seq", max_reads=100)
+    parallel = pipeline.run_pipeline(root, tmp_path / "par", max_reads=100, jobs=2)
+
+    assert [o.run_accession for o in parallel.outcomes] == [
+        o.run_accession for o in sequential.outcomes
+    ]
+    assert [o.gate_passed for o in parallel.outcomes] == [
+        o.gate_passed for o in sequential.outcomes
+    ]
+    assert set(parallel.manifest.verdicts) == set(sequential.manifest.verdicts)
+    assert parallel.manifest.stages == sequential.manifest.stages
