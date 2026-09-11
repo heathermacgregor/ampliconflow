@@ -51,23 +51,23 @@ def test_require_rejects_an_unknown_engine() -> None:
 def test_vsearch_command_builders() -> None:
     vsearch = Vsearch(threads=4)
     assert vsearch.dereplicate_argv("reads.fa", "uniques.fa") == [
-        "vsearch", "--derep_fulllength", "reads.fa", "--output", "uniques.fa",
+        "--derep_fulllength", "reads.fa", "--output", "uniques.fa",
         "--sizeout", "--fasta_width", "0",
     ]
     assert vsearch.unoise_argv("uniques.fa", "zotus.fa", min_size=8) == [
-        "vsearch", "--cluster_unoise", "uniques.fa", "--sizein", "--minsize", "8",
+        "--cluster_unoise", "uniques.fa", "--sizein", "--minsize", "8",
         "--centroids", "zotus.fa", "--threads", "4",
     ]
     assert vsearch.cluster_argv("uniques.fa", "otus.fa", identity=0.97) == [
-        "vsearch", "--cluster_size", "uniques.fa", "--id", "0.97", "--sizein",
+        "--cluster_size", "uniques.fa", "--id", "0.97", "--sizein",
         "--centroids", "otus.fa", "--threads", "4",
     ]
     assert vsearch.map_argv("reads.fa", "zotus.fa", "map.uc", identity=0.97) == [
-        "vsearch", "--usearch_global", "reads.fa", "--db", "zotus.fa", "--id", "0.97",
+        "--usearch_global", "reads.fa", "--db", "zotus.fa", "--id", "0.97",
         "--uc", "map.uc", "--strand", "plus", "--threads", "4",
     ]
     assert vsearch.sintax_argv("zotus.fa", "ref.udb", "tax.tsv") == [
-        "vsearch", "--sintax", "zotus.fa", "--db", "ref.udb", "--tabbedout", "tax.tsv",
+        "--sintax", "zotus.fa", "--db", "ref.udb", "--tabbedout", "tax.tsv",
         "--sintax_cutoff", "0.80", "--strand", "both", "--threads", "4",
     ]
 
@@ -80,8 +80,11 @@ def test_vsearch_runs_through_the_injected_runner() -> None:
         return 0, "", ""
 
     Vsearch(runner=runner).dereplicate("reads.fa", "uniques.fa")
-    assert calls[0][0] == "vsearch"
-    assert "--derep_fulllength" in calls[0]
+    # The binary appears exactly once, and only because _run prepends it.
+    assert calls[0] == [
+        "vsearch", "--derep_fulllength", "reads.fa", "--output", "uniques.fa",
+        "--sizeout", "--fasta_width", "0",
+    ]
 
 
 def test_vsearch_failure_raises_engine_error() -> None:

@@ -31,7 +31,7 @@ class Vsearch:
 
     def dereplicate_argv(self, reads: str | PathLike[str], out: str | PathLike[str]) -> list[str]:
         return [
-            self.binary, "--derep_fulllength", str(reads), "--output", str(out),
+            "--derep_fulllength", str(reads), "--output", str(out),
             "--sizeout", "--fasta_width", "0",
         ]
 
@@ -39,7 +39,7 @@ class Vsearch:
         self, uniques: str | PathLike[str], out: str | PathLike[str], *, min_size: int = 8
     ) -> list[str]:
         return [
-            self.binary, "--cluster_unoise", str(uniques), "--sizein", "--minsize", str(min_size),
+            "--cluster_unoise", str(uniques), "--sizein", "--minsize", str(min_size),
             "--centroids", str(out), "--threads", str(self.threads),
         ]
 
@@ -47,7 +47,7 @@ class Vsearch:
         self, uniques: str | PathLike[str], out: str | PathLike[str], *, identity: float = 0.97
     ) -> list[str]:
         return [
-            self.binary, "--cluster_size", str(uniques), "--id", f"{identity:.2f}",
+            "--cluster_size", str(uniques), "--id", f"{identity:.2f}",
             "--sizein", "--centroids", str(out), "--threads", str(self.threads),
         ]
 
@@ -60,7 +60,7 @@ class Vsearch:
         identity: float = 0.97,
     ) -> list[str]:
         return [
-            self.binary, "--usearch_global", str(reads), "--db", str(features),
+            "--usearch_global", str(reads), "--db", str(features),
             "--id", f"{identity:.2f}", "--uc", str(out_uc), "--strand", "plus",
             "--threads", str(self.threads),
         ]
@@ -74,7 +74,7 @@ class Vsearch:
         cutoff: float = 0.8,
     ) -> list[str]:
         return [
-            self.binary, "--sintax", str(features), "--db", str(reference),
+            "--sintax", str(features), "--db", str(reference),
             "--tabbedout", str(out), "--sintax_cutoff", f"{cutoff:.2f}", "--strand", "both",
             "--threads", str(self.threads),
         ]
