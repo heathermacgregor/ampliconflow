@@ -251,8 +251,10 @@ pytest, pre-commit, GitHub Actions CI (3.10-3.12). Console script
 1. License: MIT assumed (placeholder) - confirm lab preference.
 2. Distribution home: PyPI public, or lab-internal index first?
 3. Environment sources: tiered in section 9 (Tier 1 / Tier 2) - confirm the tiering.
-4. Do we keep a QIIME 2 dependency at all, or standardise on vsearch + DADA2
-   standalone for the denoise path on thar?
+4. ~~Do we keep a QIIME 2 dependency at all, or standardise on vsearch + DADA2
+   standalone for the denoise path on thar?~~ Resolved 2026-09-10: standardise on
+   vsearch; standalone DADA2 stays optional; drop QIIME 2. The ASV table is the default
+   (UNOISE3), the OTU table is available at a chosen identity.
 
 ## 19. Storage and file formats
 

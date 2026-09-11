@@ -110,9 +110,9 @@ are the inputs the legacy `build-table` consumed.
   on an existing fixture, writing into the configured tmp dir and deleted afterwards.
 - **niya:** never; this is heavy compute (HOST POLICY).
 
-## Open decisions (confirm)
+## Decisions (confirmed 2026-09-10)
 
-1. ASV vs OTU default. Recommendation: report the ASV table (UNOISE3) by default, with
-   the OTU table available at a chosen identity.
-2. Taxonomy reference and version pinning (SILVA vs GTDB vs GSR).
-3. Keep QIIME 2 at all, or vsearch + standalone DADA2 (recommendation above).
+1. ASV is the default (UNOISE3); the OTU table is available at a chosen identity.
+2. Taxonomy reference: chosen per run and recorded with the table (SILVA / GTDB / GSR);
+   the version is pinned in the run manifest.
+3. vsearch is the engine; standalone DADA2 is optional; QIIME 2 is dropped.
