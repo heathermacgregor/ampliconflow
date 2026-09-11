@@ -1,0 +1,103 @@
+"""Tests for the ENA ingest path (offline; respx mocks httpx)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import httpx
+import respx
+from click.testing import CliRunner
+
+from ampliconflow.cli import main
+from ampliconflow.ingest import ingest_study
+from ampliconflow.sources.ena import ENASource
+
+STUDY_ROW = {
+    "study_accession": "PRJEB1",
+    "study_title": "A study",
+    "instrument_platform": "ILLUMINA",
+}
+RUN_ROWS = [
+    {
+        "run_accession": "ERR1",
+        "study_accession": "PRJEB1",
+        "sample_accession": "SAMEA1",
+        "experiment_accession": "ERX1",
+        "submission_accession": "ERA1",
+        "library_strategy": "AMPLICON",
+        "instrument_platform": "ILLUMINA",
+        "read_count": "10",
+    },
+    {
+        "run_accession": "ERR2",
+        "study_accession": "PRJEB1",
+        "sample_accession": "SAMEA2",
+        "experiment_accession": "ERX2",
+        "submission_accession": "ERA1",
+        "library_strategy": "AMPLICON",
+        "instrument_platform": "ILLUMINA",
+        "read_count": "20",
+    },
+]
+SAMPLE_ROWS = [
+    {"sample_accession": "SAMEA1", "host": "soil", "collection_date": "2019-06-01", "depth": "5"},
+    {"sample_accession": "SAMEA2", "host": "soil", "collection_date": "2019-06-02", "depth": "10"},
+]
+
+
+def handler(request: httpx.Request) -> httpx.Response:
+    params = dict(request.url.params)
+    if request.url.path.endswith("/filereport"):
+        result = params.get("result")
+        query = params.get("query", "")
+        if result == "study":
+            return httpx.Response(200, json=[STUDY_ROW])
+        if result == "read_run":
+            if query.startswith("study_accession="):
+                return httpx.Response(200, json=RUN_ROWS)
+            row = next((r for r in RUN_ROWS if r["run_accession"] == params.get("accession")), None)
+            return httpx.Response(200, json=[row] if row else [])
+        if result == "sample":
+            if query.startswith("study_accession="):
+                return httpx.Response(200, json=SAMPLE_ROWS)
+            return httpx.Response(200, json=[{"sample_accession": params.get("accession")}])
+        return httpx.Response(200, json=[{"accession": params.get("accession"), "result": result}])
+    return httpx.Response(200, text="<ROOT/>")
+
+
+@respx.mock
+def test_ingest_study_writes_run_and_sample_tables(tmp_path: Path) -> None:
+    respx.route(host="www.ebi.ac.uk").mock(side_effect=handler)
+    source = ENASource(store=tmp_path / "raw")
+
+    summary = ingest_study(source, "PRJEB1", tmp_path / "out", max_runs=1)
+
+    assert summary["runs"] == 2
+    assert summary["samples"] == 2
+    assert summary["bundles"] == 1
+
+    runs = json.loads(Path(summary["runs_path"]).read_text())
+    assert runs["ERR1"]["library_strategy"] == "AMPLICON"
+    assert runs["ERR1"]["read_count"] == "10"
+
+    samples = json.loads(Path(summary["samples_path"]).read_text())
+    assert samples["SAMEA1"]["host"] == "soil"
+    assert samples["SAMEA1"]["depth_m"] == "5"  # depth -> depth_m
+    assert samples["SAMEA1"]["collection_date"] == "2019-06-01"
+
+
+@respx.mock
+def test_cli_run_source_ena_ingests_a_study(tmp_path: Path) -> None:
+    respx.route(host="www.ebi.ac.uk").mock(side_effect=handler)
+    runner = CliRunner()
+
+    result = runner.invoke(
+        main,
+        ["run", "PRJEB1", "--source", "ena", "--out", str(tmp_path / "out"), "--max-runs", "1"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "2 run(s)" in result.output
+    assert "2 sample(s)" in result.output
+    assert (tmp_path / "out" / "metadata" / "PRJEB1.samples.json").exists()

@@ -160,6 +160,38 @@ class ENASource:
             bundle["project"] = self.fetch_xml("project", project)
         return bundle
 
+    def _study_rows(
+        self, result: str, study_accession: str, fields: tuple[str, ...] | None
+    ) -> RawRecord:
+        params = {"result": result, "format": "json", "query": f"study_accession={study_accession}"}
+        if fields:
+            params["fields"] = ",".join(fields)
+        response = self.client.get(f"{self.portal_url}/filereport", params=params)
+        response.raise_for_status()
+        return self._keep(study_accession, result, response.json(), str(response.request.url))
+
+    def fetch_study_bundle(
+        self, study_accession: str, *, max_runs: int | None = None
+    ) -> dict[str, object]:
+        """Fetch a study's metadata raw: the study, its runs, its samples, and a per-run
+        bundle for every run (capped by `max_runs`).
+
+        Every response is kept by the raw store before anything is parsed, so dropping the
+        parse step never loses the original fields.
+        """
+        study = self.fetch_portal("study", study_accession)
+        runs = self._study_rows("read_run", study_accession, RUN_FIELDS)
+        samples = self._study_rows("sample", study_accession, None)
+
+        rows = runs.payload if isinstance(runs.payload, list) else []
+        limit = len(rows) if max_runs is None else min(max_runs, len(rows))
+        bundles: dict[str, dict[str, RawRecord]] = {}
+        for row in rows[:limit]:
+            accession = row.get("run_accession") if isinstance(row, dict) else None
+            if accession:
+                bundles[accession] = self.fetch_bundle(accession)
+        return {"study": study, "runs": runs, "samples": samples, "bundles": bundles}
+
     # -- parsing (thin, from the raw records) -----------------------------------
 
     def fetch_runs(self, study_accession: str) -> list[Run]:

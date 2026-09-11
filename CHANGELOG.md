@@ -6,6 +6,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `ampflow run --source ena <study>` ingests a study from ENA: it fetches the study's
+  metadata raw (study, project, sample, experiment, run, submission), keeps every record in
+  the raw store, and writes a run table and a sample table with the BioSample attributes
+  mapped to our columns. It does not download reads, so the read-level stages (qc, trim,
+  merge) are skipped with a note.
 - ENA source and a raw metadata store: `sources/raw.py` keeps every fetched record (study,
   project, sample, experiment, run, submission) with its accession, level, URL, fetch date
   and payload hash before any parsing, and `sources/ena.py` fetches those levels from the

@@ -60,6 +60,9 @@ def find(cfg, query, **filters):
 @click.option(
     "--max-reads", type=int, default=2000, show_default=True, help="Reads sampled per run"
 )
+@click.option(
+    "--max-runs", type=int, default=None, help="Cap the runs ingested from a study (ENA)"
+)
 @click.option("--trim/--no-trim", default=True, show_default=True)
 @click.option(
     "--merge/--no-merge",
@@ -89,6 +92,7 @@ def run(
     out_dir,
     source,
     max_reads,
+    max_runs,
     trim,
     merge_mates,
     force,
@@ -102,9 +106,23 @@ def run(
     from .pipeline import run_pipeline
     from .qc.gate import Thresholds
 
+    if source == "ena":
+        from .ingest import ingest_study
+        from .sources.ena import ENASource
+
+        summary = ingest_study(ENASource(), target, Path(out_dir), max_runs=max_runs)
+        click.echo(
+            f"study {summary['study_accession']}: {summary['runs']} run(s), "
+            f"{summary['samples']} sample(s)"
+        )
+        click.echo(f"  run table    {summary['runs_path']}")
+        click.echo(f"  sample table {summary['samples_path']}")
+        click.echo(f"  run bundles  {summary['bundles']} (every level kept raw)")
+        click.echo("read-level stages (qc, trim, merge) need the FASTQ files; download them first")
+        return
     if source != "local":
         raise click.ClickException(
-            f"{source} ingest is not implemented yet (P2/P3); use --source local"
+            f"{source} ingest is not implemented yet (P2/P3); use --source local or ena"
         )
     result = run_pipeline(
         target,
