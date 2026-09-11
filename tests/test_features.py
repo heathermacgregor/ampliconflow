@@ -248,3 +248,19 @@ def test_unknown_table_format_raises(tmp_path: Path) -> None:
         features.run_feature_stages(
             build_samples(tmp_path), tmp_path / "out", table_format="xlsx", finder=finder
         )
+
+
+def test_reads_are_converted_to_fasta_for_the_engine(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    features.run_feature_stages(
+        build_samples(tmp_path),
+        tmp_path / "out",
+        keep_intermediates=True,
+        runner=make_runner(calls),
+        finder=finder,
+    )
+    derep = next(call for call in calls if "--derep_fulllength" in call)
+    mapped = next(call for call in calls if "--usearch_global" in call)
+    assert derep[2].endswith(".fasta")  # argv[0] is the binary, argv[1] the flag
+    assert mapped[2].endswith(".fasta")
+    assert (tmp_path / "out" / "denoise" / "S1.fasta").exists()

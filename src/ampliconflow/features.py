@@ -17,6 +17,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import dnaio
+
 from . import engines, table
 from .engines.vsearch import Vsearch
 from .errors import EngineError, EngineNotAvailable
@@ -73,6 +75,14 @@ def _backend(engine: str, *, runner: engines.Runner | None, finder, threads: int
         )
     engines.require("vsearch", finder=finder)
     return Vsearch(runner=runner, threads=threads)
+
+
+def _write_fasta(source: str | Path, dest: Path) -> None:
+    """Convert a (gzipped) FASTQ to FASTA. vsearch dereplication wants FASTA, not FASTQ."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with dnaio.open(str(source)) as reader, open(dest, "w", encoding="utf-8") as out:
+        for record in reader:
+            out.write(f">{record.name}\n{record.sequence}\n")
 
 
 def _concat(paths: list[Path], dest: Path) -> None:
@@ -171,14 +181,18 @@ def run_feature_stages(
             )
             return run
 
-    # 1. denoise: dereplicate each sample to uniques.
+    # 1. denoise: convert to FASTA, then dereplicate each sample to uniques.
+    fastas: dict[str, Path] = {}
     uniques: dict[str, Path] = {}
     for accession, reads in samples.items():
+        fasta_path = denoise_dir / f"{accession}.fasta"
         dest = denoise_dir / f"{accession}.uniques.fa"
+        fastas[accession] = fasta_path
         uniques[accession] = dest
+        if force or not fasta_path.exists():
+            _write_fasta(reads, fasta_path)
         if force or not dest.exists():
-            denoise_dir.mkdir(parents=True, exist_ok=True)
-            backend.dereplicate(reads, dest)
+            backend.dereplicate(fasta_path, dest)
     run.stages.append("denoise")
 
     # 2. cluster: pool the uniques and cluster to features (UNOISE3 or identity).
@@ -206,11 +220,11 @@ def run_feature_stages(
     # 4. table: map each sample's reads to the features, then write the count table.
     per_sample: dict[str, dict[str, int]] = {}
     uc_paths: list[Path] = []
-    for accession, reads in samples.items():
+    for accession in samples:
         uc_path = denoise_dir / f"{accession}.map.uc"
         uc_paths.append(uc_path)
         if force or not uc_path.exists():
-            backend.map_reads(reads, features_path, uc_path, identity=identity)
+            backend.map_reads(fastas[accession], features_path, uc_path, identity=identity)
         per_sample[accession] = table.parse_uc(uc_path)
     feature_table = table.build_table(features, per_sample, taxonomy)
     if force or not counts_path.exists():
@@ -225,7 +239,7 @@ def run_feature_stages(
 
     _summarise(run, feature_table, features_path, counts_path, taxonomy_path, reference)
     if not keep_intermediates:
-        _cleanup([*uniques.values(), *uc_paths, cluster_dir / "pooled.uniques.fa"])
+        _cleanup([*fastas.values(), *uniques.values(), *uc_paths, cluster_dir / "pooled.uniques.fa"])
     _write_state(out_dir, params, run.stages)
     return run
 
