@@ -76,6 +76,12 @@ def test_parse_sintax_reads_the_assignment(tmp_path: Path) -> None:
     }
 
 
+def test_split_taxonomy_strips_the_bootstrap_suffix() -> None:
+    ranks = table.split_taxonomy("d:Bacteria(0.93),p:Proteobacteria(0.39)")
+    assert ranks["domain"] == "Bacteria"
+    assert ranks["phylum"] == "Proteobacteria"
+
+
 def test_split_taxonomy_maps_ranks() -> None:
     ranks = table.split_taxonomy("d:Bacteria,p:Firmicutes,c:Bacilli,g:Bacillus")
     assert ranks["domain"] == "Bacteria"

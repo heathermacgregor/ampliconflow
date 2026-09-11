@@ -62,7 +62,10 @@ are the inputs the legacy `build-table` consumed.
 - The taxonomy stage needs a reference; the primer DB is done (`refs/probebase.py`,
   `ampflow refs update|info`).
 - The taxonomy reference (SILVA / GTDB / GSR) is cached under `<root>/refs/` as one
-  canonical copy with a TTL. `GSR_full_sintax.udb` already exists on thar.
+  canonical copy. Built in P1.4 as `refs/taxonomy.py`: `ampflow refs taxonomy
+  list|status|fetch` (GSR-DB V4, V3-V4, full), `run --taxonomy-ref` takes a name or a
+  path, and every table records the reference sha256 and size. SILVA and GTDB are not
+  registered yet.
 - The reference identity and version are recorded with every table, because an assignment
   is only meaningful against a named reference.
 

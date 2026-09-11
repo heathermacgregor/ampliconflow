@@ -97,14 +97,23 @@ def parse_sintax(path: str | Path) -> dict[str, str]:
     return taxonomy
 
 
+def strip_confidence(name: str) -> str:
+    """Drop the sintax bootstrap suffix: vsearch writes ``Bacteria(0.93)``."""
+    name = name.strip()
+    if name.endswith(")") and "(" in name:
+        name = name[: name.rindex("(")].strip()
+    return name
+
+
 def split_taxonomy(assignment: str) -> dict[str, str | None]:
     """Split a sintax assignment (``d:Bacteria,p:...``) into ranked names."""
     ranks: dict[str, str | None] = {name: None for name in SINTAX_RANKS.values()}
     for part in assignment.split(","):
         prefix, _, name = part.partition(":")
         rank = SINTAX_RANKS.get(prefix.strip().lower())
-        if rank is not None and name.strip():
-            ranks[rank] = name.strip()
+        clean = strip_confidence(name)
+        if rank is not None and clean:
+            ranks[rank] = clean
     return ranks
 
 

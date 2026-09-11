@@ -11,6 +11,7 @@ End-to-end amplicon processing with a built-in study discovery layer.
 - `ampflow trim <src> <dst>` - trim primers, adapters and detected barcode leaders, then validate
 - `ampflow publish <h5ad> --dataset-id X --out DIR` - convert an h5ad to the web release layout
 - `ampflow refs update|info` - probeBase primer snapshot
+- `ampflow refs taxonomy list|status|fetch` - taxonomy (sintax) references, cached under <root>/refs
 - `ampflow analyze` - optional downstream diversity and ordination
 - `ampflow config show|presets|suggest` - resolved settings, presets, machine suggestion
 - `ampflow cache [--clear]` - inspect or clear the metadata response cache
