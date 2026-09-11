@@ -6,8 +6,8 @@ from pathlib import Path
 
 import click
 
-from . import __version__
-from .config import Config
+from . import __version__, advice, presets, resources
+from .config import Settings, resolve_config
 from .errors import AmpliconflowError
 
 
@@ -21,18 +21,33 @@ from .errors import AmpliconflowError
     envvar="AMPLICONFLOW_TMP_DIR",
     help="Scratch directory (default: <system temp>/ampliconflow)",
 )
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(path_type=str),
+    default=None,
+    help="Config file (default: $XDG_CONFIG_HOME/ampliconflow/config.toml)",
+)
+@click.option(
+    "--preset",
+    type=click.Choice(presets.names()),
+    default=None,
+    help="Settings preset; 'auto' reads the machine (default: auto)",
+)
 @click.option("--no-cache", is_flag=True, default=False, help="Bypass the local metadata cache")
 @click.option("--json", "as_json", is_flag=True, default=False, help="Machine-readable output")
 @click.option("-v", "--verbose", count=True, help="Increase verbosity")
 @click.pass_context
-def main(ctx, root, tmp_dir, no_cache, as_json, verbose):
+def main(ctx, root, tmp_dir, config_path, preset, no_cache, as_json, verbose):
     """ampliconflow: find, process and analyse amplicon studies."""
-    kwargs = {"cache_enabled": not no_cache, "verbose": verbose}
-    if root:
-        kwargs["root"] = root
-    if tmp_dir:
-        kwargs["tmp_dir"] = tmp_dir
-    ctx.obj = Config(**kwargs)
+    ctx.obj = resolve_config(
+        config_path=config_path,
+        preset=preset,
+        root=root,
+        tmp_dir=tmp_dir,
+        no_cache=no_cache,
+        verbose=verbose,
+    )
 
 
 @main.command()
@@ -53,17 +68,34 @@ def find(cfg, query, **filters):
 
 
 @main.command()
-@click.argument("target")
-@click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))
+@click.argument("target", required=False)
+@click.option(
+    "--reads",
+    "reads_dir",
+    type=click.Path(path_type=str),
+    default=None,
+    help="Directory of FASTQ reads (alternative to the positional target)",
+)
+@click.option(
+    "--samplesheet",
+    type=click.Path(path_type=str),
+    default=None,
+    help="TSV/CSV mapping sample -> r1[, r2]; paths are relative to the sheet",
+)
+@click.option(
+    "--out",
+    "out_dir",
+    required=True,
+    type=click.Path(path_type=str),
+    help="Parent output directory; the pipeline organises its products under it",
+)
 @click.option(
     "--source", type=click.Choice(["local", "ena", "sra"]), default="local", show_default=True
 )
 @click.option(
     "--max-reads", type=int, default=2000, show_default=True, help="Reads sampled per run"
 )
-@click.option(
-    "--max-runs", type=int, default=None, help="Cap the runs ingested from a study (ENA)"
-)
+@click.option("--max-runs", type=int, default=None, help="Cap the runs ingested from a study (ENA)")
 @click.option("--trim/--no-trim", default=True, show_default=True)
 @click.option(
     "--merge/--no-merge",
@@ -71,6 +103,12 @@ def find(cfg, query, **filters):
     default=True,
     show_default=True,
     help="Merge paired runs into one read per pair",
+)
+@click.option(
+    "--leader/--no-leader",
+    "lead_trim",
+    default=None,
+    help="Trim barcode and spacer leaders (default: only when the file looks barcoded)",
 )
 @click.option("--force", is_flag=True, default=False, help="Re-run stages whose artifacts exist")
 @click.option(
@@ -80,71 +118,160 @@ def find(cfg, query, **filters):
     default="auto",
     show_default=True,
 )
+@click.option(
+    "--window", type=int, default=100, show_default=True, help="Bases searched per read end"
+)
+@click.option(
+    "--mismatches", type=int, default=2, show_default=True, help="Substitutions per primer"
+)
+@click.option("--error-rate", type=float, default=0.10, show_default=True)
+@click.option("--anchor-tolerance", type=int, default=5, show_default=True)
+@click.option("--min-rate", type=float, default=0.5, show_default=True)
 @click.option("--min-16s-rate", type=float, default=0.5, show_default=True)
+@click.option("--min-reads", type=int, default=100, show_default=True)
 @click.option("--phix-fail", type=float, default=0.01, show_default=True)
 @click.option("--adapter-warn", type=float, default=0.05, show_default=True)
-@click.option(
-    "--ignore-gate", is_flag=True, default=False, help="Do not fail the command when the gate fails"
-)
+@click.option("--q30-warn", type=float, default=0.70, show_default=True)
+@click.option("--n-rate-warn", type=float, default=0.01, show_default=True)
+@click.option("--min-overlap", type=int, default=10, show_default=True)
+@click.option("--merge-mismatches", type=int, default=10, show_default=True)
+@click.option("--merge-error-rate", type=float, default=0.10, show_default=True)
 @click.option(
     "--engine",
     type=click.Choice(["vsearch", "dada2"]),
     default=None,
     help="Run the feature stages (denoise -> table) with this engine",
 )
+@click.option("--taxonomy-ref", type=click.Path(path_type=str), default=None)
 @click.option(
-    "--taxonomy-ref",
-    type=click.Path(path_type=str),
-    default=None,
-    help="Sintax reference for the taxonomy stage (default: skip taxonomy)",
-)
-@click.option(
-    "--table-mode",
-    type=click.Choice(["asv", "otu"]),
-    default="asv",
-    show_default=True,
-    help="ASV (UNOISE3) or OTU (cluster at --cluster-identity)",
+    "--table-mode", type=click.Choice(["asv", "otu"]), default="asv", show_default=True
 )
 @click.option("--cluster-identity", type=float, default=0.97, show_default=True)
 @click.option("--min-feature-size", type=int, default=8, show_default=True)
-@click.option(
-    "--threads", type=int, default=2, show_default=True, help="Threads per engine call"
-)
+@click.option("--sintax-cutoff", type=float, default=0.80, show_default=True)
+@click.option("--threads", type=int, default=2, show_default=True, help="Threads per engine call")
 @click.option(
     "--keep-intermediates",
     is_flag=True,
     default=False,
     help="Keep the denoise uniques and the .uc mapping",
 )
+@click.option(
+    "--strict", is_flag=True, default=False, help="Refuse to run when quality warnings fire"
+)
+@click.option(
+    "--warnings/--no-warnings",
+    "show_warnings",
+    default=True,
+    show_default=True,
+    help="Print quality warnings for the chosen options",
+)
+@click.option(
+    "--ignore-gate", is_flag=True, default=False, help="Do not fail the command when the gate fails"
+)
 @click.pass_obj
 def run(
     cfg,
     target,
+    reads_dir,
+    samplesheet,
     out_dir,
     source,
     max_reads,
     max_runs,
     trim,
     merge_mates,
+    lead_trim,
     force,
     s16_method,
+    window,
+    mismatches,
+    error_rate,
+    anchor_tolerance,
+    min_rate,
     min_16s_rate,
+    min_reads,
     phix_fail,
     adapter_warn,
-    ignore_gate,
+    q30_warn,
+    n_rate_warn,
+    min_overlap,
+    merge_mismatches,
+    merge_error_rate,
     engine,
     taxonomy_ref,
     table_mode,
     cluster_identity,
     min_feature_size,
+    sintax_cutoff,
     threads,
     keep_intermediates,
+    strict,
+    show_warnings,
+    ignore_gate,
 ):
-    """Process a local directory end to end: discover, QC, gate, trim, manifest."""
+    """Process local reads end to end: discover, QC, gate, trim, and the feature table.
+
+    Options left at their default are filled from the resolved preset and config file; a
+    value given on the command line always wins. Reads come from the positional target,
+    --reads DIR, or --samplesheet FILE.
+    """
+    from click.core import ParameterSource
+
     from .pipeline import run_pipeline
     from .qc.gate import Thresholds
 
+    ctx = click.get_current_context()
+    base = cfg.settings
+
+    def eff(name, value, fallback):
+        """The CLI value when it was set, else the preset/config value."""
+        if ctx.get_parameter_source(name) in (
+            ParameterSource.COMMANDLINE,
+            ParameterSource.ENVIRONMENT,
+        ):
+            return value
+        return fallback
+
+    settings = base.model_copy(
+        update={
+            "max_reads": eff("max_reads", max_reads, base.max_reads),
+            "method": eff("s16_method", s16_method, base.method),
+            "do_trim": eff("trim", trim, base.do_trim),
+            "do_merge": eff("merge_mates", merge_mates, base.do_merge),
+            "lead_trim": eff("lead_trim", lead_trim, base.lead_trim),
+            "qc_window": eff("window", window, base.qc_window),
+            "qc_mismatches": eff("mismatches", mismatches, base.qc_mismatches),
+            "qc_error_rate": eff("error_rate", error_rate, base.qc_error_rate),
+            "qc_anchor_tolerance": eff(
+                "anchor_tolerance", anchor_tolerance, base.qc_anchor_tolerance
+            ),
+            "min_rate": eff("min_rate", min_rate, base.min_rate),
+            "min_16s_rate": eff("min_16s_rate", min_16s_rate, base.min_16s_rate),
+            "min_reads": eff("min_reads", min_reads, base.min_reads),
+            "phix_fail": eff("phix_fail", phix_fail, base.phix_fail),
+            "adapter_warn": eff("adapter_warn", adapter_warn, base.adapter_warn),
+            "q30_warn": eff("q30_warn", q30_warn, base.q30_warn),
+            "n_rate_warn": eff("n_rate_warn", n_rate_warn, base.n_rate_warn),
+            "merge_min_overlap": eff("min_overlap", min_overlap, base.merge_min_overlap),
+            "merge_mismatches": eff("merge_mismatches", merge_mismatches, base.merge_mismatches),
+            "merge_error_rate": eff("merge_error_rate", merge_error_rate, base.merge_error_rate),
+            "engine": eff("engine", engine, base.engine),
+            "taxonomy_ref": eff("taxonomy_ref", taxonomy_ref, base.taxonomy_ref),
+            "table_mode": eff("table_mode", table_mode, base.table_mode),
+            "cluster_identity": eff("cluster_identity", cluster_identity, base.cluster_identity),
+            "min_feature_size": eff("min_feature_size", min_feature_size, base.min_feature_size),
+            "sintax_cutoff": eff("sintax_cutoff", sintax_cutoff, base.sintax_cutoff),
+            "keep_intermediates": eff(
+                "keep_intermediates", keep_intermediates, base.keep_intermediates
+            ),
+            "threads": eff("threads", threads, base.threads),
+        }
+    )
+
     if source == "ena":
+        if not target:
+            raise click.ClickException("--source ena needs a study accession")
         from .ingest import ingest_study
         from .sources.ena import ENASource
 
@@ -162,25 +289,54 @@ def run(
         raise click.ClickException(
             f"{source} ingest is not implemented yet (P2/P3); use --source local or ena"
         )
+
+    source_arg = samplesheet or reads_dir or target
+    if not source_arg:
+        raise click.ClickException(
+            "give a reads directory, --reads DIR, or --samplesheet FILE"
+        )
+
+    warnings = advice.warnings_for(settings, resources.detect())
+    if show_warnings:
+        for warning in warnings:
+            colour = "red" if warning.level == "high" else "yellow"
+            click.secho(f"{warning.level}: [{warning.code}] {warning.message}", fg=colour, err=True)
+    if strict and warnings:
+        raise click.ClickException(f"{len(warnings)} quality warning(s); refusing under --strict")
+
     try:
         result = run_pipeline(
-            target,
+            source_arg,
             Path(out_dir),
-            max_reads=max_reads,
-            do_trim=trim,
-            do_merge=merge_mates,
+            max_reads=settings.max_reads,
+            do_trim=settings.do_trim,
+            do_merge=settings.do_merge,
             force=force,
-            method=s16_method,
+            method=settings.method,
             thresholds=Thresholds(
-                min_16s_rate=min_16s_rate, phix_fail=phix_fail, adapter_warn=adapter_warn
+                min_16s_rate=settings.min_16s_rate,
+                min_reads=settings.min_reads,
+                phix_fail=settings.phix_fail,
+                adapter_warn=settings.adapter_warn,
+                q30_warn=settings.q30_warn,
+                n_rate_warn=settings.n_rate_warn,
             ),
-            engine=engine,
-            taxonomy_ref=taxonomy_ref,
-            table_mode=table_mode,
-            cluster_identity=cluster_identity,
-            min_feature_size=min_feature_size,
-            keep_intermediates=keep_intermediates,
-            threads=threads,
+            qc_window=settings.qc_window,
+            qc_mismatches=settings.qc_mismatches,
+            qc_error_rate=settings.qc_error_rate,
+            qc_anchor_tolerance=settings.qc_anchor_tolerance,
+            lead_trim=settings.lead_trim,
+            merge_min_overlap=settings.merge_min_overlap,
+            merge_mismatches=settings.merge_mismatches,
+            merge_error_rate=settings.merge_error_rate,
+            engine=settings.engine,
+            taxonomy_ref=settings.taxonomy_ref,
+            table_mode=settings.table_mode,
+            cluster_identity=settings.cluster_identity,
+            min_feature_size=settings.min_feature_size,
+            sintax_cutoff=settings.sintax_cutoff,
+            keep_intermediates=settings.keep_intermediates,
+            threads=settings.threads,
         )
     except AmpliconflowError as error:
         raise click.ClickException(str(error)) from error
@@ -262,17 +418,45 @@ def cache(cfg, refresh, clear):
 
 @main.group()
 def config():
-    """Show resolved configuration (paths, cache, scratch)."""
+    """Show and explore resolved configuration (presets, settings, paths)."""
 
 
 @config.command("show")
 @click.pass_obj
 def config_show(cfg):
-    """Print the resolved paths and settings."""
+    """Print the resolved paths, preset and settings."""
     click.echo(f"root: {cfg.root}")
     click.echo(f"tmp_dir: {cfg.tmp_path()}")
     click.echo(f"cache_enabled: {cfg.cache_enabled}")
     click.echo(f"cache_ttl_days: {cfg.cache_ttl_days}")
+    click.echo(f"preset: {cfg.preset}")
+    click.echo(f"config: {cfg.config_path or '(none; defaults and preset only)'}")
+    click.echo("settings:")
+    for name, value in cfg.settings.model_dump().items():
+        click.echo(f"  {name}: {value}")
+
+
+@config.command("presets")
+def config_presets():
+    """List the available presets."""
+    for name in presets.names():
+        preset = presets.resolve(name)
+        click.echo(f"{name:<14} {preset.quality:<8} {preset.description}")
+
+
+@config.command("suggest")
+def config_suggest():
+    """Suggest a preset and thread count for this machine."""
+    machine = resources.detect()
+    memory = "unknown" if machine.memory_gib is None else f"{machine.memory_gib:.1f} GiB"
+    click.echo(f"cores: {machine.cores}  memory: {memory}")
+    resolved = presets.resolve("auto", machine)
+    click.echo(f"suggested preset: {resolved.name}")
+    click.echo(f"  {resolved.description}")
+    defaults = Settings()
+    for key, value in resolved.settings.items():
+        if getattr(defaults, key) != value:
+            click.echo(f"  {key} = {value} (default {getattr(defaults, key)})")
 
 
 @main.command()

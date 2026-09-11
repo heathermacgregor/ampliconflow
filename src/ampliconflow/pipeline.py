@@ -107,6 +107,10 @@ def _payload(
     max_reads: int,
     method: str,
     thresholds: gate_module.Thresholds,
+    qc_window: int,
+    qc_mismatches: int,
+    qc_error_rate: float,
+    qc_anchor_tolerance: int,
     trimmed_path: Path | None,
     trim_stats: trim_module.TrimStats | None,
     trim_validation: trim_module.TrimValidation | None,
@@ -115,8 +119,22 @@ def _payload(
 ) -> dict[str, Any]:
     """Everything measured for one run, in one JSON document."""
     primary = files.files[0]
-    primer_report = check_primers(primary, max_reads=max_reads)
-    gene_report = check_16s_reads(primary, max_reads=min(max_reads, 1000))
+    primer_report = check_primers(
+        primary,
+        max_reads=max_reads,
+        window=qc_window,
+        max_mismatches=qc_mismatches,
+        error_rate=qc_error_rate,
+        anchor_tolerance=qc_anchor_tolerance,
+    )
+    gene_report = check_16s_reads(
+        primary,
+        max_reads=min(max_reads, 1000),
+        window=qc_window,
+        max_mismatches=qc_mismatches,
+        error_rate=qc_error_rate,
+        anchor_tolerance=qc_anchor_tolerance,
+    )
     stats = read_stats(primary, max_reads=max_reads)
     signature = identity.signature_report(primary, max_reads=min(max_reads, 1000))
     call = identity.identity_call(
@@ -194,11 +212,20 @@ def run_pipeline(
     force: bool = False,
     method: str = "auto",
     thresholds: gate_module.Thresholds | None = None,
+    qc_window: int = 100,
+    qc_mismatches: int = 2,
+    qc_error_rate: float = 0.10,
+    qc_anchor_tolerance: int = 5,
+    lead_trim: bool | None = None,
+    merge_min_overlap: int = 10,
+    merge_mismatches: int = 10,
+    merge_error_rate: float = 0.10,
     engine: str | None = None,
     taxonomy_ref: str | Path | None = None,
     table_mode: str = "asv",
     cluster_identity: float = 0.97,
     min_feature_size: int = 8,
+    sintax_cutoff: float = 0.80,
     keep_intermediates: bool = False,
     threads: int = 2,
     engine_runner: Runner | None = None,
@@ -230,7 +257,9 @@ def run_pipeline(
         trim_validation: trim_module.TrimValidation | None = None
         if do_trim and (force or not trimmed_path.exists()):
             (out_dir / TRIM_DIR).mkdir(parents=True, exist_ok=True)
-            trim_stats = trim_module.trim_file(files.files[0], trimmed_path, max_reads=max_reads)
+            trim_stats = trim_module.trim_file(
+                files.files[0], trimmed_path, allow_leader=lead_trim, max_reads=max_reads
+            )
             trim_validation = trim_module.validate_trimming(
                 files.files[0], trimmed_path, max_reads=max_reads
             )
@@ -240,7 +269,9 @@ def run_pipeline(
         if do_merge and len(files.files) >= 2 and (force or not merged_path.exists()):
             (out_dir / MERGED_DIR).mkdir(parents=True, exist_ok=True)
             merge_stats = merge_module.merge_file(
-                files.files[0], files.files[1], merged_path, max_reads=max_reads
+                files.files[0], files.files[1], merged_path,
+                min_overlap=merge_min_overlap, max_mismatches=merge_mismatches,
+                error_rate=merge_error_rate, max_reads=max_reads,
             )
 
         if force or not report_path.exists():
@@ -249,6 +280,10 @@ def run_pipeline(
                 max_reads=max_reads,
                 method=method,
                 thresholds=limits,
+                qc_window=qc_window,
+                qc_mismatches=qc_mismatches,
+                qc_error_rate=qc_error_rate,
+                qc_anchor_tolerance=qc_anchor_tolerance,
                 trimmed_path=trimmed_path if trim_stats else None,
                 trim_stats=trim_stats,
                 trim_validation=trim_validation,
@@ -309,6 +344,7 @@ def run_pipeline(
             mode=table_mode,
             identity=cluster_identity,
             min_feature_size=min_feature_size,
+            sintax_cutoff=sintax_cutoff,
             keep_intermediates=keep_intermediates,
             force=force,
             runner=engine_runner,

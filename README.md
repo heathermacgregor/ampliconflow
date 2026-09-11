@@ -4,13 +4,15 @@ End-to-end amplicon processing with a built-in study discovery layer.
 16S-first, extensible to other markers later.
 
 - `ampflow find` - search ENA/SRA for studies matching a filter, confirm with QC checkers
-- `ampflow run <dir> --out <dir>` - local end to end: discover, QC, gate, trim, manifest
+- `ampflow run <dir> --out <dir>` - local end to end: discover, QC, gate, trim, and (with
+  `--engine`) the ASV/OTU table. Reads from a directory, `--reads DIR`, or `--samplesheet FILE`
 - `ampflow status <run-dir>` - what a run directory contains, from its manifest
 - `ampflow qc <fastq...>` - QC report per file: primers, 16S identity, reads, gate
 - `ampflow trim <src> <dst>` - trim primers, adapters and detected barcode leaders, then validate
 - `ampflow publish <h5ad> --dataset-id X --out DIR` - convert an h5ad to the web release layout
 - `ampflow refs update|info` - probeBase primer snapshot
 - `ampflow analyze` - optional downstream diversity and ordination
+- `ampflow config show|presets|suggest` - resolved settings, presets, machine suggestion
 
 Status: P0-P1 done. The QC checkers, layout classification, trimming, merging and the
 local end-to-end path (discover -> qc -> trim -> merge -> manifest) work today, and
@@ -19,6 +21,15 @@ engines and the ASV/OTU table), P1.6 (QC completion), P1.7 (metadata completion)
 `find`, SRA ingest, enrichment and downstream are not built. See [DESIGN.md](DESIGN.md) for the architecture and
 milestones, [docs/qc-controls.md](docs/qc-controls.md) for the controls behind the QC
 thresholds, and [docs/metadata-plan.md](docs/metadata-plan.md) for the metadata workstream.
+
+## Configuration and presets
+
+Everything has a flag, and three layers sit under the flags: built-in defaults, a named
+preset (`auto` reads the machine and picks one; the default), and a TOML config file
+(`~/.config/ampliconflow/config.toml`, or `--config`). Environment variables and then CLI
+flags override. `ampflow config show` prints the resolved values; `ampflow config suggest`
+explains the machine-aware default. Options that would quietly degrade the output raise a
+warning (`--strict` refuses, `--no-warnings` silences). See [docs/config-plan.md](docs/config-plan.md).
 
 ## What the QC layer measures
 

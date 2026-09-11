@@ -115,6 +115,7 @@ def run_feature_stages(
     mode: str = "asv",
     identity: float = 0.97,
     min_feature_size: int = 8,
+    sintax_cutoff: float = 0.80,
     keep_intermediates: bool = False,
     force: bool = False,
     runner: engines.Runner | None = None,
@@ -185,7 +186,7 @@ def run_feature_stages(
     if reference is not None:
         if force or not tax_path.exists():
             taxonomy_dir.mkdir(parents=True, exist_ok=True)
-            backend.taxonomy(features_path, Path(reference), tax_path)
+            backend.taxonomy(features_path, Path(reference), tax_path, cutoff=sintax_cutoff)
         taxonomy = table.parse_sintax(tax_path)
         run.stages.append("taxonomy")
 

@@ -18,16 +18,27 @@ and intermediates without confusing discovery.
 
 from __future__ import annotations
 
+import csv
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import dnaio
 
+from ..errors import SourceError
 from ..models import DataSource, LibraryLayout, Run, Sample, Study
 
 DEFAULT_PATTERN = "*.fastq*"
 DEFAULT_READ_CAP = 1_000
+SAMPLESHEET_SUFFIXES = (".tsv", ".csv")
+
+# Accepted header spellings, so a hand-written sheet does not need our exact names.
+_COLUMN_ALIASES: dict[str, set[str]] = {
+    "sample": {"sample", "sample_id", "sample_accession", "sample-name", "sampleid", "name"},
+    "r1": {"r1", "read1", "read_1", "forward", "fwd", "file1", "fastq_1"},
+    "r2": {"r2", "read2", "read_2", "reverse", "rev", "file2", "fastq_2"},
+    "study": {"study", "study_accession", "study_id", "project"},
+}
 
 SEQUENCE_SUFFIXES = (
     ".fastq.gz",
@@ -118,14 +129,112 @@ def _count_reads(path: Path, cap: int) -> tuple[int | None, bool]:
     return count, False
 
 
+def _delimiter(path: Path) -> str:
+    return "\t" if path.suffix.lower() == ".tsv" else ","
+
+
+def _cell(row: list[str], columns: dict[str, int | None], key: str) -> str:
+    index = columns.get(key)
+    return row[index].strip() if index is not None and index < len(row) else ""
+
+
+def _column_index(header: list[str], wanted: set[str]) -> int | None:
+    lowered = {name.strip().lower(): index for index, name in enumerate(header)}
+    for alias in wanted:
+        if alias in lowered:
+            return lowered[alias]
+    return None
+
+
+def read_samplesheet(path: str | Path, *, read_cap: int = DEFAULT_READ_CAP) -> LocalBundle:
+    """A TSV/CSV samplesheet as a bundle: one row is one sample with one or two reads.
+
+    Headers are matched loosely (sample/sample_id, r1/read1, r2/read2, study), paths are
+    resolved relative to the sheet, and a missing file or column is an error naming the
+    line, so the failure is actionable rather than a later crash.
+    """
+    sheet = Path(path)
+    if not sheet.exists():
+        raise FileNotFoundError(f"no such samplesheet: {sheet}")
+    with sheet.open(encoding="utf-8", newline="") as handle:
+        reader = csv.reader(handle, delimiter=_delimiter(sheet))
+        try:
+            header = next(reader)
+        except StopIteration as error:
+            raise SourceError(f"{sheet} is empty") from error
+        columns = {key: _column_index(header, aliases) for key, aliases in _COLUMN_ALIASES.items()}
+        missing = [key for key in ("sample", "r1") if columns[key] is None]
+        if missing:
+            raise SourceError(
+                f"{sheet}: missing column(s) {', '.join(missing)}; recognised headers include "
+                "sample/sample_id, r1/read1, r2/read2, study"
+            )
+        rows = [
+            (line, row)
+            for line, row in enumerate(reader, start=2)
+            if any(cell.strip() for cell in row)
+        ]
+
+    directory = sheet.parent
+    samples: list[Sample] = []
+    runs: list[Run] = []
+    files: dict[str, tuple[Path, ...]] = {}
+    capped: set[str] = set()
+    study_accession = sheet.stem
+
+    for line, row in rows:
+        accession = _cell(row, columns, "sample")
+        if not accession:
+            raise SourceError(f"{sheet}: line {line} has no sample id")
+        mates = [
+            (directory / _cell(row, columns, key)).resolve()
+            for key in ("r1", "r2")
+            if _cell(row, columns, key)
+        ]
+        for mate in mates:
+            if not mate.is_file():
+                raise SourceError(f"{sheet}: line {line} points at a missing file: {mate}")
+        layout = LibraryLayout.PAIRED if len(mates) > 1 else LibraryLayout.SINGLE
+        count, hit_cap = _count_reads(mates[0], read_cap)
+        if hit_cap:
+            capped.add(accession)
+        if _cell(row, columns, "study"):
+            study_accession = _cell(row, columns, "study")
+        samples.append(Sample(accession=accession, study_accession=study_accession))
+        runs.append(
+            Run(
+                accession=accession,
+                sample_accession=accession,
+                layout=layout,
+                read_count=count,
+                urls=[str(mate) for mate in mates],
+            )
+        )
+        files[accession] = tuple(mates)
+
+    if not samples:
+        raise SourceError(f"{sheet}: no samples found")
+    study = Study(
+        accession=study_accession,
+        source=DataSource.LOCAL,
+        title=f"local reads from {sheet.name}",
+        sample_count=len(samples),
+    )
+    return LocalBundle(
+        study=study, samples=tuple(samples), runs=tuple(runs), files=files, capped=frozenset(capped)
+    )
+
+
 def discover(
     path: str | Path,
     *,
     pattern: str = DEFAULT_PATTERN,
     read_cap: int = DEFAULT_READ_CAP,
 ) -> LocalBundle:
-    """Find runs under a directory, without inventing metadata."""
+    """Find runs under a directory, or read a samplesheet when given a file."""
     root = Path(path)
+    if root.is_file() and root.suffix.lower() in SAMPLESHEET_SUFFIXES:
+        return read_samplesheet(root, read_cap=read_cap)
     if not root.exists():
         raise FileNotFoundError(f"no such directory: {root}")
     directory = root if root.is_dir() else root.parent

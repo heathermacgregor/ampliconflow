@@ -242,3 +242,44 @@ def test_cli_engine_without_the_binary_is_a_clean_error(tmp_path: Path) -> None:
     assert result.exit_code != 0
     assert "vsearch" in result.output
     assert "Traceback" not in result.output
+
+
+def test_run_warns_about_poor_options_but_still_runs(tmp_path: Path) -> None:
+    source = build_input(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(
+        main,
+        ["run", str(source), "--out", str(tmp_path / "o"), "--max-reads", "100", "--no-trim"],
+    )
+    assert result.exit_code == 0, result.output
+    assert "TR001" in result.output  # trim disabled
+    assert "QC001" in result.output  # too few reads sampled
+
+
+def test_run_strict_refuses_on_warnings(tmp_path: Path) -> None:
+    source = build_input(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(
+        main,
+        [
+            "run", str(source), "--out", str(tmp_path / "o"),
+            "--max-reads", "100", "--no-trim", "--strict",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "refusing under --strict" in result.output
+
+
+def test_run_from_a_samplesheet(tmp_path: Path) -> None:
+    reads = tmp_path / "reads"
+    reads.mkdir()
+    shutil.copy(MOCK, reads / "a.fastq.gz")
+    sheet = tmp_path / "samples.tsv"
+    sheet.write_text("sample\tr1\tstudy\nSRR9\treads/a.fastq.gz\tPRJNA999999\n")
+    runner = CliRunner()
+    result = runner.invoke(
+        main,
+        ["run", "--samplesheet", str(sheet), "--out", str(tmp_path / "o"), "--max-reads", "200"],
+    )
+    assert result.exit_code == 0, result.output
+    assert "SRR9" in result.output

@@ -5,7 +5,7 @@ import tempfile
 from click.testing import CliRunner
 
 from ampliconflow.cli import main
-from ampliconflow.config import Config
+from ampliconflow.config import Config, resolve_config
 
 
 def test_tmp_path_defaults_under_system_temp():
@@ -47,3 +47,50 @@ def test_config_show_defaults_to_system_temp():
     assert result.exit_code == 0
     assert "ampliconflow" in result.output
     assert "root:" in result.output
+
+
+def test_config_file_sets_settings_and_preset(tmp_path):
+    config_file = tmp_path / "config.toml"
+    config_file.write_text('[settings]\nmax_reads = 750\nthreads = 3\n')
+    cfg = resolve_config(config_path=config_file, env={})
+    assert cfg.settings.max_reads == 750
+    assert cfg.settings.threads == 3
+    assert cfg.config_path == config_file
+
+
+def test_environment_overrides_the_config_file(tmp_path):
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("[settings]\nmax_reads = 750\n")
+    cfg = resolve_config(config_path=config_file, env={"AMPLICONFLOW_MAX_READS": "123"})
+    assert cfg.settings.max_reads == 123
+
+
+def test_file_beats_preset_but_preset_survives(tmp_path):
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("[settings]\nmax_reads = 900\n")
+    cfg = resolve_config(config_path=config_file, preset="fast", env={})
+    assert cfg.preset == "fast"
+    assert cfg.settings.max_reads == 900  # file wins over the preset
+    assert cfg.settings.min_feature_size == 20  # preset value still applies
+
+
+def test_absent_config_file_is_reported_as_none(tmp_path):
+    cfg = resolve_config(config_path=tmp_path / "nope.toml", env={})
+    assert cfg.config_path is None
+
+
+def test_cli_lists_presets_and_suggests():
+    runner = CliRunner()
+    listed = runner.invoke(main, ["config", "presets"])
+    assert listed.exit_code == 0
+    assert "balanced" in listed.output and "auto" in listed.output
+    suggested = runner.invoke(main, ["config", "suggest"])
+    assert suggested.exit_code == 0
+    assert "suggested preset:" in suggested.output
+
+
+def test_preset_flag_reaches_show():
+    result = CliRunner().invoke(main, ["--preset", "fast", "config", "show"])
+    assert result.exit_code == 0
+    assert "preset: fast" in result.output
+    assert "min_feature_size: 20" in result.output
