@@ -2,6 +2,11 @@
 
 10 studies.
 
+Scope: these rates describe the 10 studies sampled here (and samples capped at 200 rows
+per study), not the ENA schema. A column at 0% means it was not filled in this sample; it
+does not mean ENA never populates it. Read the table as "what this sample carries", not
+as a verdict on a column.
+
 ## `read_run`: 195 available columns
 
 rows per study: PRJNA851447 88, PRJEB2206 17, PRJEB21351 69, PRJDB37667 40, PRJDB14400 5, PRJNA702201 200, PRJDB1919 18, PRJEB55296 200, PRJDB42977 36, PRJNA715505 200

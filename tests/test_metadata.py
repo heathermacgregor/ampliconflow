@@ -169,3 +169,14 @@ def test_map_archive_fields_covers_survey_partials() -> None:
     assert mapped["altitude_m"] == "1200"
     # first non-null environment synonym wins
     assert mapped["environment"] == "terrestrial"
+
+
+def test_measurement_fields_are_carried_when_present() -> None:
+    """A 0% survey row means 'absent from the sampled studies', not 'never in ENA'."""
+    mapped = metadata.map_archive_fields(
+        {"ph": "6.4", "temperature": "12", "salinity": "0.1", "elevation": "240"}
+    )
+    assert mapped["ph"] == "6.4"
+    assert mapped["temperature"] == "12"
+    assert mapped["salinity"] == "0.1"
+    assert mapped["elevation_m"] == "240"

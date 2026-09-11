@@ -100,6 +100,13 @@ COLUMN_MAP: dict[str, str] = {
     "environmental_medium": "environment",
     "broad_scale_environmental_context": "environment",
     "local_environmental_context": "environment",
+    # Measurement fields: not filled in the studies the column survey sampled, but they
+    # are ordinary ENA columns, so carry them when present. A 0% survey row means "not in
+    # this sample", never "never populated in ENA".
+    "ph": "ph",
+    "temperature": "temperature",
+    "salinity": "salinity",
+    "elevation": "elevation_m",
 }
 
 
