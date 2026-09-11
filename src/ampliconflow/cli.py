@@ -917,11 +917,13 @@ def refs_taxonomy_status(cfg):
     """Show which references are present under <root>/refs, and their identity."""
     click.echo(f"refs dir: {taxonomy_refs.refs_dir(cfg.root)}")
     for reference in taxonomy_refs.known():
-        path = taxonomy_refs.path_for(reference.name, cfg.root)
-        if path.is_file():
-            found = taxonomy_refs.identity(path)
+        fasta = taxonomy_refs.path_for(reference.name, cfg.root)
+        udb = fasta.with_name(reference.udb_filename)
+        if fasta.is_file():
+            found = taxonomy_refs.identity(udb if udb.is_file() else fasta)
+            kind = "udb" if udb.is_file() else "fasta"
             click.echo(
-                f"  {reference.name:<12} present  {found['size_bytes']} bytes  "
+                f"  {reference.name:<12} present ({kind})  {found['size_bytes']} bytes  "
                 f"sha256 {found['sha256'][:12]}"
             )
         else:
@@ -932,10 +934,13 @@ def refs_taxonomy_status(cfg):
 @click.argument("name", type=click.Choice(list(taxonomy_refs.KNOWN)))
 @click.option("--force", is_flag=True, default=False, help="Rebuild even when present")
 @click.option("--ttl-days", type=int, default=None, help="Rebuild when older than this")
+@click.option("--no-udb", is_flag=True, default=False, help="Skip building the vsearch UDB")
 @click.pass_obj
-def refs_taxonomy_fetch(cfg, name, force, ttl_days):
+def refs_taxonomy_fetch(cfg, name, force, ttl_days, no_udb):
     """Download and assemble a known taxonomy reference under <root>/refs."""
-    found = taxonomy_refs.fetch(name, cfg.root, force=force, ttl_days=ttl_days)
+    found = taxonomy_refs.fetch(
+        name, cfg.root, force=force, ttl_days=ttl_days, build_udb=False if no_udb else None
+    )
     click.echo(f"{name}: {found['path']}")
     click.echo(f"  {found['size_bytes']} bytes  sha256 {found['sha256'][:12]}")
 

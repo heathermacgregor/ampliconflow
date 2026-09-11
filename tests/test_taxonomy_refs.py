@@ -100,3 +100,81 @@ def test_cli_lists_and_reports_status(tmp_path: Path) -> None:
     status = runner.invoke(main, ["--root", str(tmp_path), "refs", "taxonomy", "status"])
     assert status.exit_code == 0, status.output
     assert "missing" in status.output
+
+
+def test_fetch_builds_a_udb_when_a_builder_is_given(tmp_path: Path) -> None:
+    def opener(url: str, dest) -> None:
+        Path(dest).write_bytes(_tar_bytes())
+
+    built: list[tuple[str, str]] = []
+
+    def builder(fasta, udb) -> None:
+        built.append((Path(fasta).name, Path(udb).name))
+        Path(udb).write_bytes(b"udb")
+
+    found = taxonomy.fetch("gsr-v4", tmp_path, opener=opener, builder=builder)
+    udb = tmp_path / "refs" / "gsr-v4.sintax.udb"
+    assert udb.is_file()
+    assert built == [("gsr-v4.sintax.fasta", "gsr-v4.sintax.udb")]
+    assert found["sha256"] == taxonomy.identity(udb)["sha256"]
+    assert taxonomy.resolve("gsr-v4", tmp_path) == udb  # the udb is preferred
+
+
+def test_fetch_can_skip_the_udb(tmp_path: Path) -> None:
+    def opener(url: str, dest) -> None:
+        Path(dest).write_bytes(_tar_bytes())
+
+    taxonomy.fetch("gsr-v4", tmp_path, opener=opener, build_udb=False)
+    assert not (tmp_path / "refs" / "gsr-v4.sintax.udb").exists()
+    assert taxonomy.resolve("gsr-v4", tmp_path).name.endswith(".sintax.fasta")
+
+
+nl = chr(10)
+
+def test_known_includes_silva_and_gtdb() -> None:
+    names = set(taxonomy.KNOWN)
+    assert {"gsr-v4", "silva", "gtdb"} <= names
+    assert taxonomy.KNOWN["silva"].layout == "inline"
+    assert taxonomy.KNOWN["silva"].ranked == "positional"
+    assert taxonomy.KNOWN["gtdb"].ranked == "prefixed"
+
+
+def test_build_inline_sintax_positional(tmp_path: Path) -> None:
+    source = tmp_path / "silva.fasta"
+    source.write_text(
+        nl.join([">AY1 Bacteria;Firmicutes;Bacilli;Orderales;Fam;Genus;Species", "ACGT", ""])
+    )
+    dest = tmp_path / "out.fasta"
+    assert taxonomy.build_inline_sintax_fasta(source, dest, ranked="positional") == 1
+    expected = ">AY1;tax=d:Bacteria,p:Firmicutes,c:Bacilli,o:Orderales,f:Fam,g:Genus,s:Species"
+    assert dest.read_text() == nl.join([expected, "ACGT", ""])
+
+
+def test_build_inline_sintax_prefixed_strips_the_locus_tag(tmp_path: Path) -> None:
+    source = tmp_path / "gtdb.fasta"
+    source.write_text(
+        nl.join(
+            [
+                ">RS_GCF_1 d__Bacteria;p__Pseudomonadota;g__Hydrogenophaga [locus_tag=NZ_X.1]",
+                "ACGT",
+                "",
+            ]
+        )
+    )
+    dest = tmp_path / "out.fasta"
+    taxonomy.build_inline_sintax_fasta(source, dest, ranked="prefixed")
+    assert dest.read_text() == nl.join(
+        [">RS_GCF_1;tax=d:Bacteria,p:Pseudomonadota,g:Hydrogenophaga", "ACGT", ""]
+    )
+
+
+def test_fetch_inline_reference(tmp_path: Path) -> None:
+    import gzip
+
+    def opener(url: str, dest) -> None:
+        body = nl.join([">AY1 Bacteria;Firmicutes;Bacilli", "ACGT", ""]).encode()
+        Path(dest).write_bytes(gzip.compress(body))
+
+    taxonomy.fetch("silva", tmp_path, opener=opener, build_udb=False)
+    dest = tmp_path / "refs" / "silva-138.2.sintax.fasta"
+    assert ";tax=d:Bacteria,p:Firmicutes,c:Bacilli" in dest.read_text()

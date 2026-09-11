@@ -1,15 +1,20 @@
 """Taxonomy reference data (P1.4): the sintax reference behind the taxonomy stage.
 
 A reference is a sintax-format FASTA (or a vsearch UDB built from one) that says what each
-reference sequence is. It is not bundled: it lives under `<root>/refs/` as one canonical
-copy, because these files are large and licence-bound. `fetch` downloads a known reference
-and assembles the sintax FASTA; `resolve` turns a name or a path into the file to use; and
+reference sequence is. It is not bundled: these files are large and licence-bound, so one
+canonical copy lives under `<root>/refs/`. `fetch` downloads a known reference and
+assembles the sintax FASTA; `resolve` turns a name or a path into the file to use; and
 `identity` records what a reference is (size and sha256, cached in a sidecar) so every
 table can name the reference it was built against.
+
+Two source layouts are handled: GSR ships a tar archive with `_seqs.fasta` and `_taxa.txt`
+(two files, `k__`/`p__` ranks), while SILVA and GTDB ship one FASTA with the taxonomy in
+the header (SILVA positional ranks, GTDB `d__`/`p__` ranks).
 """
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import tarfile
 import time
@@ -18,54 +23,85 @@ from pathlib import Path
 
 import httpx
 
-from ..errors import ConfigError
+from ..engines import subprocess_runner, which
+from ..errors import ConfigError, EngineError, EngineNotAvailable
 from ..storage import formats
 
 REFS_SUBDIR = "refs"
 CHUNK = 1 << 20
 
-# The QIIME/Greengenes rank letters mapped onto vsearch's sintax ranks (kingdom -> domain).
+# Rank letters, prefixed (`k__`/`d__`) and the positional order SILVA writes.
 _RANK = {"k": "d", "d": "d", "p": "p", "c": "c", "o": "o", "f": "f", "g": "g", "s": "s"}
+_RANK_ORDER = ("d", "p", "c", "o", "f", "g", "s")
 
 
 @dataclass(frozen=True)
 class Reference:
     name: str
     description: str
-    url: str
-    archive_seqs: str
-    archive_taxa: str
-    filename: str
     region: str
+    url: str
+    filename: str
+    udb_filename: str
+    layout: str = "tar"  # "tar" (seqs + taxa archive) or "inline" (taxonomy in headers)
+    ranked: str = "prefixed"  # "prefixed" (d__/k__) or "positional" (SILVA)
+    archive_seqs: str | None = None
+    archive_taxa: str | None = None
 
 
 KNOWN: dict[str, Reference] = {
     "gsr-v4": Reference(
         name="gsr-v4",
         description="GSR-DB 16S V4 region (sintax)",
+        region="V4",
         url="https://manichanh.vhir.org/gsrdb/GSR-DB_V4_cluster-1.tar.gz",
+        filename="gsr-v4.sintax.fasta",
+        udb_filename="gsr-v4.sintax.udb",
+        layout="tar",
         archive_seqs="GSR-DB_V4_cluster-1_seqs.fasta",
         archive_taxa="GSR-DB_V4_cluster-1_taxa.txt",
-        filename="gsr-v4.sintax.fasta",
-        region="V4",
     ),
     "gsr-v3-v4": Reference(
         name="gsr-v3-v4",
         description="GSR-DB 16S V3-V4 region (sintax)",
+        region="V3-V4",
         url="https://manichanh.vhir.org/gsrdb/GSR-DB_V3-V4_cluster-1.tar.gz",
+        filename="gsr-v3-v4.sintax.fasta",
+        udb_filename="gsr-v3-v4.sintax.udb",
+        layout="tar",
         archive_seqs="GSR-DB_V3-V4_cluster-1_seqs.fasta",
         archive_taxa="GSR-DB_V3-V4_cluster-1_taxa.txt",
-        filename="gsr-v3-v4.sintax.fasta",
-        region="V3-V4",
     ),
     "gsr-full": Reference(
         name="gsr-full",
         description="GSR-DB full-length 16S (sintax)",
+        region="full",
         url="https://manichanh.vhir.org/gsrdb/GSR-DB_full-16S.tar.gz",
+        filename="gsr-full.sintax.fasta",
+        udb_filename="gsr-full.sintax.udb",
+        layout="tar",
         archive_seqs="GSR-DB_full-16S_seqs.fasta",
         archive_taxa="GSR-DB_full-16S_taxa.txt",
-        filename="gsr-full.sintax.fasta",
+    ),
+    "silva": Reference(
+        name="silva",
+        description="SILVA 138.2 SSU Ref NR99 (sintax)",
         region="full",
+        url="https://ftp.arb-silva.de/release_138.2/Exports/SILVA_138.2_SSURef_NR99_tax_silva.fasta.gz",
+        filename="silva-138.2.sintax.fasta",
+        udb_filename="silva-138.2.sintax.udb",
+        layout="inline",
+        ranked="positional",
+    ),
+    "gtdb": Reference(
+        name="gtdb",
+        description="GTDB bacterial 16S SSU representatives (sintax)",
+        region="full",
+        url="https://data.gtdb.ecogenomic.org/releases/latest/genomic_files_reps/bac120_ssu_reps.fna.gz",
+        filename="gtdb-bac120-ssu.sintax.fasta",
+        udb_filename="gtdb-bac120-ssu.sintax.udb",
+        layout="inline",
+        ranked="prefixed",
     ),
 }
 
@@ -90,11 +126,13 @@ def resolve(value: str | Path, root: str | Path) -> Path:
     if path.is_file():
         return path
     if str(value) in KNOWN:
-        candidate = path_for(str(value), root)
-        if candidate.is_file():
-            return candidate
+        reference = KNOWN[str(value)]
+        for filename in (reference.udb_filename, reference.filename):
+            candidate = refs_dir(root) / filename
+            if candidate.is_file():
+                return candidate
         raise ConfigError(
-            f"taxonomy reference {value!r} is not present at {candidate}; "
+            f"taxonomy reference {value!r} is not present under {refs_dir(root)}; "
             f"run: ampflow refs taxonomy fetch {value}"
         )
     raise ConfigError(
@@ -141,49 +179,7 @@ def identity(path: str | Path, *, clock=time.time) -> dict | None:
     return payload
 
 
-def build_sintax_fasta(seqs_path: str | Path, taxa_path: str | Path, dest: str | Path) -> int:
-    """Combine a GSR `_seqs.fasta` and `_taxa.txt` into one sintax FASTA. Returns the count.
-
-    The taxonomy is rewritten from `k__Bacteria; p__...` into vsearch's `d:...,p:...`, with
-    the kingdom rank mapped to domain.
-    """
-    taxonomy: dict[str, str] = {}
-    with open(taxa_path, encoding="utf-8") as handle:
-        header = next(handle, "")
-        for line in handle:
-            fields = line.rstrip("\n").split("\t")
-            if len(fields) < 2:
-                continue
-            taxonomy[fields[0].strip()] = fields[1].strip()
-
-    dest = Path(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    written = 0
-    with open(seqs_path, encoding="utf-8") as source, open(dest, "w", encoding="utf-8") as out:
-        current: list[str] = []
-        for line in source:
-            if line.startswith(">"):
-                if current:
-                    _write_record(out, current, taxonomy)
-                    written += 1
-                current = [line[1:].strip()]
-            else:
-                current.append(line.strip())
-        if current:
-            _write_record(out, current, taxonomy)
-            written += 1
-    _ = header
-    return written
-
-
-def _write_record(out, current: list[str], taxonomy: dict[str, str]) -> None:
-    seq_id = current[0].split()[0]
-    sequence = "".join(current[1:])
-    rank = taxonomy.get(seq_id, "")
-    out.write(f">{seq_id};tax={_to_sintax(rank)}\n{sequence}\n")
-
-
-def _to_sintax(rank_string: str) -> str:
+def _to_sintax_prefixed(rank_string: str) -> str:
     parts: list[str] = []
     for piece in rank_string.split(";"):
         piece = piece.strip()
@@ -194,7 +190,97 @@ def _to_sintax(rank_string: str) -> str:
     return ",".join(parts)
 
 
-def _download(url: str, dest: Path, *, timeout: float = 120.0) -> None:
+def _to_sintax_positional(rank_string: str) -> str:
+    pieces = [piece.strip() for piece in rank_string.split(";") if piece.strip()]
+    return ",".join(f"{letter}:{name}" for letter, name in zip(_RANK_ORDER, pieces, strict=False))
+
+
+def build_sintax_fasta(seqs_path: str | Path, taxa_path: str | Path, dest: str | Path) -> int:
+    """Combine a GSR `_seqs.fasta` and `_taxa.txt` into one sintax FASTA. Returns the count."""
+    taxonomy: dict[str, str] = {}
+    with open(taxa_path, encoding="utf-8") as handle:
+        next(handle, "")
+        for line in handle:
+            fields = line.rstrip("\n").split("\t")
+            if len(fields) >= 2:
+                taxonomy[fields[0].strip()] = fields[1].strip()
+
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    with open(seqs_path, encoding="utf-8") as source, open(dest, "w", encoding="utf-8") as out:
+        current: list[str] = []
+        for line in source:
+            if line.startswith(">"):
+                if current:
+                    _write_record(out, current, taxonomy.get(_record_id(current), ""), "prefixed")
+                    written += 1
+                current = [line[1:].strip()]
+            else:
+                current.append(line.strip())
+        if current:
+            _write_record(out, current, taxonomy.get(_record_id(current), ""), "prefixed")
+            written += 1
+    return written
+
+
+def build_inline_sintax_fasta(
+    source: str | Path, dest: str | Path, *, ranked: str = "prefixed", gzipped: bool = False
+) -> int:
+    """Rewrite a FASTA whose taxonomy is in the header into a sintax FASTA. Returns the count."""
+    opener = gzip.open if gzipped else open
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    with opener(source, "rt", encoding="utf-8") as handle, open(dest, "w", encoding="utf-8") as out:
+        seq_id: str | None = None
+        header = ""
+        sequence: list[str] = []
+        for line in handle:
+            if line.startswith(">"):
+                if seq_id is not None:
+                    written += _write_inline(out, seq_id, header, sequence, ranked)
+                header = line[1:].strip()
+                seq_id, _, _ = header.partition(" ")
+                sequence = []
+            elif seq_id is not None:
+                sequence.append(line.strip())
+        if seq_id is not None:
+            written += _write_inline(out, seq_id, header, sequence, ranked)
+    return written
+
+
+def _write_inline(out, seq_id: str, header: str, sequence: list[str], ranked: str) -> int:
+    sintax = _inline_taxonomy(header, ranked)
+    out.write(f">{seq_id};tax={sintax}\n{''.join(sequence)}\n")
+    return 1
+
+
+def _record_id(current: list[str]) -> str:
+    return current[0].split()[0]
+
+
+def _inline_taxonomy(header: str, ranked: str) -> str:
+    _, _, taxonomy = header.partition(" ")
+    taxonomy = taxonomy.strip()
+    if taxonomy.endswith("]") and "[" in taxonomy:  # GTDB appends `[locus_tag=...]`
+        taxonomy = taxonomy[: taxonomy.rindex("[")].strip()
+    if ranked == "positional":
+        return _to_sintax_positional(taxonomy)
+    return _to_sintax_prefixed(taxonomy)
+
+
+def _write_record(out, current: list[str], rank_string: str, ranked: str) -> None:
+    seq_id = _record_id(current)
+    sequence = "".join(current[1:])
+    if ranked == "positional":
+        sintax = _to_sintax_positional(rank_string)
+    else:
+        sintax = _to_sintax_prefixed(rank_string)
+    out.write(f">{seq_id};tax={sintax}\n{sequence}\n")
+
+
+def _download(url: str, dest: Path, *, timeout: float = 300.0) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     with httpx.Client(follow_redirects=True, timeout=timeout) as client:
         with client.stream("GET", url) as response:
@@ -204,19 +290,31 @@ def _download(url: str, dest: Path, *, timeout: float = 120.0) -> None:
                     handle.write(chunk)
 
 
+def build_udb_file(fasta: str | Path, dest: str | Path, *, runner=None) -> None:
+    """Build a vsearch UDB from a sintax FASTA (a faster database for `--sintax`)."""
+    argv = ["vsearch", "--makeudb_sintax", str(fasta), "--output", str(dest)]
+    code, out, err = (runner or subprocess_runner)(argv)
+    if code != 0:
+        raise EngineError(f"vsearch --makeudb_sintax failed ({code}): {(err or out).strip()[:200]}")
+
+
 def fetch(
     name: str,
     root: str | Path,
     *,
     force: bool = False,
     ttl_days: int | None = None,
+    build_udb: bool | None = None,
     opener=None,
+    builder=None,
     clock=time.time,
 ) -> dict | None:
     """Download and assemble a known reference under `<root>/refs`, returning its identity.
 
     Skips work when the reference exists and is fresh; `force` rebuilds, `ttl_days` bounds
-    freshness. `opener` is injectable so tests never touch the network.
+    freshness. `build_udb` defaults to building the UDB when vsearch is present (None),
+    `True` requires it, `False` skips it. `opener`/`builder` are injectable so tests never
+    touch the network or the binary.
     """
     reference = KNOWN.get(name)
     if reference is None:
@@ -230,20 +328,27 @@ def fetch(
     opener = opener or _download
     scratch = dest.parent / f".{name}.download"
     scratch.mkdir(parents=True, exist_ok=True)
-    archive = scratch / "reference.tar.gz"
     try:
-        opener(reference.url, archive)
-        with tarfile.open(archive) as tar:
-            members = {Path(m.name).name: m for m in tar.getmembers()}
-            for wanted in (reference.archive_seqs, reference.archive_taxa):
-                stream = tar.extractfile(members[wanted])
-                if stream is None:  # pragma: no cover - a directory with the right name
-                    raise ConfigError(f"{reference.url} has no file named {wanted}")
-                (scratch / wanted).write_bytes(stream.read())
         built = scratch / reference.filename
-        count = build_sintax_fasta(
-            scratch / reference.archive_seqs, scratch / reference.archive_taxa, built
-        )
+        if reference.layout == "tar":
+            archive = scratch / "reference.tar.gz"
+            opener(reference.url, archive)
+            with tarfile.open(archive) as tar:
+                members = {Path(m.name).name: m for m in tar.getmembers()}
+                for wanted in (reference.archive_seqs, reference.archive_taxa):
+                    stream = tar.extractfile(members[wanted])
+                    if stream is None:  # pragma: no cover - a directory with the right name
+                        raise ConfigError(f"{reference.url} has no file named {wanted}")
+                    (scratch / wanted).write_bytes(stream.read())
+            count = build_sintax_fasta(
+                scratch / reference.archive_seqs, scratch / reference.archive_taxa, built
+            )
+        else:
+            raw = scratch / "reference.fasta.gz"
+            opener(reference.url, raw)
+            count = build_inline_sintax_fasta(
+                raw, built, ranked=reference.ranked, gzipped=True
+            )
         dest.parent.mkdir(parents=True, exist_ok=True)
         built.replace(dest)
     finally:
@@ -251,13 +356,27 @@ def fetch(
 
         shutil.rmtree(scratch, ignore_errors=True)
 
-    current = identity(dest, clock=clock)
+    udb = dest.with_name(reference.udb_filename)
+    if build_udb is not False:
+        if builder is not None:
+            builder(dest, udb)
+        elif which("vsearch") is not None:
+            build_udb_file(dest, udb)
+        elif build_udb:  # explicitly requested, but vsearch is missing
+            raise EngineNotAvailable(
+                "vsearch is needed to build a UDB; install it or pass --no-udb"
+            )
+
+    primary = udb if udb.is_file() else dest
+    current = identity(primary, clock=clock)
     formats.write_json(
         dest.with_name(dest.name + ".provenance.json"),
         {
             **current,
             "source_url": reference.url,
             "sequences": count,
+            "sintax_fasta": str(dest),
+            "udb": str(udb) if udb.is_file() else None,
             "retrieved_at": clock(),
         },
     )
