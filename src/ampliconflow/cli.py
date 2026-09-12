@@ -316,21 +316,26 @@ def run(
             else None
         )
         source_ena = ENASource(cache=response_cache)
-        summary = ingest_study(source_ena, target, Path(out_dir), max_runs=max_runs)
-        click.echo(
-            f"study {summary['study_accession']}: {summary['runs']} run(s), "
-            f"{summary['samples']} sample(s)"
-        )
-        click.echo(f"  run table    {summary['runs_path']}")
-        click.echo(f"  sample table {summary['samples_path']}")
-        click.echo(f"  run bundles  {summary['bundles']} (every level kept raw)")
+        runs = None
+        if looks_like_run(target):
+            run = source_ena.run_by_accession(target)
+            if run is None:
+                raise click.ClickException(f"run {target} not found on ENA")
+            click.echo(f"run {target}: {run.read_count or '?'} reads, {len(run.urls)} file(s)")
+            runs = [run]
+        else:
+            summary = ingest_study(source_ena, target, Path(out_dir), max_runs=max_runs)
+            click.echo(
+                f"study {summary['study_accession']}: {summary['runs']} run(s), "
+                f"{summary['samples']} sample(s)"
+            )
+            click.echo(f"  run table    {summary['runs_path']}")
+            click.echo(f"  sample table {summary['samples_path']}")
+            click.echo(f"  run bundles  {summary['bundles']} (every level kept raw)")
         if not download:
             click.echo("read-level stages (qc, trim, merge) need the FASTQ files; pass --download")
             return
-        if looks_like_run(target):
-            single = source_ena.run_by_accession(target)
-            runs = [single] if single else []
-        else:
+        if runs is None:
             runs = source_ena.fetch_runs(target)
             if max_runs:
                 runs = runs[:max_runs]
