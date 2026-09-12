@@ -429,10 +429,17 @@ class ENASource:
     def _study_rows(
         self, result: str, study_accession: str, fields: tuple[str, ...] | None
     ) -> RawRecord:
-        params = {"result": result, "format": "json", "query": f"study_accession={study_accession}"}
+        # The `search` endpoint, not `filereport`: `filereport` requires an `accession`, and
+        # rejects `result=sample` for a study accession outright.
+        params = {
+            "result": result,
+            "format": "json",
+            "query": f"study_accession={study_accession}",
+            "limit": str(ENA_ROW_LIMIT),
+        }
         if fields:
             params["fields"] = ",".join(fields)
-        text, url = self._get(f"{self.portal_url}/filereport", params)
+        text, url = self._get(f"{self.portal_url}/search", params)
         return self._keep(study_accession, result, json.loads(text), url)
 
     def fetch_study_bundle(
@@ -461,15 +468,8 @@ class ENASource:
 
     def fetch_runs(self, study_accession: str) -> list[Run]:
         """Runs of a study, from raw records kept during discovery."""
-        params = {
-            "result": "read_run",
-            "format": "json",
-            "query": f"study_accession={study_accession}",
-            "fields": ",".join(RUN_FIELDS),
-        }
-        text, url = self._get(f"{self.portal_url}/filereport", params)
-        rows = json.loads(text)
-        self._keep(study_accession, "run", rows, url)
+        record = self._study_rows("read_run", study_accession, RUN_FIELDS)
+        rows = record.payload if isinstance(record.payload, list) else []
         runs: list[Run] = []
         for row in rows:
             accession = row.get("run_accession")
@@ -492,14 +492,8 @@ class ENASource:
         return None
 
     def fetch_samples(self, study_accession: str) -> list[Sample]:
-        params = {
-            "result": "sample",
-            "format": "json",
-            "query": f"study_accession={study_accession}",
-        }
-        text, url = self._get(f"{self.portal_url}/filereport", params)
-        rows = json.loads(text)
-        self._keep(study_accession, "sample", rows, url)
+        record = self._study_rows("sample", study_accession, None)
+        rows = record.payload if isinstance(record.payload, list) else []
         samples: list[Sample] = []
         for row in rows:
             accession = row.get("sample_accession")

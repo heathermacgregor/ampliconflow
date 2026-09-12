@@ -31,6 +31,8 @@ RUN_ROW = {
 def handler(request: httpx.Request) -> httpx.Response:
     path = request.url.path
     params = dict(request.url.params)
+    if path.endswith("/search"):
+        return httpx.Response(200, json=[RUN_ROW])
     if path.endswith("/filereport"):
         if params.get("result") == "read_run":
             return httpx.Response(200, json=[RUN_ROW])
@@ -84,6 +86,22 @@ def test_fetch_runs_parses_thin_models(tmp_path: Path) -> None:
     assert runs[0].layout.value == "paired"
     assert runs[0].read_count == 1000
     assert runs[0].urls[0] == "https://ftp.example/ERR1_1.fastq.gz"
+
+
+@respx.mock
+def test_study_rows_use_the_search_endpoint(tmp_path: Path) -> None:
+    """Study-scoped rows come from /search: filereport needs `accession` and rejects samples."""
+    route = respx.route(host="www.ebi.ac.uk").mock(
+        return_value=httpx.Response(200, json=[RUN_ROW])
+    )
+    runs = ENASource(store=tmp_path / "raw").fetch_runs("PRJEB1")
+
+    assert runs[0].accession == "ERR1"
+    call = route.calls[0].request
+    assert call.url.path.endswith("/search")
+    assert call.url.params["query"] == "study_accession=PRJEB1"
+    assert call.url.params["result"] == "read_run"
+    assert "accession" not in call.url.params
 
 
 SAMPLE_XML = """<?xml version="1.0" encoding="UTF-8"?>

@@ -48,7 +48,7 @@ SAMPLE_ROWS = [
 
 def handler(request: httpx.Request) -> httpx.Response:
     params = dict(request.url.params)
-    if request.url.path.endswith("/filereport"):
+    if request.url.path.endswith(("/search", "/filereport")):
         result = params.get("result")
         query = params.get("query", "")
         if result == "study":
@@ -94,7 +94,18 @@ def test_cli_run_source_ena_ingests_a_study(tmp_path: Path) -> None:
 
     result = runner.invoke(
         main,
-        ["run", "PRJEB1", "--source", "ena", "--out", str(tmp_path / "out"), "--max-runs", "1"],
+        [
+            "--root",
+            str(tmp_path),
+            "run",
+            "PRJEB1",
+            "--source",
+            "ena",
+            "--out",
+            str(tmp_path / "out"),
+            "--max-runs",
+            "1",
+        ],
     )
 
     assert result.exit_code == 0, result.output

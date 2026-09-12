@@ -56,12 +56,21 @@ class MetadataCache:
         return entry.get("body")
 
     def put(self, key: str, body: str, *, url: str | None = None) -> Path:
-        """Store a body atomically (tem pfile then rename)."""
+        """Store a body atomically (temp file then rename).
+
+        An empty body is not stored: a blank entry would outlive the request and make every
+        later read of that URL fail on the blank, so a miss is the better state.
+        """
         self.directory.mkdir(parents=True, exist_ok=True)
         path = self._path(key)
+        if not body:
+            return path
         temp = path.with_name(path.name + ".tmp")
         with gzip.open(temp, "wt", encoding="utf-8") as handle:
             json.dump({"url": url, "fetched_at": self._clock(), "body": body}, handle)
+        if not body:
+            path.unlink(missing_ok=True)
+            return path
         os.replace(temp, path)
         return path
 
