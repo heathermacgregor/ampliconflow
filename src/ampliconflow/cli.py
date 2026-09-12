@@ -14,6 +14,21 @@ from .errors import AmpliconflowError
 from .refs import taxonomy as taxonomy_refs
 
 
+def _table_reads(value: str) -> int | None:
+    """`--table-reads`: "full"/"all" writes every read; otherwise the integer cap.
+
+    The QC sampling cap and the table depth are separate on purpose: truncating the table
+    is a head slice, not a subsample.
+    """
+    text = (value or "full").strip().lower()
+    if text in ("full", "all", "none", ""):
+        return None
+    try:
+        return int(text)
+    except ValueError as error:
+        raise click.BadParameter(f"expected 'full' or an integer, got {value!r}") from error
+
+
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(__version__, prog_name="ampflow")
 @click.option("--root", type=click.Path(path_type=str), default=None, help="State root directory")
@@ -175,7 +190,14 @@ def find(
     "--source", type=click.Choice(["local", "ena", "sra"]), default="local", show_default=True
 )
 @click.option(
-    "--max-reads", type=int, default=2000, show_default=True, help="Reads sampled per run"
+    "--max-reads", type=int, default=2000, show_default=True, help="Reads sampled per run (QC)"
+)
+@click.option(
+    "--table-reads",
+    "table_reads",
+    default="full",
+    show_default=True,
+    help="Reads written for the feature table: 'full' (every read) or an integer cap",
 )
 @click.option("--max-runs", type=int, default=None, help="Cap the runs ingested from a study (ENA)")
 @click.option(
@@ -278,6 +300,7 @@ def run(
     out_dir,
     source,
     max_reads,
+    table_reads,
     max_runs,
     download,
     trim,
@@ -368,6 +391,7 @@ def run(
             "sintax_cutoff": eff("sintax_cutoff", sintax_cutoff, base.sintax_cutoff),
             "table_format": eff("table_format", table_format, base.table_format),
             "feature_reads": eff("feature_reads", feature_reads, base.feature_reads),
+            "table_max_reads": eff("table_reads", _table_reads(table_reads), base.table_max_reads),
             "keep_intermediates": eff(
                 "keep_intermediates", keep_intermediates, base.keep_intermediates
             ),
@@ -478,6 +502,7 @@ def run(
             sintax_cutoff=settings.sintax_cutoff,
             table_format=settings.table_format,
             feature_reads_mode=settings.feature_reads,
+            table_max_reads=settings.table_max_reads,
             keep_intermediates=settings.keep_intermediates,
             jobs=settings.jobs,
             threads=settings.threads,
@@ -878,7 +903,11 @@ def trim(cfg, source, destination, allow_leader, max_reads):
     from .qc import trim as trim_module
 
     stats = trim_module.trim_file(
-        source, destination, allow_leader=allow_leader, max_reads=max_reads
+        source,
+        destination,
+        allow_leader=allow_leader,
+        max_reads=max_reads,
+        write_max_reads=max_reads,
     )
     click.echo(
         f"{stats.reads} reads: {stats.trimmed} trimmed, {stats.unchanged} unchanged, "
@@ -930,7 +959,7 @@ def merge(cfg, r1, r2, destination, min_overlap, mismatches, error_rate, max_rea
         min_overlap=min_overlap,
         max_mismatches=mismatches,
         error_rate=error_rate,
-        max_reads=max_reads,
+        write_max_reads=max_reads,
     )
     click.echo(
         f"{stats.pairs} pairs: {stats.merged} merged, {stats.unmerged} unmerged "
@@ -1015,6 +1044,90 @@ def validate_release_cmd(release_dir):
     if problems:
         raise click.ClickException(f"{len(problems)} contract problem(s) in {release_dir}")
     click.echo(f"{release_dir}: contract ok")
+
+
+@main.group()
+def batch():
+    """Batch a study list (one Slurm array task per study)."""
+
+
+@batch.command("emit")
+@click.argument("studies", type=click.Path(exists=True, dir_okay=False, path_type=str))
+@click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))
+@click.option("--runs-root", default=None, type=click.Path(path_type=str))
+@click.option("--releases-root", default=None, type=click.Path(path_type=str))
+@click.option("--site", "site_dir", default=None, type=click.Path(path_type=str))
+@click.option("--partition", default=None)
+@click.option("--module", default=None, help="module load line for the cluster, if any")
+@click.option("--ampflow", default="ampflow", show_default=True)
+@click.option(
+    "--activate",
+    default=None,
+    help="Conda prefix whose ampliconflow env the worker activates (e.g. ~/miniconda3)",
+)
+@click.option("--engine", default="vsearch", show_default=True)
+@click.option("--threads", type=int, default=4, show_default=True)
+@click.option("--jobs", type=int, default=4, show_default=True, help="Runs per task")
+@click.option("--concurrency", type=int, default=None, help="Array concurrency (%%N)")
+@click.option("--time", "walltime", default="24:00:00", show_default=True)
+@click.option("--run-flags", default="", help="Extra flags for `ampflow run`")
+@click.option("--table-reads", "table_reads", default="full", show_default=True)
+@click.option("--taxonomy-ref", default=None)
+@click.pass_obj
+def batch_emit(
+    cfg,
+    studies,
+    out_dir,
+    runs_root,
+    releases_root,
+    site_dir,
+    partition,
+    module,
+    ampflow,
+    activate,
+    engine,
+    threads,
+    jobs,
+    concurrency,
+    walltime,
+    run_flags,
+    table_reads,
+    taxonomy_ref,
+):
+    """Write studies.txt, worker.sh and submit.sh for a study list."""
+    from .batch import emit, read_studies
+
+    accessions = read_studies(studies)
+    run_flags = " ".join(
+        part
+        for part in (
+            run_flags,
+            f"--table-reads {table_reads}",
+            f"--taxonomy-ref {taxonomy_ref}" if taxonomy_ref else "",
+        )
+        if part
+    )
+    paths = emit(
+        accessions,
+        out_dir,
+        runs_root=runs_root or cfg.path("runs"),
+        releases_root=releases_root or cfg.path("releases"),
+        site_dir=site_dir,
+        partition=partition,
+        module=module,
+        ampflow=ampflow,
+        activate=activate,
+        engine=engine,
+        run_flags=run_flags,
+        threads=threads,
+        jobs=jobs,
+        concurrency=concurrency,
+        walltime=walltime,
+    )
+    click.echo(f"{len(accessions)} study(ies); array 0-{len(accessions) - 1}")
+    for name, path in paths.items():
+        click.echo(f"  {name:<8} {path}")
+    click.echo(f"submit with: sbatch {paths['submit']}")
 
 
 @main.command("import-h5ad")

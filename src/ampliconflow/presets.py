@@ -7,6 +7,7 @@ machine and starts from a fitting preset, which is the "suggest a default" behav
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import Any
 
@@ -61,9 +62,37 @@ def names() -> list[str]:
     return [DEFAULT_PRESET, *PRESETS]
 
 
+def _slurm_cpus() -> int | None:
+    """The cores Slurm gave this job, when running under Slurm."""
+    value = os.environ.get("SLURM_CPUS_ON_NODE") or os.environ.get("SLURM_CPUS_PER_TASK")
+    try:
+        return int(value) if value else None
+    except ValueError:
+        return None
+
+
 def resolve(name: str, machine: resources.Machine | None = None) -> Preset:
-    """A preset by name, resolving `auto` against the machine."""
+    """A preset by name, resolving `auto` against the machine.
+
+    Under Slurm the allocation, not the node, is what counts: `auto` sizes threads and
+    parallel runs from `SLURM_CPUS_ON_NODE` so a job never oversubscribes its cpus.
+    """
     if name == DEFAULT_PRESET:
+        cpus = _slurm_cpus()
+        if cpus:
+            machine = resources.detect()
+            chosen = resources.suggest_preset(machine)
+            base = PRESETS[chosen]
+            threads = max(1, min(cpus // 2, resources.MAX_AUTO_THREADS))
+            jobs = max(1, cpus // threads)
+            return Preset(
+                name=DEFAULT_PRESET,
+                description=(
+                    f"auto under Slurm -> {chosen} ({cpus} cpus: {jobs} runs x {threads} threads)"
+                ),
+                quality=base.quality,
+                settings={**base.settings, "threads": threads, "jobs": jobs},
+            )
         machine = machine or resources.detect()
         chosen = resources.suggest_preset(machine)
         base = PRESETS[chosen]

@@ -141,7 +141,7 @@ def test_real_pair_merges_to_the_amplicon_length(tmp_path: Path) -> None:
     merged reads pass the same identity check as the pair (16S, primers present). The
     expected amplicon for V3-V4 is 400 to 500 bp."""
     merged_path = tmp_path / "DRR751721.merged.fastq.gz"
-    stats = merge.merge_file(PAIR_R1, PAIR_R2, merged_path, max_reads=200)
+    stats = merge.merge_file(PAIR_R1, PAIR_R2, merged_path, write_max_reads=200)
 
     assert stats.pairs == 200
     assert stats.merged_rate >= 0.75

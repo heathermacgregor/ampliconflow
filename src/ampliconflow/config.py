@@ -36,9 +36,16 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10 only
 
 
 def _default_tmp_dir() -> Path | None:
-    """Scratch directory from the environment, if set."""
-    value = os.environ.get("AMPLICONFLOW_TMP_DIR")
-    return Path(value) if value else None
+    """Scratch directory from the environment, if set.
+
+    `AMPLICONFLOW_TMP_DIR` wins; then a cluster's node-local scratch (`SLURM_TMPDIR`),
+    which is the right place to write on a compute node.
+    """
+    for name in ("AMPLICONFLOW_TMP_DIR", "SLURM_TMPDIR"):
+        value = os.environ.get(name)
+        if value:
+            return Path(value)
+    return None
 
 
 def default_config_path() -> Path:
@@ -84,6 +91,9 @@ class Settings(BaseModel):
     # table output and machine
     table_format: str = "parquet"
     feature_reads: str = "auto"
+    # Reads written for the feature stages; None uses every read. `max_reads` bounds the QC
+    # sampling only, because truncating the table is a head slice, not a subsample.
+    table_max_reads: int | None = None
     jobs: int = 1
     threads: int = 2
 

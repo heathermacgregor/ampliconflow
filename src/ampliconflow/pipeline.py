@@ -215,6 +215,7 @@ class _RunJob:
     files: RunFiles
     out_dir: Path
     max_reads: int
+    table_max_reads: int | None
     do_trim: bool
     do_merge: bool
     force: bool
@@ -243,7 +244,11 @@ def _process_run(job: _RunJob) -> dict[str, Any]:
     if job.do_trim and (job.force or not trimmed_path.exists()):
         (out_dir / TRIM_DIR).mkdir(parents=True, exist_ok=True)
         trim_stats = trim_module.trim_file(
-            files.files[0], trimmed_path, allow_leader=job.lead_trim, max_reads=job.max_reads
+            files.files[0],
+            trimmed_path,
+            allow_leader=job.lead_trim,
+            max_reads=job.max_reads,
+            write_max_reads=job.table_max_reads,
         )
         trim_validation = trim_module.validate_trimming(
             files.files[0], trimmed_path, max_reads=job.max_reads
@@ -260,7 +265,7 @@ def _process_run(job: _RunJob) -> dict[str, Any]:
             min_overlap=job.merge_min_overlap,
             max_mismatches=job.merge_mismatches,
             error_rate=job.merge_error_rate,
-            max_reads=job.max_reads,
+            write_max_reads=job.table_max_reads,
         )
 
     if job.force or not report_path.exists():
@@ -331,6 +336,7 @@ def run_pipeline(
     out: str | Path,
     *,
     max_reads: int = 2_000,
+    table_max_reads: int | None = None,
     do_trim: bool = True,
     do_merge: bool = True,
     force: bool = False,
@@ -381,6 +387,7 @@ def run_pipeline(
             files=files,
             out_dir=out_dir,
             max_reads=max_reads,
+            table_max_reads=table_max_reads,
             do_trim=do_trim,
             do_merge=do_merge,
             force=force,

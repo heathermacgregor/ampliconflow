@@ -147,8 +147,14 @@ def trim_file(
     *,
     allow_leader: bool | None = None,
     max_reads: int | None = None,
+    write_max_reads: int | None = None,
 ) -> TrimStats:
-    """Trim every read of a FASTQ file into a new file, safely and repeatably."""
+    """Trim reads into a new file, safely and repeatably.
+
+    `max_reads` bounds the sampling checks (the layout report). `write_max_reads` bounds the
+    file written; `None` writes every read, which is what a release table wants. Truncating
+    the written file is a head slice, not a subsample, so the two are kept apart.
+    """
     if allow_leader is None:
         composition = structure.structure_report(source, max_reads=min(max_reads or 1000, 1000))
         allow_leader = bool(
@@ -162,7 +168,7 @@ def trim_file(
 
     with dnaio.open(str(source)) as source_handle, dnaio.open(str(destination), mode="w") as out:
         for record in source_handle:
-            if max_reads is not None and reads >= max_reads:
+            if write_max_reads is not None and reads >= write_max_reads:
                 break
             reads += 1
             result = trim_read(record.sequence, allow_leader=allow_leader)

@@ -149,9 +149,12 @@ def merge_file(
     min_overlap: int = DEFAULT_MIN_OVERLAP,
     max_mismatches: int = DEFAULT_MAX_MISMATCHES,
     error_rate: float = DEFAULT_ERROR_RATE,
-    max_reads: int | None = None,
+    write_max_reads: int | None = None,
 ) -> MergeStats:
-    """Merge a pair of mate files into one, counting what happened."""
+    """Merge a pair of mate files into one, counting what happened.
+
+    `write_max_reads` bounds the output; `None` merges every pair.
+    """
     lengths: list[int] = []
     overlaps: list[int] = []
     pairs = 0
@@ -162,7 +165,7 @@ def merge_file(
         dnaio.open(str(destination), mode="w") as out,
     ):
         for record1, record2 in zip(first, second, strict=False):
-            if max_reads is not None and pairs >= max_reads:
+            if write_max_reads is not None and pairs >= write_max_reads:
                 break
             pairs += 1
             if _mate_key(record1.name) != _mate_key(record2.name):

@@ -1,0 +1,67 @@
+"""Tests for the batch emitter and the release-depth knob."""
+
+import os
+
+import pytest
+
+from ampliconflow.batch import emit, read_studies
+from ampliconflow.presets import resolve
+from ampliconflow.qc import trim
+
+
+def test_read_studies_drops_blanks_and_comments(tmp_path):
+    path = tmp_path / "studies.txt"
+    path.write_text("PRJEB1\n\n# a comment\nPRJEB2  # trailing\n PRJEB3 \n")
+    assert read_studies(path) == ["PRJEB1", "PRJEB2", "PRJEB3"]
+
+    empty = tmp_path / "empty.txt"
+    empty.write_text("# nothing\n\n")
+    with pytest.raises(ValueError):
+        read_studies(empty)
+
+
+def test_emit_writes_a_job_array(tmp_path):
+    paths = emit(
+        ["PRJEB1", "PRJEB2", "PRJEB3"],
+        tmp_path / "batch",
+        runs_root=tmp_path / "runs",
+        releases_root=tmp_path / "releases",
+        site_dir=tmp_path / "site",
+        partition="lr6",
+        concurrency=2,
+        threads=4,
+        jobs=4,
+    )
+    assert set(paths) == {"studies", "worker", "submit"}
+    assert paths["studies"].read_text() == "PRJEB1\nPRJEB2\nPRJEB3\n"
+
+    submit = paths["submit"].read_text()
+    assert "--array=0-2%2" in submit
+    assert "--cpus-per-task=16" in submit
+    assert "--partition=lr6" in submit
+    assert os.access(paths["submit"], os.X_OK)
+
+    worker = paths["worker"].read_text()
+    assert paths["worker"].read_text().count("ampflow run --source ena") == 1
+    assert "ampflow publish" in worker
+    assert f"--site {tmp_path / 'site'}" in worker
+    assert 'mkdir "$LOCK"' in worker
+    assert "already released" in worker
+
+
+def test_slurm_allocation_drives_the_preset(monkeypatch):
+    monkeypatch.setenv("SLURM_CPUS_ON_NODE", "32")
+    preset = resolve("auto")
+    assert preset.settings["threads"] * preset.settings["jobs"] <= 32
+    assert preset.settings["jobs"] > 1
+
+
+def test_trim_table_depth_is_separate_from_sampling(tmp_path):
+    source = tmp_path / "reads.fastq"
+    source.write_text("".join(f"@r{index}\nACGTACGTACGT\n+\nIIIIIIIIIIII\n" for index in range(10)))
+    out = tmp_path / "trimmed.fastq"
+
+    stats = trim.trim_file(source, out, write_max_reads=4)
+
+    assert stats.reads == 4
+    assert out.read_text().count("@") == 4
