@@ -510,16 +510,25 @@ class ENASource:
     def search(self, query, *, limit: int = 5_000) -> SelectionSet:
         """Studies matching a query, from one capped page of ENA `read_run` rows.
 
-        ENA's query language covers `library_strategy` (the base filter for amplicon
-        studies) but not the fuzzy fields, so the rest is applied here. `limit` bounds the
+        ENA's query language covers `library_strategy` (the base filter) and the gene
+        (as a `target_gene` wildcard), which fills the window with tagged runs; the rest of
+        the fuzzy fields are applied here. `limit` bounds the
         rows fetched, so a search scans one window of the archive, not all of it; the rows
         are kept raw like every other response.
         """
+        # The base filter is amplicon runs. When a gene is asked for, push it to ENA too:
+        # `target_gene` is a valid query field and supports a wildcard, so the capped window
+        # is filled with tagged runs instead of whichever amplicon runs come first.
+        conditions = ['library_strategy="AMPLICON"']
+        if query.target_gene:
+            gene = query.target_gene.replace('"', "").strip()
+            if gene:
+                conditions.append(f'target_gene="{gene}*"')
         params = {
             "result": "read_run",
             "format": "json",
             "fields": ",".join(SEARCH_FIELDS),
-            "query": 'library_strategy="AMPLICON"',
+            "query": " AND ".join(conditions),
             "limit": str(limit),
         }
         text, url = self._get(f"{self.portal_url}/search", params)

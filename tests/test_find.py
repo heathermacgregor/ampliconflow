@@ -147,3 +147,14 @@ def test_cli_find_refuses_geography(tmp_path: Path) -> None:
     result = CliRunner().invoke(main, ["--root", str(tmp_path), "find", "--geo", "USA"])
     assert result.exit_code != 0
     assert "not supported yet" in result.output
+
+
+@respx.mock
+def test_search_pushes_the_gene_filter_to_ena(tmp_path: Path) -> None:
+    route = respx.route(host="www.ebi.ac.uk").mock(
+        return_value=httpx.Response(200, json=ROWS)
+    )
+    ENASource(store=RawStore(tmp_path / "raw")).search(Query(target_gene="16S"))
+    query = route.calls[0].request.url.params["query"]
+    assert 'library_strategy="AMPLICON"' in query
+    assert 'target_gene="16S*"' in query
