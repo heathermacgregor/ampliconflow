@@ -5,6 +5,19 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+### Changed
+- `ampflow publish` takes a pipeline run directory, not an h5ad: it reads the run
+  manifest, the feature table under `table/` and (when present) the ingested
+  `metadata/<study>.runs.json` / `.samples.json`, and writes the web release contract
+  v0.1 (studies/samples/runs/features parquet, `tables/<study>.parquet`, gzipped
+  sequences, `summary.json`, `manifest.json`, `checksums.txt`). The count table is keyed
+  by run, so runs of one sample are summed before they reach the sample-level tables.
+  `--dataset-id` now defaults to the study accession; `--description` added.
+
+### Removed
+- `anndata` from the `publish` extra (and from `dev`): the contract forbids h5ad in
+  public releases, so nothing reads one any more.
+
 ## [0.1.0] - 2026-09-11
 
 First tagged version: the pipeline runs a study end to end (find -> metadata -> reads ->

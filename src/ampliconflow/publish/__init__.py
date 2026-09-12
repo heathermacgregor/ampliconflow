@@ -1,4 +1,4 @@
-"""Publish step: convert pipeline outputs into the web release contract."""
+"""Publish step: convert a pipeline run directory into the web release contract."""
 
 from .release import write_release
 

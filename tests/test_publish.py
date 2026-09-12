@@ -1,38 +1,100 @@
-"""Tests for the publish step (h5ad -> release contract layout)."""
+"""Tests for the publish step (pipeline run directory -> release contract layout)."""
 
+import gzip
 import json
 
-import anndata as ad
-import numpy as np
-import pandas as pd
 import pyarrow.parquet as pq
-import scipy.sparse as sp
 
+from ampliconflow.errors import ConfigError
 from ampliconflow.publish import write_release
+from ampliconflow.storage import formats
+
+FEATURES = ["OTU_1", "OTU_2", "OTU_3"]
+SEQUENCES = ["ACGT", "ACGA", "ACGG"]
+TAXONOMY = {
+    "OTU_1": "d:Bacteria,p:Pseudomonadota,g:Escherichia",
+    "OTU_2": "d:Bacteria,p:Bacillota,g:Bacillus",
+    "OTU_3": "d:Bacteria,p:Pseudomonadota,g:Pseudomonas",
+}
 
 
-def _synthetic_h5ad(tmp_path):
-    matrix = sp.csr_matrix(np.array([[5, 0, 3], [0, 7, 0]], dtype=np.int32))
-    obs = pd.DataFrame(index=["SRR1_1", "SRR1_2"])
-    var = pd.DataFrame(
+def _run_dir(tmp_path, *, matrix, runs, samples, study="PRJTEST", verdicts=True):
+    """A synthetic pipeline run directory: manifest, count table and ingest metadata."""
+    run_dir = tmp_path / "run"
+    (run_dir / "table").mkdir(parents=True)
+    (run_dir / "metadata").mkdir()
+    formats.write_table(
+        run_dir / "table" / "counts.parquet",
         {
-            "phylum": ["Pseudomonadota", "Bacillota", "Pseudomonadota"],
-            "genus": ["Escherichia", "Bacillus", "Pseudomonas"],
+            "feature_id": FEATURES,
+            "sequence": SEQUENCES,
+            "taxonomy": [TAXONOMY[fid] for fid in FEATURES],
+            **{run: column for run, column in zip(runs, matrix, strict=True)},
         },
-        index=["OTU_1", "OTU_2", "OTU_3"],
     )
-    path = tmp_path / "input.h5ad"
-    ad.AnnData(X=matrix, obs=obs, var=var).write_h5ad(path)
-    return path
+    manifest = {
+        "study_accession": study,
+        "created_at": "2026-09-12T00:00:00+00:00",
+        "tool_versions": {"ampliconflow": "0.1.0"},
+        "counts": {run: sum(column) for run, column in zip(runs, matrix, strict=True)},
+        "feature_table": {
+            "engine": "vsearch",
+            "mode": "asv",
+            "artifacts": {"counts": "table/counts.parquet"},
+        },
+    }
+    if verdicts:
+        manifest["verdicts"] = {
+            run: {
+                "run_accession": run,
+                "target_gene": "16S",
+                "primers": ["515F", "926R"],
+                "subfragment": "V4-V5",
+                "passed": True,
+            }
+            for run in runs
+        }
+    (run_dir / "manifest.json").write_text(json.dumps(manifest))
+    (run_dir / "metadata" / f"{study}.runs.json").write_text(
+        json.dumps(
+            {
+                run: {
+                    "run_accession": run,
+                    "sample_accession": samples[run],
+                    "instrument_model": "Illumina MiSeq",
+                    "library_layout": "PAIRED",
+                }
+                for run in runs
+            }
+        )
+    )
+    (run_dir / "metadata" / f"{study}.samples.json").write_text(
+        json.dumps(
+            {
+                sample: {
+                    "sample_accession": sample,
+                    "lat": "37.18",
+                    "lon": "-91.17",
+                    "environment_biome": "seawater",
+                    "collection_date": "2019-06",
+                }
+                for sample in set(samples.values())
+            }
+        )
+    )
+    return run_dir
 
 
 def test_write_release_layout_and_counts(tmp_path):
-    h5ad = _synthetic_h5ad(tmp_path)
+    run_dir = _run_dir(
+        tmp_path,
+        matrix=[[5, 0, 3], [0, 7, 0]],
+        runs=["SRR1_1", "SRR1_2"],
+        samples={"SRR1_1": "ERS1", "SRR1_2": "ERS1"},
+    )
     out = tmp_path / "release"
 
-    manifest = write_release(
-        h5ad, out, dataset_id="PRJTEST", title="Test study", citation="Someone 2026"
-    )
+    manifest = write_release(run_dir, out, dataset_id="PRJTEST", title="Test study")
 
     assert manifest["counts"] == {
         "studies": 1,
@@ -41,40 +103,89 @@ def test_write_release_layout_and_counts(tmp_path):
         "features": 3,
         "reads": 15,
     }
+    assert manifest["pipeline_version"] == "0.1.0"
+    assert manifest["created_at"] == "2026-09-12"
     for expected in (
         "manifest.json",
         "summary.json",
         "checksums.txt",
+        "studies.parquet",
         "samples.parquet",
         "runs.parquet",
         "features.parquet",
         "tables/PRJTEST.parquet",
+        "sequences/PRJTEST.fasta.gz",
     ):
         assert (out / expected).exists(), expected
 
-    summary = json.loads((out / "summary.json").read_text())
-    assert summary["top_phylum"][0] == {"name": "Pseudomonadota", "reads": 8}
-    assert summary["top_genus"][0] == {"name": "Bacillus", "reads": 7}
-    assert summary["reads_per_sample"] == {"min": 15, "median": 15, "max": 15}
-
     runs = pq.read_table(out / "runs.parquet").to_pydict()
-    assert runs["sample_accession"] == ["SRR1", "SRR1"]  # mate suffix stripped
+    assert runs["run_accession"] == ["SRR1_1", "SRR1_2"]
+    assert runs["sample_accession"] == ["ERS1", "ERS1"]
     assert runs["read_count"] == [8, 7]
+    assert runs["region"] == ["V4-V5", "V4-V5"]
+    assert runs["primers"] == [["515F", "926R"], ["515F", "926R"]]
 
     samples = pq.read_table(out / "samples.parquet").to_pydict()
-    assert samples["sample_accession"] == ["SRR1"]  # one row per sample, not per run
-    assert samples["geo_source"] == ["none"]
+    assert samples["sample_accession"] == ["ERS1"]
+    assert samples["geo_source"] == ["metadata"]
+    assert samples["latitude"] == [37.18]
+    assert samples["environment_term"] == ["seawater"]
+    assert samples["collection_date"] == ["2019-06"]
+
+    features = pq.read_table(out / "features.parquet").to_pydict()
+    assert features["genus"] == ["Escherichia", "Bacillus", "Pseudomonas"]
+    assert features["phylum"] == ["Pseudomonadota", "Bacillota", "Pseudomonadota"]
+
+    table = pq.read_table(out / "tables" / "PRJTEST.parquet").to_pydict()
+    assert table["sample_index"] == [0, 0, 0]
+    assert table["feature_index"] == [0, 1, 2]
+    assert table["count"] == [5, 7, 3]
+
+    with gzip.open(out / "sequences" / "PRJTEST.fasta.gz", "rt") as handle:
+        fasta = handle.read()
+    assert ">OTU_1\nACGT\n" in fasta
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["reads_per_sample"] == {"min": 15, "median": 15, "max": 15}
+    assert summary["top_phylum"][0] == {"name": "Pseudomonadota", "reads": 8}
+    assert summary["top_genus"][0] == {"name": "Bacillus", "reads": 7}
 
     checksums = (out / "checksums.txt").read_text().strip().splitlines()
     assert len(checksums) == len(manifest["files"])
     assert all(len(line.split("  ")[0]) == 64 for line in checksums)
 
 
+def test_runs_of_one_sample_aggregate(tmp_path):
+    # The count table is keyed by run; the release tables samples, so runs merge.
+    run_dir = _run_dir(
+        tmp_path,
+        matrix=[[5, 0, 3], [0, 7, 0]],
+        runs=["SRR1_1", "SRR1_2"],
+        samples={"SRR1_1": "ERS1", "SRR1_2": "ERS2"},
+    )
+    out = tmp_path / "release"
+    manifest = write_release(run_dir, out)
+
+    assert manifest["counts"]["samples"] == 2
+    samples = pq.read_table(out / "samples.parquet").to_pydict()
+    assert samples["sample_accession"] == ["ERS1", "ERS2"]
+    table = pq.read_table(out / "tables" / "PRJTEST.parquet").to_pydict()
+    counts = {0: 0, 1: 0}
+    for index, value in zip(table["sample_index"], table["count"], strict=True):
+        counts[index] += value
+    assert counts == {0: 8, 1: 7}
+
+
 def test_manifest_carries_provenance_and_license(tmp_path):
-    h5ad = _synthetic_h5ad(tmp_path)
+    run_dir = _run_dir(
+        tmp_path,
+        matrix=[[5, 0, 3], [0, 7, 0]],
+        runs=["SRR1_1", "SRR1_2"],
+        samples={"SRR1_1": "ERS1", "SRR1_2": "ERS1"},
+    )
     out = tmp_path / "release"
     manifest = write_release(
-        h5ad,
+        run_dir,
         out,
         dataset_id="PRJTEST",
         license_id="CC0-1.0",
@@ -85,3 +196,14 @@ def test_manifest_carries_provenance_and_license(tmp_path):
     assert manifest["pipeline_version"] == "9.9.9"
     assert manifest["schema_version"] == "0.1"
     assert manifest["citation"] == "Someone 2026"
+
+
+def test_missing_manifest_is_an_error(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    try:
+        write_release(empty, tmp_path / "release")
+    except ConfigError as error:
+        assert "manifest" in str(error)
+    else:  # pragma: no cover - the call must raise
+        raise AssertionError("expected ConfigError")

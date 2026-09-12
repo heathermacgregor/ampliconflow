@@ -945,22 +945,26 @@ def merge(cfg, r1, r2, destination, min_overlap, mismatches, error_rate, max_rea
 
 
 @main.command()
-@click.argument("h5ad", type=click.Path(exists=True, path_type=str))
-@click.option("--dataset-id", required=True, help="Dataset identifier, e.g. PRJNA851447")
+@click.argument("run_dir", type=click.Path(exists=True, file_okay=False, path_type=str))
+@click.option(
+    "--dataset-id", default=None, help="Dataset identifier (default: the study accession)"
+)
 @click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))
 @click.option("--title", default=None)
+@click.option("--description", default="")
 @click.option("--license", "license_id", default="CC-BY-4.0", show_default=True)
 @click.option("--citation", default="")
 @click.pass_obj
-def publish(cfg, h5ad, dataset_id, out_dir, title, license_id, citation):
-    """Convert an h5ad into the web release layout (contract v0.1)."""
+def publish(cfg, run_dir, dataset_id, out_dir, title, description, license_id, citation):
+    """Convert a pipeline run directory into the web release layout (contract v0.1)."""
     from .publish import write_release
 
     manifest = write_release(
-        Path(h5ad),
+        Path(run_dir),
         Path(out_dir),
         dataset_id=dataset_id,
         title=title,
+        description=description,
         license_id=license_id,
         citation=citation,
     )

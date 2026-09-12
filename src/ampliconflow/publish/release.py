@@ -1,30 +1,39 @@
-"""Publish an h5ad into the release layout consumed by the web portal.
+"""Publish a pipeline run directory into the release layout the web portal consumes.
 
-The layout is defined by ampliconflow-web `docs/DATA-CONTRACT.md` (v0.1).
-This is the pipeline-side half of the contract: tables as parquet+zstd,
-sequences gzipped, small JSON manifests, mandatory checksums.
+The layout is defined by ampliconflow-web `docs/DATA-CONTRACT.md` (v0.1). This is the
+pipeline-side half of the contract: tables as parquet+zstd, sequences gzipped, small JSON
+manifests, mandatory checksums.
 
-Origin: new. Replaces ad-hoc per-study outputs from the legacy tree.
+The input is a run output directory (the `--out` of `ampflow run`): its `manifest.json`,
+the feature table under `table/`, and, when the study was ingested from ENA, the raw run
+and sample tables under `metadata/`. h5ad was the old input; the contract forbids h5ad in
+public releases and the pipeline has not written one for a long time. Nothing here invents
+metadata: a field with no source is left null, and `geo_source` says `none`.
 """
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import re
+import statistics
 from datetime import date
 from pathlib import Path
 from typing import Any
 
-import anndata as ad
-import numpy as np
-import pyarrow as pa
-import pyarrow.parquet as pq
-
 from .. import __version__
+from ..errors import ConfigError
+from ..models import QcVerdict, RunManifest
 from ..storage import formats
+from ..table import FeatureTable, read_count_table, split_taxonomy
 
 RANKS = ("domain", "phylum", "class", "order", "family", "genus", "species")
 MATE_SUFFIX = re.compile(r"_[12]$")
+MANIFEST_NAME = "manifest.json"
+TABLE_DIR = "table"
+METADATA_DIR = "metadata"
+COUNTS_SUFFIXES = (".parquet", ".csv.gz", ".tsv.gz")
+LOCATION_RE = re.compile(r"([0-9.]+)\s*([NS])\s+([0-9.]+)\s*([EW])")
 
 
 def _sha256(path: Path) -> str:
@@ -36,60 +45,132 @@ def _sha256(path: Path) -> str:
 
 
 def _write_parquet(path: Path, columns: dict[str, list[Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    table = pa.table(columns)
-    pq.write_table(table, path, compression="zstd")
+    formats.write_table(path, columns)
 
 
-def _taxonomy_frame(adata: ad.AnnData) -> dict[str, list[Any]]:
-    columns: dict[str, list[Any]] = {"feature_id": [str(x) for x in adata.var_names]}
-    for rank in RANKS:
-        if rank in adata.var.columns:
-            values = [
-                None if str(v).strip().lower() in ("nan", "none", "") else str(v)
-                for v in adata.var[rank]
-            ]
-        else:
-            values = [None] * adata.n_vars
-        columns[rank] = values
-    return columns
+def _text(value: Any) -> str | None:
+    """A field value as text, or None when it is empty or a literal null."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return None if text.lower() in ("", "nan", "none", "na", "null") else text
 
 
-def _top_taxa(adata: ad.AnnData, rank: str, totals: np.ndarray, top: int) -> list[dict[str, Any]]:
-    if rank not in adata.var.columns:
-        return []
-    labels = [str(v) for v in adata.var[rank]]
-    sums: dict[str, float] = {}
-    for label, value in zip(labels, totals, strict=False):
-        if label.strip().lower() in ("nan", "none", ""):
-            continue
-        sums[label] = sums.get(label, 0.0) + float(value)
-    ranked = sorted(sums.items(), key=lambda kv: kv[1], reverse=True)[:top]
-    return [{"name": name, "reads": int(value)} for name, value in ranked]
+def _number(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
-def _nonzero_cells(matrix: Any) -> tuple[list[int], list[int], list[int]]:
-    if hasattr(matrix, "tocoo"):
-        coo = matrix.tocoo()
-        return (
-            [int(v) for v in coo.row],
-            [int(v) for v in coo.col],
-            [int(v) for v in coo.data],
-        )
-    dense = np.asarray(matrix)
-    rows, cols = np.nonzero(dense)
+def _point(row: dict[str, Any]) -> tuple[float | None, float | None]:
+    """Latitude and longitude from a portal row: numeric `lat`/`lon`, else DMS `location`."""
+    lat, lon = _number(row.get("lat")), _number(row.get("lon"))
+    if lat is not None and lon is not None:
+        return lat, lon
+    match = LOCATION_RE.search(str(row.get("location") or ""))
+    if match is None:
+        return None, None
     return (
-        [int(v) for v in rows],
-        [int(v) for v in cols],
-        [int(dense[r, c]) for r, c in zip(rows, cols, strict=False)],
+        float(match.group(1)) * (-1 if match.group(2) == "S" else 1),
+        float(match.group(3)) * (-1 if match.group(4) == "W" else 1),
     )
 
 
+def _environment(row: dict[str, Any]) -> str | None:
+    for key in ("environment_biome", "environmental_medium", "environment_material"):
+        value = _text(row.get(key))
+        if value is not None:
+            return value
+    return None
+
+
+def _counts_path(run_dir: Path, manifest: RunManifest) -> Path:
+    """The count table the run recorded, else the conventional path under `table/`."""
+    feature = manifest.feature_table
+    if feature is not None:
+        recorded = feature.artifacts.get("counts")
+        if recorded:
+            candidate = Path(recorded)
+            if not candidate.is_absolute():
+                candidate = run_dir / candidate
+            if candidate.exists():
+                return candidate
+    for suffix in COUNTS_SUFFIXES:
+        candidate = run_dir / TABLE_DIR / f"counts{suffix}"
+        if candidate.exists():
+            return candidate
+    raise ConfigError(f"no count table under {run_dir / TABLE_DIR}; run the table stage first")
+
+
+def _metadata_rows(run_dir: Path, study: str) -> tuple[dict[str, dict], dict[str, dict]]:
+    """The raw ingest tables the run kept: run and sample accession -> column row."""
+
+    def load(name: str) -> dict[str, dict[str, Any]]:
+        path = run_dir / METADATA_DIR / name
+        return formats.read_json(path) if path.exists() else {}
+
+    return load(f"{study}.runs.json"), load(f"{study}.samples.json")
+
+
+def _aggregate(
+    feature_table: FeatureTable, sample_of: dict[str, str]
+) -> tuple[list[str], list[dict[str, int]]]:
+    """Counts per sample, summed over the runs that carry that sample.
+
+    The pipeline tables runs; the contract tables samples, so runs of one sample merge.
+    """
+    labels = {
+        label: sample_of.get(label, MATE_SUFFIX.sub("", label)) for label in feature_table.samples
+    }
+    samples = sorted(set(labels.values()))
+    index = {sample: position for position, sample in enumerate(samples)}
+    per_sample: list[dict[str, int]] = [{} for _ in samples]
+    for label in feature_table.samples:
+        target = per_sample[index[labels[label]]]
+        for fid, value in feature_table.counts[label].items():
+            target[fid] = target.get(fid, 0) + int(value)
+    return samples, per_sample
+
+
+def _single_value(values: list[str | None]) -> str | None:
+    """The one distinct non-empty value in a list, or None when there is not exactly one."""
+    present = {value for value in values if value}
+    return present.pop() if len(present) == 1 else None
+
+
+def _target_gene(verdict: QcVerdict | None) -> str | None:
+    if verdict is None or verdict.target_gene is None:
+        return None
+    return getattr(verdict.target_gene, "value", None) or str(verdict.target_gene)
+
+
+def _top_taxa(
+    feature_ids: list[str],
+    taxonomy: dict[str, dict[str, str | None]],
+    rank: str,
+    totals: list[int],
+    top: int,
+) -> list[dict[str, Any]]:
+    sums: dict[str, int] = {}
+    for fid, value in zip(feature_ids, totals, strict=True):
+        label = taxonomy[fid][rank]
+        if label:
+            sums[label] = sums.get(label, 0) + int(value)
+    ranked = sorted(sums.items(), key=lambda kv: (-kv[1], kv[0]))[:top]
+    return [{"name": name, "reads": reads} for name, reads in ranked]
+
+
+def _sequence_hash(sequence: str | None) -> str | None:
+    text = (sequence or "").strip()
+    return hashlib.sha256(text.encode("ascii", "replace")).hexdigest() if text else None
+
+
 def write_release(
-    h5ad_path: Path,
+    run_dir: Path,
     out_dir: Path,
     *,
-    dataset_id: str,
+    dataset_id: str | None = None,
     title: str | None = None,
     description: str = "",
     license_id: str = "CC-BY-4.0",
@@ -99,102 +180,183 @@ def write_release(
     pipeline_version: str | None = None,
     top_taxa: int = 20,
 ) -> dict[str, Any]:
-    """Convert one h5ad into the contract layout. Returns the manifest."""
-    h5ad_path = Path(h5ad_path)
+    """Convert one pipeline run directory into the contract layout. Returns the manifest."""
+    run_dir = Path(run_dir)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    adata = ad.read_h5ad(h5ad_path)
 
-    runs = [str(name) for name in adata.obs_names]
-    samples = [MATE_SUFFIX.sub("", run) for run in runs]
-    row_totals = np.asarray(adata.X.sum(axis=1)).ravel()
-    col_totals = np.asarray(adata.X.sum(axis=0)).ravel()
-    rows, cols, counts = _nonzero_cells(adata.X)
+    manifest_path = run_dir / MANIFEST_NAME
+    if not manifest_path.exists():
+        raise ConfigError(f"no run manifest at {manifest_path}")
+    run_manifest = RunManifest.model_validate(formats.read_json(manifest_path))
+    study = dataset_id or run_manifest.study_accession
+    release_title = title or study
 
-    _write_parquet(
-        out / "runs.parquet",
-        {
-            "run_accession": runs,
-            "sample_accession": samples,
-            "instrument_model": [None] * len(runs),
-            "library_layout": [None] * len(runs),
-            "read_count": [int(v) for v in row_totals],
-            "target_gene": ["16S"] * len(runs),
-            "region": [None] * len(runs),
-        },
-    )
-    unique_samples = list(dict.fromkeys(samples))
-    _write_parquet(
-        out / "samples.parquet",
-        {
-            "sample_accession": unique_samples,
-            "study_accession": [dataset_id] * len(unique_samples),
-            "latitude": [None] * len(unique_samples),
-            "longitude": [None] * len(unique_samples),
-            "geo_source": ["none"] * len(unique_samples),
-            "environment_term": [None] * len(unique_samples),
-            "collection_date": [None] * len(unique_samples),
-        },
-    )
+    feature_table = read_count_table(_counts_path(run_dir, run_manifest))
+    run_rows, sample_rows = _metadata_rows(run_dir, run_manifest.study_accession)
 
-    feature_columns = _taxonomy_frame(adata)
-    feature_columns["target_gene"] = ["16S"] * adata.n_vars
-    feature_columns["region"] = [None] * adata.n_vars
+    # The count table is keyed by run accession; the contract wants samples. Resolve each
+    # run through the ingest table, then aggregate, so two runs of one sample merge.
+    sample_of = {run: _text(row.get("sample_accession")) or run for run, row in run_rows.items()}
+    samples, per_sample = _aggregate(feature_table, sample_of)
+
+    feature_ids = [feature.id for feature in feature_table.features]
+    position = {fid: index for index, fid in enumerate(feature_ids)}
+    taxonomy = {fid: split_taxonomy(feature_table.taxonomy.get(fid, "")) for fid in feature_ids}
+
+    totals = [0] * len(feature_ids)
+    sample_totals: list[int] = []
+    for counts in per_sample:
+        sample_totals.append(sum(counts.values()))
+        for fid, value in counts.items():
+            totals[position[fid]] += int(value)
+    reads = sum(sample_totals)
+
+    runs = sorted(feature_table.samples)
+    verdicts = run_manifest.verdicts
+    gene = _single_value([_target_gene(verdicts.get(run)) for run in runs]) or "16S"
+    region = _single_value([verdicts[run].subfragment if run in verdicts else None for run in runs])
+
+    # features.parquet: one row per feature, taxonomy split into ranks.
+    feature_columns: dict[str, list[Any]] = {
+        "feature_id": feature_ids,
+        "sequence_hash": [_sequence_hash(feature.sequence) for feature in feature_table.features],
+    }
+    for rank in RANKS:
+        feature_columns[rank] = [taxonomy[fid][rank] for fid in feature_ids]
+    feature_columns["assignment"] = [_text(feature_table.taxonomy.get(fid)) for fid in feature_ids]
+    feature_columns["target_gene"] = [gene] * len(feature_ids)
+    feature_columns["region"] = [region] * len(feature_ids)
     _write_parquet(out / "features.parquet", feature_columns)
 
+    # runs.parquet: one row per run. read_count is the mapped reads the table carries.
+    run_columns: dict[str, list[Any]] = {
+        "run_accession": [],
+        "sample_accession": [],
+        "instrument_model": [],
+        "library_layout": [],
+        "read_count": [],
+        "target_gene": [],
+        "region": [],
+        "primers": [],
+    }
+    for run in runs:
+        row = run_rows.get(run, {})
+        verdict = verdicts.get(run)
+        run_columns["run_accession"].append(run)
+        run_columns["sample_accession"].append(sample_of.get(run, MATE_SUFFIX.sub("", run)))
+        run_columns["instrument_model"].append(_text(row.get("instrument_model")))
+        run_columns["library_layout"].append(_text(row.get("library_layout")))
+        run_columns["read_count"].append(sum(feature_table.counts.get(run, {}).values()))
+        run_columns["target_gene"].append(_target_gene(verdict) or gene)
+        run_columns["region"].append(verdict.subfragment if verdict else None)
+        run_columns["primers"].append(list(verdict.primers) if verdict else [])
+    _write_parquet(out / "runs.parquet", run_columns)
+
+    # samples.parquet: one row per sample. Coordinates come from the ingest table only.
+    sample_columns: dict[str, list[Any]] = {
+        "sample_accession": [],
+        "study_accession": [],
+        "latitude": [],
+        "longitude": [],
+        "geo_source": [],
+        "environment_term": [],
+        "collection_date": [],
+    }
+    for sample in samples:
+        row = sample_rows.get(sample, {})
+        lat, lon = _point(row)
+        sample_columns["sample_accession"].append(sample)
+        sample_columns["study_accession"].append(study)
+        sample_columns["latitude"].append(lat)
+        sample_columns["longitude"].append(lon)
+        has_point = lat is not None and lon is not None
+        sample_columns["geo_source"].append("metadata" if has_point else "none")
+        sample_columns["environment_term"].append(_environment(row))
+        sample_columns["collection_date"].append(_text(row.get("collection_date")))
+    _write_parquet(out / "samples.parquet", sample_columns)
+
     _write_parquet(
-        out / "tables" / f"{dataset_id}.parquet",
-        {"sample_index": rows, "feature_index": cols, "count": counts},
+        out / "studies.parquet",
+        {
+            "study_accession": [study],
+            "title": [release_title],
+            "sample_count": [len(samples)],
+            "run_count": [len(runs)],
+            "target_gene": [gene],
+            "region": [region],
+        },
     )
 
-    sample_totals_by_accession: dict[str, int] = {}
-    for sample, value in zip(samples, row_totals, strict=False):
-        sample_totals_by_accession[sample] = sample_totals_by_accession.get(sample, 0) + int(value)
-    sample_totals = list(sample_totals_by_accession.values())
+    # tables/<study>.parquet: the count matrix as non-zero (sample_index, feature_index, count).
+    rows_index: list[int] = []
+    cols_index: list[int] = []
+    values: list[int] = []
+    for sample_position, counts in enumerate(per_sample):
+        for fid, value in counts.items():
+            if not value:
+                continue
+            rows_index.append(sample_position)
+            cols_index.append(position[fid])
+            values.append(int(value))
+    _write_parquet(
+        out / "tables" / f"{study}.parquet",
+        {"sample_index": rows_index, "feature_index": cols_index, "count": values},
+    )
+
+    # sequences/<study>.fasta.gz: the representative sequences, one feature per record.
+    sequences_path = out / "sequences" / f"{study}.fasta.gz"
+    sequences_path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(sequences_path, "wt", encoding="utf-8") as handle:
+        for feature in feature_table.features:
+            if feature.sequence:
+                handle.write(f">{feature.id}\n{feature.sequence}\n")
+
     summary = {
-        "dataset_id": dataset_id,
-        "title": title or dataset_id,
+        "dataset_id": study,
+        "title": release_title,
         "counts": {
             "studies": 1,
-            "samples": len(set(samples)),
+            "samples": len(samples),
             "runs": len(runs),
-            "features": int(adata.n_vars),
-            "reads": int(col_totals.sum()),
+            "features": len(feature_ids),
+            "reads": reads,
         },
-        "features_nonzero": int((col_totals > 0).sum()),
+        "features_nonzero": sum(1 for value in totals if value > 0),
         "reads_per_sample": {
             "min": min(sample_totals) if sample_totals else 0,
-            "median": int(np.median(sample_totals)) if sample_totals else 0,
+            "median": int(statistics.median(sample_totals)) if sample_totals else 0,
             "max": max(sample_totals) if sample_totals else 0,
         },
-        "top_phylum": _top_taxa(adata, "phylum", col_totals, top_taxa),
-        "top_genus": _top_taxa(adata, "genus", col_totals, top_taxa),
+        "top_phylum": _top_taxa(feature_ids, taxonomy, "phylum", totals, top_taxa),
+        "top_genus": _top_taxa(feature_ids, taxonomy, "genus", totals, top_taxa),
         "downloads": [
-            {"label": "Count table", "path": f"tables/{dataset_id}.parquet"},
+            {"label": "Count table", "path": f"tables/{study}.parquet"},
             {"label": "Taxonomy", "path": "features.parquet"},
             {"label": "Sample metadata", "path": "samples.parquet"},
             {"label": "Run metadata", "path": "runs.parquet"},
+            {"label": "Sequences", "path": f"sequences/{study}.fasta.gz"},
             {"label": "Manifest", "path": "manifest.json"},
         ],
     }
     formats.write_json(out / "summary.json", summary)
 
     files = [
-        {
-            "path": str(item.relative_to(out)),
-            "bytes": item.stat().st_size,
-            "sha256": _sha256(item),
-        }
+        {"path": str(item.relative_to(out)), "bytes": item.stat().st_size, "sha256": _sha256(item)}
         for item in sorted(out.rglob("*"))
         if item.is_file() and item.name != "manifest.json"
     ]
 
     manifest = {
-        "dataset_id": dataset_id,
-        "title": title or dataset_id,
+        "dataset_id": study,
+        "title": release_title,
         "description": description,
-        "pipeline_version": pipeline_version or __version__,
-        "created_at": date.today().isoformat(),
+        "pipeline_version": pipeline_version
+        or run_manifest.tool_versions.get("ampliconflow")
+        or __version__,
+        "created_at": run_manifest.created_at.date().isoformat()
+        if run_manifest.created_at
+        else date.today().isoformat(),
         "schema_version": schema_version,
         "counts": summary["counts"],
         "license": {"id": license_id, "url": license_url},
