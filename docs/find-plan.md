@@ -86,9 +86,12 @@ Verified live on thar: `find --gene 16S --limit 2000` returned 90 studies / 1,98
 `find 'gene=16S region=V4 min_samples=2' --limit 2000` returned 5 (a soil V4-V5 study, a
 loggerhead-turtle 16S V3-V4 study, planktonic V4/V5, and so on).
 
-Not built yet: geospatial filters (`--geo`, `--geo-near`, `--radius-km` are refused with a
-reason rather than ignored, because `read_run` carries no coordinates), ENVO/OLS term
-expansion, an NCBI eutils fallback, `--explain`, writing the selection set to `<out>`, and
-the optional QC confirmation stage. A search is a capped window (`--limit`), not the whole
-archive; ENA does not support `sortFields`, so pushing the gene into the query is what keeps
-a small window relevant.
+Geography works: `--geo` is a `country` wildcard pushed to ENA, and `--geo-near` plus
+`--radius-km` bring the coordinates back and measure with the haversine formula (the
+`read_run` report does carry `country`, `lat`/`lon` and a DMS `location`; see
+`docs/discovery-at-scale.md`). `--all` walks the whole archive by `first_public` slices,
+because the Portal API has no paging and `limit=0` truncates.
+
+Not built yet: ENVO/OLS term expansion, an NCBI eutils fallback, `--explain`, writing the
+selection set to `<out>`, and the optional QC confirmation stage. A default search is still
+a capped window (`--limit`); use `--all` for the archive.
