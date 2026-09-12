@@ -73,3 +73,22 @@ Gen-1/Gen-2 fetchers (see PROVENANCE.md).
    offline so `--geo USA` works without network?
 4. Cached metadata store: sqlite now, duckdb later for large corpora (adds a
    dependency; defer until the cache is actually big).
+
+## Status (2026-09-11)
+
+Implemented (MVP): `Query` + `parse` (a short filter string such as
+`gene=16S region=V4 min_samples=2`), `ENASource.search` (one capped ENA `read_run` scan;
+base `library_strategy="AMPLICON"`, the gene pushed as a `target_gene` wildcard, then
+client-side gene/region/environment/platform/year filters), the `find` CLI with text or
+`--json` output, and a `SelectionSet` result.
+
+Verified live on thar: `find --gene 16S --limit 2000` returned 90 studies / 1,980 samples;
+`find 'gene=16S region=V4 min_samples=2' --limit 2000` returned 5 (a soil V4-V5 study, a
+loggerhead-turtle 16S V3-V4 study, planktonic V4/V5, and so on).
+
+Not built yet: geospatial filters (`--geo`, `--geo-near`, `--radius-km` are refused with a
+reason rather than ignored, because `read_run` carries no coordinates), ENVO/OLS term
+expansion, an NCBI eutils fallback, `--explain`, writing the selection set to `<out>`, and
+the optional QC confirmation stage. A search is a capped window (`--limit`), not the whole
+archive; ENA does not support `sortFields`, so pushing the gene into the query is what keeps
+a small window relevant.
