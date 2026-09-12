@@ -168,6 +168,32 @@ def _sequence_hash(sequence: str | None) -> str | None:
     return hashlib.sha256(text.encode("ascii", "replace")).hexdigest() if text else None
 
 
+def install_release(
+    release_dir: str | Path, site_dir: str | Path, *, directory: str | None = None
+) -> Path:
+    """Copy the two site-consumed files into a web repo's release folder.
+
+    The site reads `summary.json` + `manifest.json` at build time; the tables, sequences
+    and checksums stay in the release directory, to be uploaded to the data store. The
+    folder name is `<dataset>-<date>` unless one is given.
+    """
+    release_dir = Path(release_dir)
+    manifest_path = release_dir / MANIFEST_NAME
+    if not manifest_path.exists():
+        raise ConfigError(f"no {MANIFEST_NAME} in {release_dir}; run publish first")
+    manifest = formats.read_json(manifest_path)
+    created = str(manifest.get("created_at") or date.today().isoformat())
+    name = directory or f"{manifest['dataset_id']}-{created.replace('-', '')}"
+    dest = Path(site_dir) / "src" / "data" / "releases" / name
+    dest.mkdir(parents=True, exist_ok=True)
+    for filename in (MANIFEST_NAME, "summary.json"):
+        source = release_dir / filename
+        if not source.exists():
+            raise ConfigError(f"no {filename} in {release_dir}")
+        (dest / filename).write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+    return dest
+
+
 def write_release(
     run_dir: Path,
     out_dir: Path,

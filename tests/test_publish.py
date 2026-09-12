@@ -6,7 +6,7 @@ import json
 import pyarrow.parquet as pq
 
 from ampliconflow.errors import ConfigError
-from ampliconflow.publish import write_release
+from ampliconflow.publish import install_release, write_release
 from ampliconflow.storage import formats
 
 FEATURES = ["OTU_1", "OTU_2", "OTU_3"]
@@ -216,3 +216,24 @@ def test_missing_manifest_is_an_error(tmp_path):
         assert "manifest" in str(error)
     else:  # pragma: no cover - the call must raise
         raise AssertionError("expected ConfigError")
+
+
+def test_install_release_copies_only_the_site_files(tmp_path):
+    run_dir = _run_dir(
+        tmp_path,
+        matrix=[[5, 0, 3], [0, 7, 0]],
+        runs=["SRR1_1", "SRR1_2"],
+        samples={"SRR1_1": "ERS1", "SRR1_2": "ERS1"},
+    )
+    out = tmp_path / "release"
+    write_release(run_dir, out, dataset_id="PRJTEST")
+
+    site = tmp_path / "site"
+    destination = install_release(out, site)
+
+    assert destination == site / "src" / "data" / "releases" / "PRJTEST-20260912"
+    assert (destination / "manifest.json").exists()
+    assert (destination / "summary.json").exists()
+    # the data files stay in the release directory, for the data store
+    assert not (destination / "features.parquet").exists()
+    assert not (destination / "tables").exists()

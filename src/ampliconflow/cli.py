@@ -954,8 +954,15 @@ def merge(cfg, r1, r2, destination, min_overlap, mismatches, error_rate, max_rea
 @click.option("--description", default="")
 @click.option("--license", "license_id", default="CC-BY-4.0", show_default=True)
 @click.option("--citation", default="")
+@click.option(
+    "--site",
+    "site_dir",
+    default=None,
+    type=click.Path(path_type=str),
+    help="Copy the site-consumed manifest+summary into this web repo (src/data/releases/)",
+)
 @click.pass_obj
-def publish(cfg, run_dir, dataset_id, out_dir, title, description, license_id, citation):
+def publish(cfg, run_dir, dataset_id, out_dir, title, description, license_id, citation, site_dir):
     """Convert a pipeline run directory into the web release layout (contract v0.1)."""
     from .publish import write_release
 
@@ -973,6 +980,12 @@ def publish(cfg, run_dir, dataset_id, out_dir, title, description, license_id, c
         f"wrote {out_dir}: samples={counts['samples']} runs={counts['runs']} "
         f"features={counts['features']} reads={counts['reads']}"
     )
+    if site_dir:
+        from .publish import install_release
+
+        destination = install_release(Path(out_dir), Path(site_dir))
+        click.echo(f"site release -> {destination}")
+        click.echo("next: upload the release directory, build the site, and push")
 
 
 @main.command("import-h5ad")

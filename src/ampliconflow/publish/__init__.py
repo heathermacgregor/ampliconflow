@@ -1,5 +1,5 @@
 """Publish step: convert a pipeline run directory into the web release contract."""
 
-from .release import write_release
+from .release import install_release, write_release
 
-__all__ = ["write_release"]
+__all__ = ["install_release", "write_release"]
