@@ -25,6 +25,7 @@ import json
 import re
 import tempfile
 import xml.etree.ElementTree as ET
+from datetime import date
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -32,7 +33,7 @@ from urllib.parse import urlencode
 import httpx
 
 from ..cache import MetadataCache, cache_key
-from ..models import DataSource, LibraryLayout, Run, Sample, Study
+from ..models import DataSource, LibraryLayout, Run, Sample, SelectionSet, Study
 from .raw import RawRecord, RawStore
 
 PORTAL_URL = "https://www.ebi.ac.uk/ena/portal/api"
@@ -50,6 +51,28 @@ PORTAL_RESULT = {
 XML_LEVELS = ("project", "submission")
 # The XML API accepts comma-separated accessions; fetch this many per request.
 XML_BATCH = 100
+
+# The read_run columns a find query reads (and the report keeps raw).
+SEARCH_FIELDS = (
+    "study_accession",
+    "secondary_study_accession",
+    "sample_accession",
+    "secondary_sample_accession",
+    "run_accession",
+    "instrument_platform",
+    "instrument_model",
+    "library_strategy",
+    "library_source",
+    "library_layout",
+    "target_gene",
+    "first_public",
+    "study_title",
+    "sample_title",
+    "experiment_title",
+    "sample_description",
+    "read_count",
+    "base_count",
+)
 
 RUN_FIELDS = (
     "study_accession",
@@ -484,5 +507,75 @@ class ENASource:
             platform=row.get("instrument_platform"),
         )
 
-    def search(self, **filters):  # pragma: no cover - discovery lands later
-        raise NotImplementedError("ENA discovery lands with the find layer")
+    def search(self, query, *, limit: int = 5_000) -> SelectionSet:
+        """Studies matching a query, from one capped page of ENA `read_run` rows.
+
+        ENA's query language covers `library_strategy` (the base filter for amplicon
+        studies) but not the fuzzy fields, so the rest is applied here. `limit` bounds the
+        rows fetched, so a search scans one window of the archive, not all of it; the rows
+        are kept raw like every other response.
+        """
+        params = {
+            "result": "read_run",
+            "format": "json",
+            "fields": ",".join(SEARCH_FIELDS),
+            "query": 'library_strategy="AMPLICON"',
+            "limit": str(limit),
+        }
+        text, url = self._get(f"{self.portal_url}/search", params)
+        rows = json.loads(text)
+        self._keep("search", "read_run", rows, url)
+
+        studies: dict[str, dict[str, Any]] = {}
+        samples: dict[str, Sample] = {}
+        for row in rows:
+            if not isinstance(row, dict) or not query.matches_run(row):
+                continue
+            accession = row.get("study_accession") or row.get("secondary_study_accession")
+            if not accession:
+                continue
+            entry = studies.setdefault(
+                accession,
+                {
+                    "runs": set(),
+                    "samples": set(),
+                    "platforms": set(),
+                    "title": row.get("study_title"),
+                },
+            )
+            if row.get("run_accession"):
+                entry["runs"].add(row["run_accession"])
+            sample = row.get("sample_accession") or row.get("secondary_sample_accession")
+            if sample:
+                entry["samples"].add(sample)
+                samples.setdefault(sample, Sample(accession=sample, study_accession=accession))
+            if row.get("instrument_platform"):
+                entry["platforms"].add(row["instrument_platform"])
+
+        minimum = query.min_samples_per_study
+        kept = [
+            (accession, entry)
+            for accession, entry in studies.items()
+            if minimum is None or len(entry["samples"]) >= minimum
+        ]
+        kept.sort(key=lambda item: (-len(item[1]["samples"]), item[0]))
+        kept_accessions = {accession for accession, _ in kept}
+        return SelectionSet(
+            query=query.model_dump(mode="json"),
+            created_at=date.today(),
+            studies=[
+                Study(
+                    accession=accession,
+                    source=DataSource.ENA,
+                    title=entry["title"],
+                    platform=", ".join(sorted(entry["platforms"])) or None,
+                    sample_count=len(entry["samples"]),
+                )
+                for accession, entry in kept
+            ],
+            samples=[
+                sample
+                for sample in samples.values()
+                if sample.study_accession in kept_accessions
+            ],
+        )

@@ -55,19 +55,86 @@ def main(ctx, root, tmp_dir, config_path, preset, no_cache, as_json, verbose):
 
 @main.command()
 @click.argument("query", required=False)
-@click.option("--gene", default=None, help="Target gene, e.g. 16S")
+@click.option("--gene", default=None, help="Target gene, e.g. 16S (matched in the text)")
 @click.option("--region", default=None, help="Subfragment/V-region, e.g. V4")
 @click.option("--env", "environment", default=None, help="Environment, e.g. soil")
-@click.option("--geo", default=None, help="Country or place name")
-@click.option("--geo-near", default=None, help="lat,lon for radius search")
+@click.option("--geo", default=None, help="Country or place name (not supported yet)")
+@click.option("--geo-near", default=None, help="lat,lon for a radius search (not supported yet)")
 @click.option("--radius-km", type=float, default=None)
 @click.option("--years", default=None, help="Year range, e.g. 1990-2023")
-@click.option("--platform", default=None, help="Sequencing platform, e.g. illumina-miseq")
+@click.option("--platform", default=None, help="Platform or model, e.g. illumina-miseq")
 @click.option("--min-samples", type=int, default=None, help="Minimum samples per study")
+@click.option("--limit", type=int, default=5000, show_default=True, help="ENA runs to scan")
+@click.option("--max-studies", type=int, default=50, show_default=True, help="Studies to print")
 @click.pass_obj
-def find(cfg, query, **filters):
-    """Search ENA/SRA for studies matching a filter; confirm with QC checkers."""
-    raise NotImplementedError("find lands in P2 (design: DESIGN.md section 7)")
+def find(
+    cfg,
+    query,
+    gene,
+    region,
+    environment,
+    geo,
+    geo_near,
+    radius_km,
+    years,
+    platform,
+    min_samples,
+    limit,
+    max_studies,
+):
+    """Search ENA for studies matching a filter.
+
+    A capped scan of amplicon runs: ENA supplies the run rows, and the gene, region,
+    environment, platform and year filters are applied to them. Geography is refused, not
+    ignored (the read_run report has no coordinates).
+    """
+    from .cache import MetadataCache
+    from .catalog.query import GeoFilter, Query, parse, parse_years
+    from .sources.ena import ENASource
+
+    spec = parse(query) if query else Query()
+    if gene:
+        spec.target_gene = gene
+    if region:
+        spec.region = region
+    if environment:
+        spec.environment = environment
+    if platform:
+        spec.platform = platform
+    if years:
+        spec.years = parse_years(years)
+    if min_samples is not None:
+        spec.min_samples_per_study = min_samples
+    if geo or geo_near or radius_km is not None:
+        near = None
+        if geo_near:
+            latitude, _, longitude = geo_near.partition(",")
+            try:
+                near = (float(latitude), float(longitude))
+            except ValueError as error:
+                raise click.ClickException(f"bad --geo-near {geo_near!r}; use lat,lon") from error
+        spec.geo = GeoFilter(place=geo, near=near, radius_km=radius_km)
+    problem = spec.geo_unsupported()
+    if problem:
+        raise click.ClickException(problem)
+
+    cache = (
+        MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days) if cfg.cache_enabled else None
+    )
+    result = ENASource(cache=cache).search(spec, limit=limit)
+    if cfg.as_json:
+        click.echo(result.model_dump_json(indent=2))
+        return
+    click.echo(
+        f"{len(result.studies)} study(ies), {len(result.samples)} sample(s) "
+        f"(scanned up to {limit} runs)"
+    )
+    for study in result.studies[:max_studies]:
+        title = (study.title or "")[:80]
+        click.echo(
+            f"  {study.accession:<16} samples {study.sample_count:<6} "
+            f"{study.platform or '-':<16} {title}"
+        )
 
 
 @main.command()
