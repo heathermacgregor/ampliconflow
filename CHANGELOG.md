@@ -26,6 +26,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
   ENA study can be processed as several independent sets.
 - `storage.formats.sha256_file`: one hash implementation for publisher and validator.
 
+- `ampflow enrich publications <accession> [--title T] [--limit N] [--full-text]`: find the
+  papers a study's data was published in. An accession is not a publication key, so the
+  study title (as ENA carries it) is the reliable path: Europe PMC first, PubMed as the
+  fallback, deduplicated by DOI. Every response is cached and kept raw with its URL, date
+  and sha256; a source that is down is reported and does not stop the search. The result is
+  written to `<root>/publications/<accession>.json`.
+
 ### Changed
 - `ampflow publish` takes a pipeline run directory, not an h5ad: it reads the run
   manifest, the feature table under `table/` and (when present) the ingested

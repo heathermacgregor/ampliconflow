@@ -1130,6 +1130,59 @@ def batch_emit(
     click.echo(f"submit with: sbatch {paths['submit']}")
 
 
+@main.group()
+def enrich():
+    """Optional enrichment: publications now, environment and geo-from-publication later."""
+
+
+@enrich.command("publications")
+@click.argument("accession")
+@click.option(
+    "--title",
+    default=None,
+    help="Study title (as ENA carries it); an accession alone rarely resolves",
+)
+@click.option("--limit", type=int, default=5, show_default=True)
+@click.option("--full-text", is_flag=True, default=False, help="Also keep open-access full text")
+@click.pass_obj
+def enrich_publications(cfg, accession, title, limit, full_text):
+    """Find the papers a study's data was published in (Europe PMC, then PubMed)."""
+    from .cache import MetadataCache
+    from .enrich.publications import PublicationFinder
+    from .sources.raw import RawStore
+    from .storage import formats
+
+    cache = (
+        MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days) if cfg.cache_enabled else None
+    )
+    finder = PublicationFinder(cache=cache, raw=RawStore(cfg.path("raw")))
+    try:
+        found = finder.find(title=title, accession=accession, limit=limit, full_text=full_text)
+    except AmpliconflowError as error:
+        raise click.ClickException(str(error)) from error
+    for failure in finder.failures:
+        click.echo(f"warn: {failure}", err=True)
+    formats.write_json(
+        cfg.path("publications", f"{accession}.json"),
+        [publication.model_dump() for publication in found],
+    )
+    if cfg.as_json:
+        click.echo(json.dumps([publication.model_dump() for publication in found], indent=2))
+        return
+    if not found:
+        hint = (
+            "" if title else "; pass --title with the study title (an accession alone rarely hits)"
+        )
+        click.echo(f"{accession}: no publication found{hint}")
+        return
+    for publication in found:
+        click.echo(f"{publication.id}  {publication.year or '?'}  {publication.journal or '-'}")
+        click.echo(f"    {publication.title}")
+        if publication.doi:
+            click.echo(f"    doi {publication.doi}")
+        click.echo(f"    {publication.source}: {publication.provenance.get('source')}")
+
+
 @main.command("import-h5ad")
 @click.argument("h5ad", type=click.Path(exists=True, dir_okay=False, path_type=str))
 @click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))
