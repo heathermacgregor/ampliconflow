@@ -178,3 +178,42 @@ def test_fetch_inline_reference(tmp_path: Path) -> None:
     taxonomy.fetch("silva", tmp_path, opener=opener, build_udb=False)
     dest = tmp_path / "refs" / "silva-138.2.sintax.fasta"
     assert ";tax=d:Bacteria,p:Firmicutes,c:Bacilli" in dest.read_text()
+
+
+def test_build_udb_uses_the_supported_vsearch_option(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        calls.append(argv)
+        Path(argv[4]).write_bytes(b"udb")
+        return 0, "", ""
+
+    taxonomy.build_udb_file(tmp_path / "r.fasta", tmp_path / "r.udb", runner=runner)
+    assert calls[0][1] == "--makeudb_usearch"
+
+
+def test_fetch_tolerates_a_udb_failure_in_auto_mode(tmp_path: Path) -> None:
+    from ampliconflow.errors import EngineError
+
+    def opener(url: str, dest) -> None:
+        Path(dest).write_bytes(_tar_bytes())
+
+    def failing_builder(fasta, udb) -> None:
+        raise EngineError("no")
+
+    found = taxonomy.fetch("gsr-v4", tmp_path, opener=opener, builder=failing_builder)
+    assert found is not None  # the FASTA still landed
+    assert not (tmp_path / "refs" / "gsr-v4.sintax.udb").exists()
+
+
+def test_fetch_surfaces_a_udb_failure_when_requested(tmp_path: Path) -> None:
+    from ampliconflow.errors import EngineError
+
+    def opener(url: str, dest) -> None:
+        Path(dest).write_bytes(_tar_bytes())
+
+    def failing_builder(fasta, udb) -> None:
+        raise EngineError("no")
+
+    with pytest.raises(EngineError):
+        taxonomy.fetch("gsr-v4", tmp_path, opener=opener, builder=failing_builder, build_udb=True)

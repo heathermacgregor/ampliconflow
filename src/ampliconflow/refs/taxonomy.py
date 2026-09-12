@@ -291,8 +291,11 @@ def _download(url: str, dest: Path, *, timeout: float = 300.0) -> None:
 
 
 def build_udb_file(fasta: str | Path, dest: str | Path, *, runner=None) -> None:
-    """Build a vsearch UDB from a sintax FASTA (a faster database for `--sintax`)."""
-    argv = ["vsearch", "--makeudb_sintax", str(fasta), "--output", str(dest)]
+    """Build a vsearch UDB from a sintax FASTA (a faster database for `--sintax`).
+
+    vsearch builds UDBs with `--makeudb_usearch`; there is no sintax-specific variant.
+    """
+    argv = ["vsearch", "--makeudb_usearch", str(fasta), "--output", str(dest)]
     code, out, err = (runner or subprocess_runner)(argv)
     if code != 0:
         raise EngineError(f"vsearch --makeudb_sintax failed ({code}): {(err or out).strip()[:200]}")
@@ -358,14 +361,19 @@ def fetch(
 
     udb = dest.with_name(reference.udb_filename)
     if build_udb is not False:
-        if builder is not None:
-            builder(dest, udb)
-        elif which("vsearch") is not None:
-            build_udb_file(dest, udb)
-        elif build_udb:  # explicitly requested, but vsearch is missing
-            raise EngineNotAvailable(
-                "vsearch is needed to build a UDB; install it or pass --no-udb"
-            )
+        try:
+            if builder is not None:
+                builder(dest, udb)
+            elif which("vsearch") is not None:
+                build_udb_file(dest, udb)
+            elif build_udb:  # explicitly requested, but vsearch is missing
+                raise EngineNotAvailable(
+                    "vsearch is needed to build a UDB; install it or pass --no-udb"
+                )
+        except EngineError:
+            if build_udb:  # explicitly requested: surface the failure
+                raise
+            # auto: the FASTA is canonical and the UDB only a speedup, so keep going
 
     primary = udb if udb.is_file() else dest
     current = identity(primary, clock=clock)
