@@ -96,6 +96,7 @@ class SelectionSet(BaseModel):
 
 class RunManifest(BaseModel):
     study_accession: str
+    producer: str | None = None  # who processed the data, when not this pipeline
     stages: list[str] = Field(default_factory=list)
     artifacts: dict[str, str] = Field(default_factory=dict)
     tool_versions: dict[str, str] = Field(default_factory=dict)

@@ -28,9 +28,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "pytest-cov", "pytest-socket>=0.7", "hypothesis>=6.100", "respx>=0.21", "pyarrow>=15", "ruff>=0.6", "mypy>=1.11", "pre-commit>=3.7"]
+dev = ["pytest>=8", "pytest-cov", "pytest-socket>=0.7", "hypothesis>=6.100", "respx>=0.21", "anndata>=0.10", "pyarrow>=15", "ruff>=0.6", "mypy>=1.11", "pre-commit>=3.7"]
 cutadapt = ["cutadapt>=4"]
 publish = ["pyarrow>=15"]
+legacy = ["anndata>=0.10", "pyarrow>=15"]
 downstream = ["pandas>=2.0", "numpy>=1.26", "matplotlib>=3.8"]
 # vsearch and qiime2 are external tools (binary / conda); detected at runtime.
 

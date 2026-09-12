@@ -5,6 +5,17 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+### Added
+- `ampflow import-h5ad`: convert a legacy `workflow_16s` per-study h5ad (obs = runs with
+  portal metadata, var = a `Taxon` string, a `Confidence` and the representative
+  `sequence`, X = counts) into the run-directory layout `publish` reads. The imported
+  manifest names the real producer, so a legacy release says so.
+- `write_release` carries `producer` into the release manifest and summary, and fills the
+  run's `target_gene`/`region` from the run table when no verdict supplies them (an
+  imported table has no verdicts). The sequences file is only written when the table
+  carries sequences.
+- `table.qiime_taxonomy`: a QIIME/GreenGenes `d__Bacteria; p__...` string as sintax.
+
 ### Changed
 - `ampflow publish` takes a pipeline run directory, not an h5ad: it reads the run
   manifest, the feature table under `table/` and (when present) the ingested

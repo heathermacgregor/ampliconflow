@@ -103,6 +103,42 @@ def parse_sintax(path: str | Path) -> dict[str, str]:
     return taxonomy
 
 
+# The name each sintax rank letter carries, inverted for the QIIME-style prefixes.
+SINTAX_LETTERS: dict[str, str] = {name: letter for letter, name in SINTAX_RANKS.items()}
+QIIME_RANKS: dict[str, str] = {
+    "d": "domain",
+    "k": "domain",
+    "p": "phylum",
+    "c": "class",
+    "o": "order",
+    "f": "family",
+    "g": "genus",
+    "s": "species",
+}
+
+
+def qiime_taxonomy(text: str) -> str:
+    """A ``d__Bacteria; p__Chloroflexi`` taxonomy string as sintax (``d:Bacteria,p:Chloroflexi``).
+
+    Empty levels and ``Unassigned`` are dropped; a label the reference does carry (even
+    ``uncultured``) is kept as it stands, because it is what the file says.
+    This is how a legacy workflow_16s h5ad's ``Taxon`` column becomes a taxonomy the rest
+    of the pipeline can split.
+    """
+    parts: list[str] = []
+    for chunk in (text or "").split(";"):
+        chunk = chunk.strip()
+        if not chunk or chunk.lower() == "unassigned":
+            continue
+        prefix, separator, name = chunk.partition("__")
+        rank = QIIME_RANKS.get(prefix.strip().lower())
+        clean = name.strip() if separator else chunk
+        if rank is None or not clean or clean.lower() in ("unassigned", "none"):
+            continue
+        parts.append(f"{SINTAX_LETTERS[rank]}:{clean}")
+    return ",".join(parts)
+
+
 def strip_confidence(name: str) -> str:
     """Drop the sintax bootstrap suffix: vsearch writes ``Bacteria(0.93)``."""
     name = name.strip()

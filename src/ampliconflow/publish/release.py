@@ -216,8 +216,20 @@ def write_release(
 
     runs = sorted(feature_table.samples)
     verdicts = run_manifest.verdicts
-    gene = _single_value([_target_gene(verdicts.get(run)) for run in runs]) or "16S"
-    region = _single_value([verdicts[run].subfragment if run in verdicts else None for run in runs])
+
+    def run_field(run: str, field: str) -> str | None:
+        return _text(run_rows.get(run, {}).get(field))
+
+    # Verdicts carry the gene and region for pipeline runs; an imported table carries them
+    # as columns instead. Either way a table value fills a gap, it does not override a call.
+    gene = (
+        _single_value([_target_gene(verdicts.get(run)) for run in runs])
+        or _single_value([run_field(run, "target_gene") for run in runs])
+        or "16S"
+    )
+    region = _single_value(
+        [verdicts[run].subfragment if run in verdicts else run_field(run, "region") for run in runs]
+    )
 
     # features.parquet: one row per feature, taxonomy split into ranks.
     feature_columns: dict[str, list[Any]] = {
@@ -250,8 +262,10 @@ def write_release(
         run_columns["instrument_model"].append(_text(row.get("instrument_model")))
         run_columns["library_layout"].append(_text(row.get("library_layout")))
         run_columns["read_count"].append(sum(feature_table.counts.get(run, {}).values()))
-        run_columns["target_gene"].append(_target_gene(verdict) or gene)
-        run_columns["region"].append(verdict.subfragment if verdict else None)
+        run_columns["target_gene"].append(
+            _target_gene(verdict) or run_field(run, "target_gene") or gene
+        )
+        run_columns["region"].append(verdict.subfragment if verdict else run_field(run, "region"))
         run_columns["primers"].append(list(verdict.primers) if verdict else [])
     _write_parquet(out / "runs.parquet", run_columns)
 
@@ -308,11 +322,13 @@ def write_release(
 
     # sequences/<study>.fasta.gz: the representative sequences, one feature per record.
     sequences_path = out / "sequences" / f"{study}.fasta.gz"
-    sequences_path.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(sequences_path, "wt", encoding="utf-8") as handle:
-        for feature in feature_table.features:
-            if feature.sequence:
-                handle.write(f">{feature.id}\n{feature.sequence}\n")
+    sequences_written = any(feature.sequence for feature in feature_table.features)
+    if sequences_written:
+        sequences_path.parent.mkdir(parents=True, exist_ok=True)
+        with gzip.open(sequences_path, "wt", encoding="utf-8") as handle:
+            for feature in feature_table.features:
+                if feature.sequence:
+                    handle.write(f">{feature.id}\n{feature.sequence}\n")
 
     # Chart-ready series, so the first page view needs no table query (webapp-plan).
     ranked = sorted(
@@ -353,10 +369,16 @@ def write_release(
             {"label": "Taxonomy", "path": "features.parquet"},
             {"label": "Sample metadata", "path": "samples.parquet"},
             {"label": "Run metadata", "path": "runs.parquet"},
-            {"label": "Sequences", "path": f"sequences/{study}.fasta.gz"},
+            *(
+                [{"label": "Sequences", "path": f"sequences/{study}.fasta.gz"}]
+                if sequences_written
+                else []
+            ),
             {"label": "Manifest", "path": "manifest.json"},
         ],
     }
+    if run_manifest.producer:
+        summary["producer"] = run_manifest.producer
     formats.write_json(out / "summary.json", summary)
 
     files = [
@@ -369,6 +391,7 @@ def write_release(
         "dataset_id": study,
         "title": release_title,
         "description": description,
+        "producer": run_manifest.producer,
         "pipeline_version": pipeline_version
         or run_manifest.tool_versions.get("ampliconflow")
         or __version__,

@@ -975,6 +975,28 @@ def publish(cfg, run_dir, dataset_id, out_dir, title, description, license_id, c
     )
 
 
+@main.command("import-h5ad")
+@click.argument("h5ad", type=click.Path(exists=True, dir_okay=False, path_type=str))
+@click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))
+@click.option(
+    "--study", "study_accession", default=None, help="Study accession (default: from the file name)"
+)
+@click.option("--producer", default="workflow_16s (legacy)", show_default=True)
+@click.pass_obj
+def import_h5ad(cfg, h5ad, out_dir, study_accession, producer):
+    """Convert a legacy workflow_16s h5ad into a run directory for `publish`."""
+    from .publish.legacy import import_legacy_h5ad
+
+    summary = import_legacy_h5ad(
+        Path(h5ad), Path(out_dir), study_accession=study_accession, producer=producer
+    )
+    click.echo(
+        f"imported {summary['study_accession']}: runs={summary['runs']} "
+        f"samples={summary['samples']} features={summary['features']} reads={summary['reads']}"
+    )
+    click.echo(f"producer {summary['producer']}; run directory -> {out_dir}")
+
+
 @main.group()
 def refs():
     """Reference data: probeBase primer snapshots."""
