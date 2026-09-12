@@ -948,6 +948,42 @@ def refs_taxonomy_fetch(cfg, name, force, ttl_days, no_udb):
 @click.argument("snapshot", required=False, type=click.Path(exists=True, path_type=str))
 
 
+@main.command()
+@click.argument("accession")
+@click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))
+@click.option("--source", type=click.Choice(["ena"]), default="ena", show_default=True)
+@click.option("--max-runs", type=int, default=None, help="Cap the runs downloaded")
+@click.option("--jobs", type=int, default=4, show_default=True, help="Files downloaded at once")
+@click.option("--reads-dir", default="reads", show_default=True)
+@click.pass_obj
+def download(cfg, accession, out_dir, source, max_runs, jobs, reads_dir):
+    """Download a study's reads (ENA), streaming and skipping files already present."""
+    from .cache import MetadataCache
+    from .download import download_study
+    from .sources.ena import ENASource
+
+    cache = (
+        MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days) if cfg.cache_enabled else None
+    )
+    runs = ENASource(cache=cache).fetch_runs(accession)
+    if max_runs:
+        runs = runs[:max_runs]
+    if not runs:
+        raise click.ClickException(f"no runs found for {accession}")
+    dest = Path(out_dir) / reads_dir
+    summary = download_study(runs, dest, jobs=jobs)
+    click.echo(
+        f"{accession}: {summary['files']} file(s), {summary['bytes']} bytes, "
+        f"{summary['skipped']} already present"
+    )
+    for item in summary["results"]:
+        if "error" in item:
+            click.echo(f"  failed {item['url']}: {item['error']}")
+    click.echo(f"reads -> {dest}")
+    if summary["failed"]:
+        raise SystemExit(1)
+
+
 def _run_summary(result) -> dict:
     """The machine-readable shape of a run, for the global --json."""
     manifest = result.manifest

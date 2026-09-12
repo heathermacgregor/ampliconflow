@@ -1,0 +1,139 @@
+"""Download run reads from a metadata source, cheaply (P6).
+
+Efficacy and a small footprint: stream to disk (never buffer a whole file), skip a file
+that is already complete, verify the archive md5 the source provides, retry transient
+failures with backoff, and remove partial files on failure so a rerun is clean. A bounded
+number of files download at a time, which is plenty for ENA.
+
+Files keep the source's own name (`ERR1_1.fastq.gz`), so discovery groups mates by run
+accession without extra bookkeeping, and nothing is decompressed or duplicated.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import httpx
+
+from .errors import SourceError
+
+PART_SUFFIX = ".part"
+DEFAULT_RETRIES = 3
+DEFAULT_TIMEOUT = 120.0
+
+
+def md5_file(path: str | Path) -> str:
+    digest = hashlib.md5()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def local_name(url: str) -> str:
+    """The file name a URL points at (the accession and mate suffix come from here)."""
+    return url.rstrip("/").rsplit("/", 1)[-1]
+
+
+def download_file(
+    url: str,
+    dest: str | Path,
+    *,
+    md5: str | None = None,
+    client: httpx.Client | None = None,
+    retries: int = DEFAULT_RETRIES,
+    timeout: float = DEFAULT_TIMEOUT,
+    sleep=time.sleep,
+) -> dict:
+    """Download one file to `dest`, atomically and idempotently. Returns a record."""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_file():
+        if md5 is None:
+            size = dest.stat().st_size
+            return {"url": url, "path": str(dest), "bytes": size, "skipped": True, "md5_ok": None}
+        if md5_file(dest) == md5:
+            size = dest.stat().st_size
+            return {"url": url, "path": str(dest), "bytes": size, "skipped": True, "md5_ok": True}
+
+    part = dest.with_name(dest.name + PART_SUFFIX)
+    own = client is None
+    active = client or httpx.Client(follow_redirects=True, timeout=timeout)
+    last: Exception | None = None
+    try:
+        for attempt in range(1, retries + 1):
+            try:
+                with active.stream("GET", url) as response:
+                    response.raise_for_status()
+                    size = 0
+                    with open(part, "wb") as handle:
+                        for chunk in response.iter_bytes():
+                            handle.write(chunk)
+                            size += len(chunk)
+                if md5 is not None and md5_file(part) != md5:
+                    raise SourceError(f"md5 mismatch for {url}")
+                part.replace(dest)
+                return {
+                    "url": url,
+                    "path": str(dest),
+                    "bytes": size,
+                    "skipped": False,
+                    "md5_ok": None if md5 is None else True,
+                }
+            except (httpx.HTTPError, OSError, SourceError) as error:
+                last = error
+                part.unlink(missing_ok=True)
+                if attempt < retries:
+                    sleep(attempt)
+        raise SourceError(f"download failed after {retries} attempt(s): {url}: {last}")
+    finally:
+        if own:
+            active.close()
+
+
+def _tasks(runs, dest_dir) -> list[tuple[str, Path, str | None]]:
+    dest = Path(dest_dir)
+    tasks: list[tuple[str, Path, str | None]] = []
+    for run in runs:
+        checksums = list(getattr(run, "checksums", []) or [])
+        for index, url in enumerate(run.urls):
+            md5 = checksums[index] if index < len(checksums) and checksums[index] else None
+            tasks.append((url, dest / local_name(url), md5))
+    return tasks
+
+
+def _one(task, client, retries):
+    url, dest, md5 = task
+    try:
+        return download_file(url, dest, md5=md5, client=client, retries=retries)
+    except SourceError as error:
+        return {
+            "url": url,
+            "path": str(dest),
+            "bytes": 0,
+            "skipped": False,
+            "md5_ok": None,
+            "error": str(error),
+        }
+
+
+def download_study(runs, dest_dir, *, jobs: int = 4, retries: int = DEFAULT_RETRIES) -> dict:
+    """Download every run's reads under `dest_dir`. Returns a summary of the transfer."""
+    tasks = _tasks(runs, dest_dir)
+    if not tasks:
+        return {"files": 0, "bytes": 0, "skipped": 0, "failed": 0, "results": []}
+    with httpx.Client(follow_redirects=True, timeout=DEFAULT_TIMEOUT) as client:
+        with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+            results = list(
+                pool.map(lambda task: _one(task, client, retries), tasks)
+            )
+    return {
+        "files": len(results),
+        "bytes": sum(item["bytes"] for item in results),
+        "skipped": sum(1 for item in results if item["skipped"]),
+        "failed": sum(1 for item in results if "error" in item),
+        "results": results,
+    }

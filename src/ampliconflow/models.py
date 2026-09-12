@@ -45,6 +45,7 @@ class Run(BaseModel):
     layout: LibraryLayout = LibraryLayout.SINGLE
     read_count: int | None = None
     urls: list[str] = Field(default_factory=list)
+    checksums: list[str] = Field(default_factory=list)
 
 
 class Study(BaseModel):

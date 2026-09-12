@@ -65,6 +65,7 @@ RUN_FIELDS = (
     "read_count",
     "base_count",
     "fastq_ftp",
+    "fastq_md5",
     "study_title",
     "sample_title",
     "experiment_title",
@@ -146,6 +147,10 @@ def parse_experiment_xml(text: str) -> list[dict[str, Any]]:
 
 def _ftp_urls(value: str | None) -> list[str]:
     return [f"https://{part}" for part in (value or "").split(";") if part]
+
+
+def _ftp_md5s(value: str | None) -> list[str]:
+    return [part.strip() for part in (value or "").split(";") if part.strip()]
 
 
 def parse_sample_xml(text: str) -> list[dict[str, Any]]:
@@ -403,6 +408,7 @@ class ENASource:
                     layout=_layout(row.get("library_layout")),
                     read_count=int(row["read_count"]) if row.get("read_count") else None,
                     urls=_ftp_urls(row.get("fastq_ftp")),
+                    checksums=_ftp_md5s(row.get("fastq_md5")),
                 )
             )
         return runs
