@@ -59,6 +59,10 @@ QC_DIR = "qc"
 TRIM_DIR = "trimmed"
 MERGED_DIR = "merged"
 FOOTPRINT_NAME = "footprint.json"
+
+# In "auto" mode the merged reads are used only when merging kept at least this share of
+# the reads; below it the merged file is a lossy subset and would starve the feature floor.
+FEATURE_MERGE_SHARE = 0.5
 STAGES = ("discover", "qc", "trim", "merge")
 
 
@@ -277,6 +281,31 @@ def _process_run(job: _RunJob) -> dict[str, Any]:
     return payload
 
 
+def _feature_reads_for(mode, merged, trimmed, original, merge_rate):
+    """The reads the feature stages read, given the merge rate and the user's choice."""
+    if mode == "merged":
+        return merged if merged.exists() else (trimmed if trimmed.exists() else original)
+    if mode == "trimmed":
+        return trimmed if trimmed.exists() else (merged if merged.exists() else original)
+    # auto
+    if merged.exists() and merge_rate is not None and merge_rate >= FEATURE_MERGE_SHARE:
+        return merged
+    if trimmed.exists():
+        return trimmed
+    if merged.exists():
+        return merged
+    return original
+
+
+def _read_source_label(feature_reads) -> str:
+    names = {str(path) for path in feature_reads.values()}
+    if names and all(name.endswith(".merged.fastq.gz") for name in names):
+        return "merged"
+    if names and all(name.endswith(".trimmed.fastq.gz") for name in names):
+        return "trimmed"
+    return "mixed"
+
+
 def _mp_context():
     """A start method that does not fork a multi-threaded parent (Python 3.12+)."""
     try:
@@ -303,6 +332,7 @@ def run_pipeline(
     force: bool = False,
     method: str = "auto",
     thresholds: gate_module.Thresholds | None = None,
+    feature_reads_mode: str = "auto",
     qc_window: int = 100,
     qc_mismatches: int = 2,
     qc_error_rate: float = 0.10,
@@ -318,6 +348,7 @@ def run_pipeline(
     min_feature_size: int = 8,
     sintax_cutoff: float = 0.80,
     table_format: str = "parquet",
+    feature_reads: str = "auto",
     keep_intermediates: bool = False,
     jobs: int = 1,
     threads: int = 2,
@@ -401,13 +432,15 @@ def run_pipeline(
             )
         )
 
-        # The feature stages read trimmed (or merged) reads; fall back to the source.
-        if merged_path.exists():
-            feature_reads[files.accession] = merged_path
-        elif trimmed_path.exists():
-            feature_reads[files.accession] = trimmed_path
-        else:
-            feature_reads[files.accession] = files.files[0]
+        # The feature stages read the merged reads only when merging kept most of them;
+        # otherwise the trimmed reads, so a low merge rate cannot starve the feature floor.
+        feature_reads[files.accession] = _feature_reads_for(
+            feature_reads_mode,
+            merged_path,
+            trimmed_path,
+            files.files[0],
+            merge_stats_payload.get("merged_rate"),
+        )
 
     feature_run: features.FeatureRun | None = None
     if engine is not None:
@@ -434,12 +467,18 @@ def run_pipeline(
         stages.append("merge")
     if feature_run is not None:
         stages.extend(feature_run.stages)
+        feature_run.read_source = _read_source_label(feature_reads)
     notes = list(evidence_lines(cohort)) if cohort.total_runs > 1 else []
     if feature_run is not None:
         notes.append(
             f"feature table: {feature_run.features} features x {feature_run.samples} "
-            f"samples via {feature_run.engine} ({feature_run.mode})"
+            f"samples via {feature_run.engine} "
+            f"({feature_run.mode}, {feature_run.read_source} reads)"
         )
+        if feature_run.features == 0:
+            notes.append(
+                "feature table is empty (0 features); check --min-feature-size and the read count"
+            )
     manifest = RunManifest(
         study_accession=bundle.study.accession,
         stages=stages,

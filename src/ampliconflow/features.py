@@ -50,6 +50,7 @@ class FeatureRun:
     reference: str | None
     reference_sha256: str | None = None
     reference_size_bytes: int | None = None
+    read_source: str | None = None
     stages: list[str] = field(default_factory=list)
     features: int = 0
     samples: int = 0
@@ -66,6 +67,7 @@ class FeatureRun:
             "reference": self.reference,
             "reference_sha256": self.reference_sha256,
             "reference_size_bytes": self.reference_size_bytes,
+            "read_source": self.read_source,
             "features": self.features,
             "samples": self.samples,
             "reads_mapped": self.reads_mapped,

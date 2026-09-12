@@ -328,3 +328,30 @@ def test_parallel_runs_match_sequential(tmp_path: Path, socket_enabled) -> None:
     ]
     assert set(parallel.manifest.verdicts) == set(sequential.manifest.verdicts)
     assert parallel.manifest.stages == sequential.manifest.stages
+
+
+def test_feature_reads_choice(tmp_path: Path) -> None:
+    merged = tmp_path / "a.merged.fastq.gz"
+    trimmed = tmp_path / "a.trimmed.fastq.gz"
+    original = tmp_path / "a.fastq.gz"
+    for path in (merged, trimmed, original):
+        path.write_bytes(b"")
+    choose = pipeline._feature_reads_for
+    assert choose("auto", merged, trimmed, original, 0.1) == trimmed  # low merge: keep reads
+    assert choose("auto", merged, trimmed, original, 0.9) == merged
+    assert choose("auto", merged, trimmed, original, None) == trimmed
+    assert choose("merged", merged, trimmed, original, 0.1) == merged
+    assert choose("trimmed", merged, trimmed, original, 0.9) == trimmed
+
+
+def test_run_records_the_feature_read_source(tmp_path: Path) -> None:
+    source = build_input(tmp_path)  # single-end, so no merge: the trimmed reads
+    result = pipeline.run_pipeline(
+        source,
+        tmp_path / "out",
+        max_reads=200,
+        engine="vsearch",
+        engine_runner=_fake_vsearch([]),
+        engine_finder=lambda name: "/usr/bin/" + name,
+    )
+    assert result.manifest.feature_table.read_source == "trimmed"

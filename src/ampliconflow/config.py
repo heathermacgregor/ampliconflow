@@ -83,6 +83,7 @@ class Settings(BaseModel):
     keep_intermediates: bool = False
     # table output and machine
     table_format: str = "parquet"
+    feature_reads: str = "auto"
     jobs: int = 1
     threads: int = 2
 

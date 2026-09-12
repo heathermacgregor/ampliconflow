@@ -153,6 +153,13 @@ def find(cfg, query, **filters):
 @click.option("--min-feature-size", type=int, default=8, show_default=True)
 @click.option("--sintax-cutoff", type=float, default=0.80, show_default=True)
 @click.option(
+    "--feature-reads",
+    type=click.Choice(["auto", "merged", "trimmed"]),
+    default="auto",
+    show_default=True,
+    help="Reads for the feature stages; auto uses merged only when merging kept most",
+)
+@click.option(
     "--table-format",
     type=click.Choice(["parquet", "csv", "tsv"]),
     default="parquet",
@@ -218,6 +225,7 @@ def run(
     min_feature_size,
     sintax_cutoff,
     table_format,
+    feature_reads,
     threads,
     jobs,
     keep_intermediates,
@@ -278,6 +286,7 @@ def run(
             "min_feature_size": eff("min_feature_size", min_feature_size, base.min_feature_size),
             "sintax_cutoff": eff("sintax_cutoff", sintax_cutoff, base.sintax_cutoff),
             "table_format": eff("table_format", table_format, base.table_format),
+            "feature_reads": eff("feature_reads", feature_reads, base.feature_reads),
             "keep_intermediates": eff(
                 "keep_intermediates", keep_intermediates, base.keep_intermediates
             ),
@@ -364,6 +373,7 @@ def run(
             min_feature_size=settings.min_feature_size,
             sintax_cutoff=settings.sintax_cutoff,
             table_format=settings.table_format,
+            feature_reads_mode=settings.feature_reads,
             keep_intermediates=settings.keep_intermediates,
             jobs=settings.jobs,
             threads=settings.threads,
@@ -397,8 +407,16 @@ def run(
         feature = result.manifest.feature_table
         click.echo(
             f"feature table: {feature.features} features x {feature.samples} samples via "
-            f"{feature.engine} ({feature.mode}); counts -> {feature.artifacts.get('counts')}"
+            f"{feature.engine} ({feature.mode}, {feature.read_source} reads); "
+            f"counts -> {feature.artifacts.get('counts')}"
         )
+        if feature.features == 0:
+            click.secho(
+                "warning: the feature table is empty (0 features); "
+                "check --min-feature-size and the read count",
+                fg="yellow",
+                err=True,
+            )
     click.echo(f"manifest -> {result.out / 'manifest.json'}")
     if not result.passed:
         click.echo("gate failed for at least one run")
