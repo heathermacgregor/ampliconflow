@@ -350,7 +350,7 @@ def run(
         if transfer["failed"]:
             raise click.ClickException(f"{transfer['failed']} download(s) failed")
         ena_reads = reads_dir_out
-    if source != "local":
+    if source != "local" and ena_reads is None:
         raise click.ClickException(
             f"{source} ingest is not implemented yet (P2/P3); use --source local or ena"
         )
