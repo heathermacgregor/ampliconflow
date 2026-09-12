@@ -204,3 +204,14 @@ def test_fetch_experiment_xml_keeps_raw(tmp_path: Path) -> None:
     assert record["columns"]["library_name"] == "lib1"
     kept = store.get("ERX1", "experiment")
     assert kept is not None and kept.payload.startswith("<?xml")
+
+
+@respx.mock
+def test_run_by_accession_returns_a_single_run_with_urls(tmp_path: Path) -> None:
+    respx.route(host="www.ebi.ac.uk").mock(side_effect=handler)
+    source = ENASource(store=RawStore(tmp_path / "raw"))
+    run = source.run_by_accession("ERR1")
+    assert run is not None
+    assert run.accession == "ERR1"
+    assert run.layout.value == "paired"
+    assert run.urls and run.urls[0].startswith("https://")

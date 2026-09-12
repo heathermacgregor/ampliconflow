@@ -960,14 +960,19 @@ def download(cfg, accession, out_dir, source, max_runs, jobs, reads_dir):
     """Download a study's reads (ENA), streaming and skipping files already present."""
     from .cache import MetadataCache
     from .download import download_study
-    from .sources.ena import ENASource
+    from .sources.ena import ENASource, looks_like_run
 
     cache = (
         MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days) if cfg.cache_enabled else None
     )
-    runs = ENASource(cache=cache).fetch_runs(accession)
-    if max_runs:
-        runs = runs[:max_runs]
+    source_ena = ENASource(cache=cache)
+    if looks_like_run(accession):
+        single = source_ena.run_by_accession(accession)
+        runs = [single] if single else []
+    else:
+        runs = source_ena.fetch_runs(accession)
+        if max_runs:
+            runs = runs[:max_runs]
     if not runs:
         raise click.ClickException(f"no runs found for {accession}")
     dest = Path(out_dir) / reads_dir

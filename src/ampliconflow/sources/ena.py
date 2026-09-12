@@ -22,6 +22,7 @@ Origin: the `sources/ena.py` stub. The legacy tree had three generations of ENA 
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -151,6 +152,27 @@ def _ftp_urls(value: str | None) -> list[str]:
 
 def _ftp_md5s(value: str | None) -> list[str]:
     return [part.strip() for part in (value or "").split(";") if part.strip()]
+
+
+_RUN_ACCESSION = re.compile(r"^[EDSR]RR\d+$", re.IGNORECASE)
+
+
+def looks_like_run(accession: str) -> bool:
+    """Whether an accession names a single run (ERR/SRR/DRR), not a study."""
+    return bool(_RUN_ACCESSION.match(accession))
+
+
+def _run_from_row(row: dict[str, Any]) -> Run:
+    """A Run from one portal `read_run` row."""
+    accession = row["run_accession"]
+    return Run(
+        accession=accession,
+        sample_accession=row.get("sample_accession") or accession,
+        layout=_layout(row.get("library_layout")),
+        read_count=int(row["read_count"]) if row.get("read_count") else None,
+        urls=_ftp_urls(row.get("fastq_ftp")),
+        checksums=_ftp_md5s(row.get("fastq_md5")),
+    )
 
 
 def parse_sample_xml(text: str) -> list[dict[str, Any]]:
@@ -401,17 +423,21 @@ class ENASource:
             accession = row.get("run_accession")
             if not accession:
                 continue
-            runs.append(
-                Run(
-                    accession=accession,
-                    sample_accession=row.get("sample_accession") or accession,
-                    layout=_layout(row.get("library_layout")),
-                    read_count=int(row["read_count"]) if row.get("read_count") else None,
-                    urls=_ftp_urls(row.get("fastq_ftp")),
-                    checksums=_ftp_md5s(row.get("fastq_md5")),
-                )
-            )
+            runs.append(_run_from_row(row))
         return runs
+
+    def run_by_accession(self, accession: str) -> Run | None:
+        """A single run's parsed model, for the downloader.
+
+        Goes through `fetch_run`, so the raw row is kept by the raw store first (the
+        raw-first rule holds for a one-off run exactly as it does for a study).
+        """
+        record = self.fetch_run(accession)
+        rows = record.payload if isinstance(record.payload, list) else [record.payload]
+        for row in rows:
+            if isinstance(row, dict) and row.get("run_accession"):
+                return _run_from_row(row)
+        return None
 
     def fetch_samples(self, study_accession: str) -> list[Sample]:
         params = {
