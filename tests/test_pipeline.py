@@ -97,7 +97,9 @@ def test_paired_run_merges_mates_into_a_stage(tmp_path: Path) -> None:
 
     report = json.loads(Path(outcome.report_path).read_text())
     assert report["merge"]["stats"]["merged"] > 0
-    assert report["merge"]["stats"]["pairs"] == 100
+    # Every pair is merged, because the table is full depth by default; the 100-read cap
+    # bounds the QC sampling, not the file the release table is built from.
+    assert report["merge"]["stats"]["pairs"] == 200
 
 
 def test_no_merge_leaves_a_paired_run_unmerged(tmp_path: Path) -> None:
