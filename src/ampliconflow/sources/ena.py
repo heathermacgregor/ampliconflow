@@ -21,11 +21,13 @@ Origin: the `sources/ena.py` stub. The legacy tree had three generations of ENA 
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 import tempfile
 import xml.etree.ElementTree as ET
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -72,7 +74,23 @@ SEARCH_FIELDS = (
     "sample_description",
     "read_count",
     "base_count",
+    "country",
+    "location",
+    "lat",
+    "lon",
+    "collection_date",
+    "environment_biome",
+    "environmental_medium",
+    "environment_feature",
+    "environment_material",
 )
+
+# ENA has no paging on the search endpoint: `offset` is rejected and `limit` tops out here,
+# while `limit=0` truncates unpredictably. So an archive walk slices by date and re-fetches
+# any slice that comes back full.
+ENA_ROW_LIMIT = 100_000
+MAX_SPLIT_DEPTH = 8
+EARLIEST_PUBLIC_YEAR = 2007
 
 RUN_FIELDS = (
     "study_accession",
@@ -507,34 +525,71 @@ class ENASource:
             platform=row.get("instrument_platform"),
         )
 
-    def search(self, query, *, limit: int = 5_000) -> SelectionSet:
-        """Studies matching a query, from one capped page of ENA `read_run` rows.
+    def search(self, query, *, limit: int = 5_000, whole: bool = False) -> SelectionSet:
+        """Studies matching a query.
 
-        ENA's query language covers `library_strategy` (the base filter) and the gene
-        (as a `target_gene` wildcard), which fills the window with tagged runs; the rest of
-        the fuzzy fields are applied here. `limit` bounds the
-        rows fetched, so a search scans one window of the archive, not all of it; the rows
-        are kept raw like every other response.
+        Two modes. The default reads one capped window of ENA `read_run`: fast, but a window
+        rather than the archive, so `limit` bounds it. `whole=True` walks the archive in date
+        slices instead (ENA is not pageable), which visits every matching run once.
         """
-        # The base filter is amplicon runs. When a gene is asked for, push it to ENA too:
-        # `target_gene` is a valid query field and supports a wildcard, so the capped window
-        # is filled with tagged runs instead of whichever amplicon runs come first.
-        conditions = ['library_strategy="AMPLICON"']
-        if query.target_gene:
-            gene = query.target_gene.replace('"', "").strip()
-            if gene:
-                conditions.append(f'target_gene="{gene}*"')
+        if whole:
+            rows = self._scan_archive(query)
+        else:
+            rows = self._fetch_rows(query.server_conditions(), limit=limit, keep=True)
+        return self._selection_set(query, rows, keep_samples=not whole)
+
+    def _fetch_rows(self, conditions, *, limit, fmt: str = "json", keep: bool = False):
+        """One ENA search request as rows. `fmt` picks JSON (small windows) or TSV (slices)."""
         params = {
             "result": "read_run",
-            "format": "json",
+            "format": fmt,
             "fields": ",".join(SEARCH_FIELDS),
             "query": " AND ".join(conditions),
             "limit": str(limit),
         }
         text, url = self._get(f"{self.portal_url}/search", params)
-        rows = json.loads(text)
-        self._keep("search", "read_run", rows, url)
+        if fmt == "json":
+            rows = json.loads(text)
+        else:
+            rows = list(csv.DictReader(io.StringIO(text), delimiter="\t"))
+        if keep:
+            self._keep("search", "read_run", rows, url)
+        return rows
 
+    def _scan_archive(self, query):
+        """Yield every matching row, walking ENA's `first_public` window in slices."""
+        conditions = query.server_conditions()
+        start = date(query.years[0], 1, 1) if query.years else date(EARLIEST_PUBLIC_YEAR, 1, 1)
+        end = (
+            date(query.years[1] + 1, 1, 1)
+            if query.years
+            else date.today() + timedelta(days=1)
+        )
+        seen: set[str] = set()
+        yield from self._scan_window(conditions, start, end, seen, 0)
+
+    def _scan_window(self, conditions, start, end, seen: set, depth: int):
+        """Yield one date slice, halving it first if it came back at the row cap."""
+        window = conditions + [
+            f"first_public>={start.isoformat()}",
+            f"first_public<{end.isoformat()}",
+        ]
+        rows = self._fetch_rows(window, limit=ENA_ROW_LIMIT, fmt="tsv")
+        if len(rows) < ENA_ROW_LIMIT or depth >= MAX_SPLIT_DEPTH or (end - start).days <= 1:
+            for row in rows:
+                accession = row.get("run_accession")
+                if accession and accession in seen:
+                    continue
+                if accession:
+                    seen.add(accession)
+                yield row
+            return
+        middle = start + (end - start) / 2
+        yield from self._scan_window(conditions, start, middle, seen, depth + 1)
+        yield from self._scan_window(conditions, middle, end, seen, depth + 1)
+
+    def _selection_set(self, query, rows, *, keep_samples: bool = True) -> SelectionSet:
+        """Group rows into studies (and, in window mode, keep their samples)."""
         studies: dict[str, dict[str, Any]] = {}
         samples: dict[str, Sample] = {}
         for row in rows:
@@ -557,7 +612,8 @@ class ENASource:
             sample = row.get("sample_accession") or row.get("secondary_sample_accession")
             if sample:
                 entry["samples"].add(sample)
-                samples.setdefault(sample, Sample(accession=sample, study_accession=accession))
+                if keep_samples:
+                    samples.setdefault(sample, Sample(accession=sample, study_accession=accession))
             if row.get("instrument_platform"):
                 entry["platforms"].add(row["instrument_platform"])
 

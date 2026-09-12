@@ -1,22 +1,29 @@
 """Query/filter specification for `ampflow find` (P2).
 
-A query is applied to ENA `read_run` rows. ENA's own query language covers
-`library_strategy` and `instrument_platform`, and this layer adds the fuzzy fields the
-repository cannot express well: the target gene, the region, the environment, and a year
-range. Geography needs per-sample coordinates, which the `read_run` report does not carry,
-so a geo filter is refused with a clear message rather than silently ignored.
+A query is applied to ENA `read_run` rows. ENA's query language carries the well-populated
+columns (`library_strategy`, `target_gene`, `country`, `first_public`), and those are pushed
+down so a window stays relevant; the fuzzy remainder (region, environment, platform, free
+text) is matched here over the row text.
 
-The matches are deliberately simple substring tests over a row's text fields; they are the
-prefilter, and a run is only a candidate until its reads confirm it (the QC stage).
+Geography is real on the `read_run` report: it carries `country`, numeric `lat`/`lon`, and a
+`location` string in degrees-minutes-seconds. A place is pushed to ENA as a `country`
+wildcard. A radius search cannot be pushed (ENA rejects `lat` in a predicate), so the
+coordinates come back and the distance is tested here with the haversine formula.
+
+The matches are deliberately simple: they are the prefilter, and a run stays a candidate
+until its reads confirm it (the QC stage).
 """
 
 from __future__ import annotations
+
+import math
+import re
 
 from pydantic import BaseModel, Field
 
 from ..errors import ConfigError
 
-# The free-text columns a gene/region/environment/term is matched against.
+# The free-text columns a gene/region/term is matched against.
 TEXT_FIELDS = (
     "study_title",
     "sample_title",
@@ -26,11 +33,53 @@ TEXT_FIELDS = (
     "description",
 )
 
+# The environment columns an `--env` term is matched against (plus the text fields).
+ENV_FIELDS = (
+    "environment_biome",
+    "environmental_medium",
+    "environment_feature",
+    "environment_material",
+    "local_environmental_context",
+    "broad_scale_environmental_context",
+    "isolation_source",
+)
+
+# A `lat N lon E` string, the form ENA's `location` column uses.
+_DMS = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*([NS])\s+([0-9]+(?:\.[0-9]+)?)\s*([EW])")
+
 
 class GeoFilter(BaseModel):
     place: str | None = None  # country / place name
     near: tuple[float, float] | None = None  # (lat, lon)
     radius_km: float | None = None
+
+    def active(self) -> bool:
+        return bool(self.place or self.near or self.radius_km)
+
+
+def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Great-circle distance in kilometres."""
+    radius = 6371.0088
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    inner = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return 2 * radius * math.asin(math.sqrt(inner))
+
+
+def row_coordinates(row: dict) -> tuple[float, float] | None:
+    """The (lat, lon) of a row: the numeric columns first, else the DMS `location` string."""
+    try:
+        return (float(row.get("lat")), float(row.get("lon")))
+    except (TypeError, ValueError):
+        pass
+    text = f"{row.get('location') or ''} {row.get('location_start') or ''}"
+    match = _DMS.search(text)
+    if not match:
+        return None
+    latitude = float(match.group(1)) * (-1.0 if match.group(2) == "S" else 1.0)
+    longitude = float(match.group(3)) * (-1.0 if match.group(4) == "W" else 1.0)
+    return (latitude, longitude)
 
 
 class Query(BaseModel):
@@ -46,17 +95,20 @@ class Query(BaseModel):
     platform: str | None = None
     min_samples_per_study: int | None = None
 
-    def geo_unsupported(self) -> str | None:
-        """The reason a geography filter cannot run yet, or None when none was asked for."""
-        if self.geo.place or self.geo.near or self.geo.radius_km:
-            return (
-                "geography filters are not supported yet: the ENA read_run report carries no "
-                "coordinates. Filter with --gene/--region/--env/--platform/--years instead."
-            )
-        return None
+    def server_conditions(self) -> list[str]:
+        """The ENA query this spec can push down (always amplicon runs as the base)."""
+        conditions = ['library_strategy="AMPLICON"']
+        if self.target_gene:
+            conditions.append(_wildcard("target_gene", self.target_gene))
+        if self.geo.place:
+            conditions.append(_wildcard("country", self.geo.place))
+        if self.years:
+            conditions.append(f"first_public>={self.years[0]}-01-01")
+            conditions.append(f"first_public<{self.years[1] + 1}-01-01")
+        return [condition for condition in conditions if condition]
 
     def matches_run(self, row: dict) -> bool:
-        """Whether one ENA read_run row passes every filter (substring tests)."""
+        """Whether one ENA read_run row passes every filter."""
         blob = _blob(row)
         if self.text and self.text.lower() not in blob:
             return False
@@ -67,7 +119,7 @@ class Query(BaseModel):
             return False
         if self.region and self.region.lower() not in blob:
             return False
-        if self.environment and self.environment.lower() not in blob:
+        if self.environment and self.environment.lower() not in _env_blob(row):
             return False
         if self.platform:
             haystack = f"{row.get('instrument_platform') or ''} {row.get('instrument_model') or ''}"
@@ -75,11 +127,32 @@ class Query(BaseModel):
                 return False
         if self.years and not _year_in_range(row.get("first_public"), self.years):
             return False
+        if self.geo.place and not _contains(row.get("country"), self.geo.place):
+            return False
+        if self.geo.near and self.geo.radius_km:
+            coordinates = row_coordinates(row)
+            if coordinates is None:
+                return False
+            if (
+                haversine_km(self.geo.near[0], self.geo.near[1], coordinates[0], coordinates[1])
+                > self.geo.radius_km
+            ):
+                return False
         return True
+
+
+def _wildcard(field: str, value: str) -> str:
+    cleaned = str(value).replace('"', "").strip()
+    return f'{field}="{cleaned}*"' if cleaned else ""
 
 
 def _blob(row: dict) -> str:
     return " ".join(str(row.get(field) or "") for field in TEXT_FIELDS).lower()
+
+
+def _env_blob(row: dict) -> str:
+    joined = " ".join(str(row.get(field) or "") for field in ENV_FIELDS)
+    return f"{joined} {_blob(row)}".lower()
 
 
 def _contains(haystack, needle: str) -> bool:
@@ -120,6 +193,9 @@ _KEYS = {
     "min_samples": "min_samples_per_study",
     "min-samples": "min_samples_per_study",
     "text": "text",
+    "geo": "geo_place",
+    "country": "geo_place",
+    "radius_km": "radius_km",
 }
 
 
@@ -148,6 +224,13 @@ def parse(text: str) -> Query:
                 query.min_samples_per_study = int(value)
             except ValueError as error:
                 raise ConfigError(f"bad min_samples {value!r}") from error
+        elif field == "geo_place":
+            query.geo.place = value
+        elif field == "radius_km":
+            try:
+                query.geo.radius_km = float(value)
+            except ValueError as error:
+                raise ConfigError(f"bad radius_km {value!r}") from error
         else:
             setattr(query, field, value)
     return query

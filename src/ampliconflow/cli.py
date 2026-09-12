@@ -58,14 +58,21 @@ def main(ctx, root, tmp_dir, config_path, preset, no_cache, as_json, verbose):
 @click.option("--gene", default=None, help="Target gene, e.g. 16S (matched in the text)")
 @click.option("--region", default=None, help="Subfragment/V-region, e.g. V4")
 @click.option("--env", "environment", default=None, help="Environment, e.g. soil")
-@click.option("--geo", default=None, help="Country or place name (not supported yet)")
-@click.option("--geo-near", default=None, help="lat,lon for a radius search (not supported yet)")
+@click.option("--geo", default=None, help="Country or place name, e.g. USA or Sweden")
+@click.option("--geo-near", default=None, help="lat,lon centre for a radius search")
 @click.option("--radius-km", type=float, default=None)
 @click.option("--years", default=None, help="Year range, e.g. 1990-2023")
 @click.option("--platform", default=None, help="Platform or model, e.g. illumina-miseq")
 @click.option("--min-samples", type=int, default=None, help="Minimum samples per study")
 @click.option("--limit", type=int, default=5000, show_default=True, help="ENA runs to scan")
 @click.option("--max-studies", type=int, default=50, show_default=True, help="Studies to print")
+@click.option(
+    "--all",
+    "scan_all",
+    is_flag=True,
+    default=False,
+    help="Walk the whole amplicon archive by date slices, not one capped window",
+)
 @click.pass_obj
 def find(
     cfg,
@@ -81,12 +88,14 @@ def find(
     min_samples,
     limit,
     max_studies,
+    scan_all,
 ):
     """Search ENA for studies matching a filter.
 
-    A capped scan of amplicon runs: ENA supplies the run rows, and the gene, region,
-    environment, platform and year filters are applied to them. Geography is refused, not
-    ignored (the read_run report has no coordinates).
+    By default this reads one capped window of amplicon runs (`--limit`). With `--all` it
+    walks the whole archive in date slices instead, because ENA cannot be paged. A place
+    filter is pushed to ENA as a `country` wildcard; a radius filter brings the coordinates
+    back and measures distance here. The matches are a prefilter, not a confirmed call.
     """
     from .cache import MetadataCache
     from .catalog.query import GeoFilter, Query, parse, parse_years
@@ -114,21 +123,23 @@ def find(
             except ValueError as error:
                 raise click.ClickException(f"bad --geo-near {geo_near!r}; use lat,lon") from error
         spec.geo = GeoFilter(place=geo, near=near, radius_km=radius_km)
-    problem = spec.geo_unsupported()
-    if problem:
-        raise click.ClickException(problem)
+    if radius_km is not None and spec.geo.near is None:
+        raise click.ClickException("--radius-km needs --geo-near lat,lon")
 
     cache = (
         MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days) if cfg.cache_enabled else None
     )
-    result = ENASource(cache=cache).search(spec, limit=limit)
+    result = ENASource(cache=cache).search(spec, limit=limit, whole=scan_all)
     if cfg.as_json:
         click.echo(result.model_dump_json(indent=2))
         return
-    click.echo(
-        f"{len(result.studies)} study(ies), {len(result.samples)} sample(s) "
-        f"(scanned up to {limit} runs)"
+    samples = (
+        sum(study.sample_count or 0 for study in result.studies)
+        if scan_all
+        else len(result.samples)
     )
+    scope = "whole archive, by date slice" if scan_all else f"scanned up to {limit} runs"
+    click.echo(f"{len(result.studies)} study(ies), {samples} sample(s) ({scope})")
     for study in result.studies[:max_studies]:
         title = (study.title or "")[:80]
         click.echo(

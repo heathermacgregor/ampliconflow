@@ -9,9 +9,10 @@ import pytest
 import respx
 from click.testing import CliRunner
 
-from ampliconflow.catalog.query import Query, parse, parse_years
+from ampliconflow.catalog.query import Query, parse, parse_years, row_coordinates
 from ampliconflow.cli import main
 from ampliconflow.errors import ConfigError
+from ampliconflow.sources import ena as ena_mod
 from ampliconflow.sources.ena import ENASource
 from ampliconflow.sources.raw import RawStore
 
@@ -100,9 +101,54 @@ def test_matches_run_applies_the_filters() -> None:
     assert Query(years=(2021, 2022)).matches_run(ROWS[0]) is False
 
 
-def test_geo_is_refused_not_ignored() -> None:
-    assert Query().geo_unsupported() is None
-    assert Query(geo={"near": (1.0, 2.0)}).geo_unsupported() is not None
+def test_server_conditions_push_gene_country_and_years() -> None:
+    query = Query(target_gene="16S", geo={"place": "Sweden"}, years=(2015, 2020))
+    assert query.server_conditions() == [
+        'library_strategy="AMPLICON"',
+        'target_gene="16S*"',
+        'country="Sweden*"',
+        "first_public>=2015-01-01",
+        "first_public<2021-01-01",
+    ]
+
+
+def test_row_coordinates_prefers_numbers_then_dms() -> None:
+    assert row_coordinates({"lat": "59.33", "lon": "18.06"}) == (59.33, 18.06)
+    assert row_coordinates({"location": "59.33258 N 18.0649 E"}) == (59.33258, 18.0649)
+    assert row_coordinates({"location": "33.6 S 70.5 W"}) == (-33.6, -70.5)
+    assert row_coordinates({}) is None
+
+
+def test_radius_filter_measures_distance() -> None:
+    query = Query(geo={"near": (59.33, 18.06), "radius_km": 5})
+    assert query.matches_run({"location": "59.33258 N 18.0649 E"}) is True
+    assert query.matches_run({"location": "40.0 N 100.0 W"}) is False
+    assert query.matches_run({}) is False  # no coordinates, cannot be within the radius
+
+
+@respx.mock
+def test_scan_walks_slices_and_splits_at_the_cap(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(ena_mod, "ENA_ROW_LIMIT", 3)
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        rows = {
+            1: [("PRJ1", "S1", "R1"), ("PRJ1", "S2", "R2"), ("PRJ2", "S3", "R3")],
+            2: [("PRJ1", "S1", "R1"), ("PRJ1", "S2", "R2")],
+            3: [("PRJ2", "S3", "R3")],
+        }.get(calls["n"], [])
+        body = "study_accession\tsample_accession\trun_accession\n" + "".join(
+            f"{st}\t{sm}\t{rn}\n" for st, sm, rn in rows
+        )
+        return httpx.Response(200, text=body)
+
+    respx.route(host="www.ebi.ac.uk").mock(side_effect=handler)
+    result = ENASource(store=RawStore(tmp_path / "raw")).search(Query(), whole=True)
+    assert calls["n"] == 3  # one full slice, then its two halves
+    assert {study.accession for study in result.studies} == {"PRJ1", "PRJ2"}
+    assert sum(study.sample_count or 0 for study in result.studies) == 3
+    assert result.samples == []  # archive mode does not materialise samples
 
 
 # -- the ENA search ---------------------------------------------------------------
@@ -143,10 +189,10 @@ def test_cli_find_prints_studies(tmp_path: Path) -> None:
     assert "PRJ3" not in result.output
 
 
-def test_cli_find_refuses_geography(tmp_path: Path) -> None:
-    result = CliRunner().invoke(main, ["--root", str(tmp_path), "find", "--geo", "USA"])
+def test_cli_find_radius_needs_a_centre(tmp_path: Path) -> None:
+    result = CliRunner().invoke(main, ["--root", str(tmp_path), "find", "--radius-km", "50"])
     assert result.exit_code != 0
-    assert "not supported yet" in result.output
+    assert "--geo-near" in result.output
 
 
 @respx.mock
