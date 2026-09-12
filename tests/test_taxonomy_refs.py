@@ -131,6 +131,7 @@ def test_fetch_can_skip_the_udb(tmp_path: Path) -> None:
 
 nl = chr(10)
 
+
 def test_known_includes_silva_and_gtdb() -> None:
     names = set(taxonomy.KNOWN)
     assert {"gsr-v4", "silva", "gtdb"} <= names

@@ -31,24 +31,43 @@ class Vsearch:
 
     def dereplicate_argv(self, reads: str | PathLike[str], out: str | PathLike[str]) -> list[str]:
         return [
-            "--derep_fulllength", str(reads), "--output", str(out),
-            "--sizeout", "--fasta_width", "0",
+            "--derep_fulllength",
+            str(reads),
+            "--output",
+            str(out),
+            "--sizeout",
+            "--fasta_width",
+            "0",
         ]
 
     def unoise_argv(
         self, uniques: str | PathLike[str], out: str | PathLike[str], *, min_size: int = 8
     ) -> list[str]:
         return [
-            "--cluster_unoise", str(uniques), "--sizein", "--minsize", str(min_size),
-            "--centroids", str(out), "--threads", str(self.threads),
+            "--cluster_unoise",
+            str(uniques),
+            "--sizein",
+            "--minsize",
+            str(min_size),
+            "--centroids",
+            str(out),
+            "--threads",
+            str(self.threads),
         ]
 
     def cluster_argv(
         self, uniques: str | PathLike[str], out: str | PathLike[str], *, identity: float = 0.97
     ) -> list[str]:
         return [
-            "--cluster_size", str(uniques), "--id", f"{identity:.2f}",
-            "--sizein", "--centroids", str(out), "--threads", str(self.threads),
+            "--cluster_size",
+            str(uniques),
+            "--id",
+            f"{identity:.2f}",
+            "--sizein",
+            "--centroids",
+            str(out),
+            "--threads",
+            str(self.threads),
         ]
 
     def map_argv(
@@ -60,9 +79,18 @@ class Vsearch:
         identity: float = 0.97,
     ) -> list[str]:
         return [
-            "--usearch_global", str(reads), "--db", str(features),
-            "--id", f"{identity:.2f}", "--uc", str(out_uc), "--strand", "plus",
-            "--threads", str(self.threads),
+            "--usearch_global",
+            str(reads),
+            "--db",
+            str(features),
+            "--id",
+            f"{identity:.2f}",
+            "--uc",
+            str(out_uc),
+            "--strand",
+            "plus",
+            "--threads",
+            str(self.threads),
         ]
 
     def sintax_argv(
@@ -74,9 +102,18 @@ class Vsearch:
         cutoff: float = 0.8,
     ) -> list[str]:
         return [
-            "--sintax", str(features), "--db", str(reference),
-            "--tabbedout", str(out), "--sintax_cutoff", f"{cutoff:.2f}", "--strand", "both",
-            "--threads", str(self.threads),
+            "--sintax",
+            str(features),
+            "--db",
+            str(reference),
+            "--tabbedout",
+            str(out),
+            "--sintax_cutoff",
+            f"{cutoff:.2f}",
+            "--strand",
+            "both",
+            "--threads",
+            str(self.threads),
         ]
 
     # -- run wrappers ------------------------------------------------------------

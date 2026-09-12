@@ -52,7 +52,7 @@ def test_config_show_defaults_to_system_temp():
 
 def test_config_file_sets_settings_and_preset(tmp_path):
     config_file = tmp_path / "config.toml"
-    config_file.write_text('[settings]\nmax_reads = 750\nthreads = 3\n')
+    config_file.write_text("[settings]\nmax_reads = 750\nthreads = 3\n")
     cfg = resolve_config(config_path=config_file, env={})
     assert cfg.settings.max_reads == 750
     assert cfg.settings.threads == 3

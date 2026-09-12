@@ -183,9 +183,7 @@ def run_feature_stages(
         if state is not None:
             feature_table = table.read_count_table(counts_path)
             run.stages = list(state.get("stages", STAGES))
-            _summarise(
-                run, feature_table, features_path, counts_path, taxonomy_path, reference
-            )
+            _summarise(run, feature_table, features_path, counts_path, taxonomy_path, reference)
             return run
 
     # 1. denoise: convert to FASTA, then dereplicate each sample to uniques.

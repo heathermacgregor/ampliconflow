@@ -5,6 +5,35 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-09-11
+
+First tagged version: the pipeline runs a study end to end (find -> metadata -> reads ->
+table) with an injected engine, driven by a small config layer with machine-aware presets.
+
+### Added
+- `ampflow find`: ENA study discovery. A short filter string (`gene=16S region=V4`), a
+  capped window by default and `--all` to walk the whole archive by `first_public` slices.
+- Geography: `--geo` (a `country` wildcard pushed to ENA) and `--geo-near`/`--radius-km`
+  (coordinates fetched, distance measured with haversine).
+- `ampflow download` and `run --source ena --download`: one command from a study accession
+  to a count table, with md5-verified reads.
+- Taxonomy references (`refs/taxonomy.py` + `ampflow refs taxonomy`): GSR V4/V3-V4/full,
+  SILVA 138.2, GTDB SSU, with a sintax FASTA and an optional UDB build.
+
+### Fixed
+- Study-level ENA ingest: study-scoped rows come from the `search` endpoint (`filereport`
+  requires an `accession` parameter and rejects `result=sample`), and the experiment level
+  maps to `read_experiment` (`experiment` is not a valid result name). Both were found by
+  the first real multi-run study.
+- The metadata cache no longer stores an empty body.
+- The UDB build uses `--makeudb_usearch`.
+- FASTA (not FASTQ) is passed to `--derep_fulllength`; the vsearch binary is no longer
+  duplicated in the argv; the sintax bootstrap suffix is stripped.
+
+### Changed
+- `src` and `tests` are formatted with `ruff format` so the CI gate passes.
+
+
 ### Added
 - Engines interface (`engines/`): `available`, `version` and `require`, with a `Runner`
   seam so the binary is injected and CI needs no engine installed. The vsearch backend

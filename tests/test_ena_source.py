@@ -91,9 +91,7 @@ def test_fetch_runs_parses_thin_models(tmp_path: Path) -> None:
 @respx.mock
 def test_study_rows_use_the_search_endpoint(tmp_path: Path) -> None:
     """Study-scoped rows come from /search: filereport needs `accession` and rejects samples."""
-    route = respx.route(host="www.ebi.ac.uk").mock(
-        return_value=httpx.Response(200, json=[RUN_ROW])
-    )
+    route = respx.route(host="www.ebi.ac.uk").mock(return_value=httpx.Response(200, json=[RUN_ROW]))
     runs = ENASource(store=tmp_path / "raw").fetch_runs("PRJEB1")
 
     assert runs[0].accession == "ERR1"
@@ -161,7 +159,7 @@ def test_fetch_samples_xml_batches_into_one_request(tmp_path: Path) -> None:
     def handler_two(request: httpx.Request) -> httpx.Response:
         calls.append(request.url.path)
         body = (
-            "<?xml version=\"1.0\"?>\n<SAMPLE_SET>"
+            '<?xml version="1.0"?>\n<SAMPLE_SET>'
             + one
             + one.replace("SAMEA1", "SAMEA2")
             + "</SAMPLE_SET>"

@@ -229,9 +229,7 @@ def find(
     help="Run the feature stages (denoise -> table) with this engine",
 )
 @click.option("--taxonomy-ref", type=click.Path(path_type=str), default=None)
-@click.option(
-    "--table-mode", type=click.Choice(["asv", "otu"]), default="asv", show_default=True
-)
+@click.option("--table-mode", type=click.Choice(["asv", "otu"]), default="asv", show_default=True)
 @click.option("--cluster-identity", type=float, default=0.97, show_default=True)
 @click.option("--min-feature-size", type=int, default=8, show_default=True)
 @click.option("--sintax-cutoff", type=float, default=0.80, show_default=True)
@@ -250,9 +248,7 @@ def find(
     help="Count-table format; CSV/TSV are explicit exports (gzipped)",
 )
 @click.option("--threads", type=int, default=2, show_default=True, help="Threads per engine call")
-@click.option(
-    "--jobs", type=int, default=1, show_default=True, help="Runs processed in parallel"
-)
+@click.option("--jobs", type=int, default=1, show_default=True, help="Runs processed in parallel")
 @click.option(
     "--keep-intermediates",
     is_flag=True,
@@ -435,9 +431,7 @@ def run(
 
     source_arg = ena_reads or samplesheet or reads_dir or target
     if not source_arg:
-        raise click.ClickException(
-            "give a reads directory, --reads DIR, or --samplesheet FILE"
-        )
+        raise click.ClickException("give a reads directory, --reads DIR, or --samplesheet FILE")
 
     warnings = advice.warnings_for(settings, resources.detect())
     if show_warnings:

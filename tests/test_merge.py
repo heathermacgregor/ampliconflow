@@ -18,9 +18,7 @@ OTHER = "TTTTTTTTTTGGGGGGGGGG"
 
 
 def write_fastq(path: Path, records: list[tuple[str, str]]) -> Path:
-    path.write_text(
-        "".join(f"@{name}\n{seq}\n+\n{'I' * len(seq)}\n" for name, seq in records)
-    )
+    path.write_text("".join(f"@{name}\n{seq}\n+\n{'I' * len(seq)}\n" for name, seq in records))
     return path
 
 
@@ -65,9 +63,7 @@ def test_overlap_keeps_the_higher_quality_base_on_a_mismatch() -> None:
 
 def test_merge_file_counts_merged_and_unmerged(tmp_path: Path) -> None:
     first = write_fastq(tmp_path / "r1.fastq", [("read1", R1), ("read2", R1)])
-    second = write_fastq(
-        tmp_path / "r2.fastq", [("read1", REVERSE_READ), ("read2", OTHER)]
-    )
+    second = write_fastq(tmp_path / "r2.fastq", [("read1", REVERSE_READ), ("read2", OTHER)])
 
     stats = merge.merge_file(first, second, tmp_path / "merged.fastq")
 

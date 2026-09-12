@@ -210,7 +210,13 @@ def test_run_pipeline_with_engine_wires_the_feature_stages(tmp_path: Path) -> No
     )
 
     assert result.manifest.stages == [
-        "discover", "qc", "trim", "denoise", "cluster", "taxonomy", "table",
+        "discover",
+        "qc",
+        "trim",
+        "denoise",
+        "cluster",
+        "taxonomy",
+        "table",
     ]
     feature = result.manifest.feature_table
     assert feature is not None
@@ -235,8 +241,14 @@ def test_cli_engine_without_the_binary_is_a_clean_error(tmp_path: Path) -> None:
     result = runner.invoke(
         main,
         [
-            "run", str(source), "--out", str(tmp_path / "o"),
-            "--max-reads", "100", "--engine", "vsearch",
+            "run",
+            str(source),
+            "--out",
+            str(tmp_path / "o"),
+            "--max-reads",
+            "100",
+            "--engine",
+            "vsearch",
         ],
     )
     assert result.exit_code != 0
@@ -262,8 +274,14 @@ def test_run_strict_refuses_on_warnings(tmp_path: Path) -> None:
     result = runner.invoke(
         main,
         [
-            "run", str(source), "--out", str(tmp_path / "o"),
-            "--max-reads", "100", "--no-trim", "--strict",
+            "run",
+            str(source),
+            "--out",
+            str(tmp_path / "o"),
+            "--max-reads",
+            "100",
+            "--no-trim",
+            "--strict",
         ],
     )
     assert result.exit_code != 0
@@ -291,8 +309,14 @@ def test_run_json_output(tmp_path: Path) -> None:
     result = runner.invoke(
         main,
         [
-            "--json", "run", str(source), "--out", str(tmp_path / "o"),
-            "--max-reads", "100", "--no-warnings",
+            "--json",
+            "run",
+            str(source),
+            "--out",
+            str(tmp_path / "o"),
+            "--max-reads",
+            "100",
+            "--no-warnings",
         ],
     )
     assert result.exit_code == 0, result.output

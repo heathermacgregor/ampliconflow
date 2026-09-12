@@ -127,9 +127,7 @@ def download_study(runs, dest_dir, *, jobs: int = 4, retries: int = DEFAULT_RETR
         return {"files": 0, "bytes": 0, "skipped": 0, "failed": 0, "results": []}
     with httpx.Client(follow_redirects=True, timeout=DEFAULT_TIMEOUT) as client:
         with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-            results = list(
-                pool.map(lambda task: _one(task, client, retries), tasks)
-            )
+            results = list(pool.map(lambda task: _one(task, client, retries), tasks))
     return {
         "files": len(results),
         "bytes": sum(item["bytes"] for item in results),

@@ -71,8 +71,7 @@ def resolve(name: str, machine: resources.Machine | None = None) -> Preset:
         return Preset(
             name=DEFAULT_PRESET,
             description=(
-                f"auto on this machine -> {chosen} "
-                f"({machine.cores} cores, {threads} threads)"
+                f"auto on this machine -> {chosen} ({machine.cores} cores, {threads} threads)"
             ),
             quality=base.quality,
             settings={**base.settings, "threads": threads},

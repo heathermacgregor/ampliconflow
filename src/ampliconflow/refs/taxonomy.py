@@ -349,9 +349,7 @@ def fetch(
         else:
             raw = scratch / "reference.fasta.gz"
             opener(reference.url, raw)
-            count = build_inline_sintax_fasta(
-                raw, built, ranked=reference.ranked, gzipped=True
-            )
+            count = build_inline_sintax_fasta(raw, built, ranked=reference.ranked, gzipped=True)
         dest.parent.mkdir(parents=True, exist_ok=True)
         built.replace(dest)
     finally:

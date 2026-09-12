@@ -254,9 +254,13 @@ def _process_run(job: _RunJob) -> dict[str, Any]:
     if job.do_merge and len(files.files) >= 2 and (job.force or not merged_path.exists()):
         (out_dir / MERGED_DIR).mkdir(parents=True, exist_ok=True)
         merge_stats = merge_module.merge_file(
-            files.files[0], files.files[1], merged_path,
-            min_overlap=job.merge_min_overlap, max_mismatches=job.merge_mismatches,
-            error_rate=job.merge_error_rate, max_reads=job.max_reads,
+            files.files[0],
+            files.files[1],
+            merged_path,
+            min_overlap=job.merge_min_overlap,
+            max_mismatches=job.merge_mismatches,
+            error_rate=job.merge_error_rate,
+            max_reads=job.max_reads,
         )
 
     if job.force or not report_path.exists():

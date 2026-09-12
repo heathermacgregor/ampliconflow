@@ -113,8 +113,7 @@ class Query(BaseModel):
         if self.text and self.text.lower() not in blob:
             return False
         if self.target_gene and not (
-            _contains(row.get("target_gene"), self.target_gene)
-            or self.target_gene.lower() in blob
+            _contains(row.get("target_gene"), self.target_gene) or self.target_gene.lower() in blob
         ):
             return False
         if self.region and self.region.lower() not in blob:
@@ -214,9 +213,7 @@ def parse(text: str) -> Query:
         value = token.split("=", 1)[1] if "=" in token else token.split(":", 1)[1]
         field = _KEYS.get(key.strip().lower())
         if field is None:
-            raise ConfigError(
-                f"unknown find filter {key!r}; known: {', '.join(sorted(_KEYS))}"
-            )
+            raise ConfigError(f"unknown find filter {key!r}; known: {', '.join(sorted(_KEYS))}")
         if field == "years":
             query.years = parse_years(value)
         elif field == "min_samples_per_study":

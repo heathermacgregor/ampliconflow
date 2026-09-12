@@ -156,9 +156,11 @@ def merge_file(
     overlaps: list[int] = []
     pairs = 0
 
-    with dnaio.open(str(r1_path)) as first, dnaio.open(str(r2_path)) as second, dnaio.open(
-        str(destination), mode="w"
-    ) as out:
+    with (
+        dnaio.open(str(r1_path)) as first,
+        dnaio.open(str(r2_path)) as second,
+        dnaio.open(str(destination), mode="w") as out,
+    ):
         for record1, record2 in zip(first, second, strict=False):
             if max_reads is not None and pairs >= max_reads:
                 break

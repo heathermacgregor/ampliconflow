@@ -41,7 +41,6 @@ def _table(rows: list[dict[str, Any]], key_field: str) -> dict[str, dict[str, An
     return table
 
 
-
 def _sample_accessions(run_table: dict[str, dict[str, Any]]) -> list[str]:
     """The sample accessions the ingested runs point at, in order, de-duplicated."""
     seen: list[str] = []
@@ -66,7 +65,6 @@ def _sample_custom_columns(source: Any, accessions: list[str]) -> dict[str, dict
         for sample in fetch(accessions)
         if sample.attributes
     }
-
 
 
 def _experiment_columns(

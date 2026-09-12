@@ -197,9 +197,7 @@ def test_cli_find_radius_needs_a_centre(tmp_path: Path) -> None:
 
 @respx.mock
 def test_search_pushes_the_gene_filter_to_ena(tmp_path: Path) -> None:
-    route = respx.route(host="www.ebi.ac.uk").mock(
-        return_value=httpx.Response(200, json=ROWS)
-    )
+    route = respx.route(host="www.ebi.ac.uk").mock(return_value=httpx.Response(200, json=ROWS))
     ENASource(store=RawStore(tmp_path / "raw")).search(Query(target_gene="16S"))
     query = route.calls[0].request.url.params["query"]
     assert 'library_strategy="AMPLICON"' in query

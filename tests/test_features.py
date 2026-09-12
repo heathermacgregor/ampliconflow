@@ -159,9 +159,7 @@ def test_feature_stages_run_and_build_a_table(tmp_path: Path) -> None:
 def test_intermediates_are_deleted_unless_kept(tmp_path: Path) -> None:
     samples = build_samples(tmp_path)
     out = tmp_path / "out"
-    features.run_feature_stages(
-        samples, out, runner=make_runner([]), finder=finder
-    )
+    features.run_feature_stages(samples, out, runner=make_runner([]), finder=finder)
     assert not (out / "denoise" / "S1.uniques.fa").exists()
     assert not (out / "denoise" / "S1.map.uc").exists()
     assert not (out / "cluster" / "pooled.uniques.fa").exists()

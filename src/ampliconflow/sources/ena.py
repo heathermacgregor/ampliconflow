@@ -129,8 +129,6 @@ def _layout(text: str | None) -> LibraryLayout:
     return LibraryLayout.PAIRED if (text or "").upper() == "PAIRED" else LibraryLayout.SINGLE
 
 
-
-
 def _text(element: Any, path: str, default: str | None = None) -> str | None:
     node = element.find(path) if element is not None else None
     if node is None:
@@ -254,7 +252,6 @@ def parse_sample_xml(text: str) -> list[dict[str, Any]]:
     return records
 
 
-
 class ENASource:
     """Fetch ENA metadata raw, keep it, and expose thin parsed models."""
 
@@ -367,8 +364,6 @@ class ENASource:
                     )
                 )
         return samples
-
-
 
     def fetch_experiment_xml(self, accession: str) -> dict[str, Any]:
         """Fetch one experiment's XML, keep it raw, and return its mapped library columns."""
@@ -556,11 +551,7 @@ class ENASource:
         """Yield every matching row, walking ENA's `first_public` window in slices."""
         conditions = query.server_conditions()
         start = date(query.years[0], 1, 1) if query.years else date(EARLIEST_PUBLIC_YEAR, 1, 1)
-        end = (
-            date(query.years[1] + 1, 1, 1)
-            if query.years
-            else date.today() + timedelta(days=1)
-        )
+        end = date(query.years[1] + 1, 1, 1) if query.years else date.today() + timedelta(days=1)
         seen: set[str] = set()
         yield from self._scan_window(conditions, start, end, seen, 0)
 
@@ -635,8 +626,6 @@ class ENASource:
                 for accession, entry in kept
             ],
             samples=[
-                sample
-                for sample in samples.values()
-                if sample.study_accession in kept_accessions
+                sample for sample in samples.values() if sample.study_accession in kept_accessions
             ],
         )
