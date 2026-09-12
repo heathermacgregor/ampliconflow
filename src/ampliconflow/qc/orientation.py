@@ -85,7 +85,9 @@ def classify_read(
         anchor_tolerance=leader_max,
         ends=("5prime", "3prime", "any"),
     )
-    return _from_hits(text, hits, leader_max=leader_max, expected_reverse_primers=expected_reverse_primers)
+    return _from_hits(
+        text, hits, leader_max=leader_max, expected_reverse_primers=expected_reverse_primers
+    )
 
 
 def _from_hits(

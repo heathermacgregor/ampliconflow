@@ -69,7 +69,9 @@ def _sample_custom_columns(source: Any, accessions: list[str]) -> dict[str, dict
 
 
 
-def _experiment_columns(source: Any, run_table: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _experiment_columns(
+    source: Any, run_table: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
     """Library columns from the experiment XML, keyed by experiment accession.
 
     The library construction protocol, the design description and the targeted loci live in

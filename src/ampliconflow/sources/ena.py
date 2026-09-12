@@ -40,7 +40,12 @@ XML_URL = "https://www.ebi.ac.uk/ena/browser/api/xml"
 USER_AGENT = "ampliconflow/0.0.1 (+https://github.com/)"
 
 # Portal result type per level. Runs live under `read_run`.
-PORTAL_RESULT = {"study": "study", "sample": "sample", "experiment": "experiment", "run": "read_run"}
+PORTAL_RESULT = {
+    "study": "study",
+    "sample": "sample",
+    "experiment": "experiment",
+    "run": "read_run",
+}
 # Levels that only the browser XML API serves.
 XML_LEVELS = ("project", "submission")
 # The XML API accepts comma-separated accessions; fetch this many per request.
@@ -136,7 +141,9 @@ def parse_experiment_xml(text: str) -> list[dict[str, Any]]:
             {
                 "accession": (element.get("accession") or "").strip(),
                 "study_accession": study_ref.get("accession") if study_ref is not None else None,
-                "sample_accession": sample_desc.get("accession") if sample_desc is not None else None,
+                "sample_accession": (
+                    sample_desc.get("accession") if sample_desc is not None else None
+                ),
                 "biosample_accession": _text(element, ".//SAMPLE_DESCRIPTOR//EXTERNAL_ID"),
                 "columns": {key: value for key, value in columns.items() if value is not None},
                 "attributes": attributes,
@@ -261,7 +268,11 @@ class ENASource:
         self, level: str, accession: str, *, fields: tuple[str, ...] | None = None
     ) -> RawRecord:
         """Fetch one portal record, keeping the raw rows before any parsing."""
-        params = {"result": PORTAL_RESULT.get(level, level), "format": "json", "accession": accession}
+        params = {
+            "result": PORTAL_RESULT.get(level, level),
+            "format": "json",
+            "accession": accession,
+        }
         if fields:
             params["fields"] = ",".join(fields)
         text, url = self._get(f"{self.portal_url}/filereport", params)

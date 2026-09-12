@@ -5,12 +5,13 @@ from __future__ import annotations
 import pytest
 
 from ampliconflow import engines
-from ampliconflow.errors import EngineError, EngineNotAvailable
 from ampliconflow.engines.vsearch import Vsearch
+from ampliconflow.errors import EngineError, EngineNotAvailable
 
 
 def test_available_uses_the_finder() -> None:
-    finder = lambda name: "/usr/bin/" + name if name == "vsearch" else None
+    def finder(name: str) -> str | None:
+        return "/usr/bin/" + name if name == "vsearch" else None
     assert engines.available(finder=finder) == {
         "vsearch": True,
         "cutadapt": False,

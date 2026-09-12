@@ -73,7 +73,9 @@ class RawStore:
 
     def _write_index(self, record: RawRecord) -> None:
         index = self.index()
-        entries = [entry for entry in index.get(record.accession, []) if entry["level"] != record.level]
+        entries = [
+            entry for entry in index.get(record.accession, []) if entry["level"] != record.level
+        ]
         entries.append(record.to_index())
         index[record.accession] = entries
         self._index_path().write_text(json.dumps(index, indent=2, sort_keys=True))
@@ -111,7 +113,9 @@ class RawStore:
             if entry["level"] != level:
                 continue
             path = Path(entry["path"])
-            payload: Any = path.read_text() if path.suffix == ".xml" else json.loads(path.read_text())
+            payload: Any = (
+                path.read_text() if path.suffix == ".xml" else json.loads(path.read_text())
+            )
             return RawRecord(
                 accession=entry["accession"],
                 level=entry["level"],
