@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ampliconflow"
-version = "0.1.0"
+version = "0.0.1"
 description = "End-to-end amplicon processing pipeline with a built-in study discovery layer"
 readme = "README.md"
 requires-python = ">=3.10"

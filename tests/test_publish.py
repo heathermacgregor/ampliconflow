@@ -150,6 +150,15 @@ def test_write_release_layout_and_counts(tmp_path):
     assert summary["top_phylum"][0] == {"name": "Pseudomonadota", "reads": 8}
     assert summary["top_genus"][0] == {"name": "Bacillus", "reads": 7}
 
+    # Chart-ready series: per-sample reads and a ranked abundance curve.
+    assert summary["sample_reads"] == [{"sample_accession": "ERS1", "reads": 15}]
+    assert summary["rank_abundance_features"] == 3
+    assert summary["rank_abundance"] == [
+        {"feature_id": "OTU_2", "reads": 7, "genus": "Bacillus"},
+        {"feature_id": "OTU_1", "reads": 5, "genus": "Escherichia"},
+        {"feature_id": "OTU_3", "reads": 3, "genus": "Pseudomonas"},
+    ]
+
     checksums = (out / "checksums.txt").read_text().strip().splitlines()
     assert len(checksums) == len(manifest["files"])
     assert all(len(line.split("  ")[0]) == 64 for line in checksums)

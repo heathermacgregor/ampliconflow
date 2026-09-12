@@ -33,6 +33,8 @@ MANIFEST_NAME = "manifest.json"
 TABLE_DIR = "table"
 METADATA_DIR = "metadata"
 COUNTS_SUFFIXES = (".parquet", ".csv.gz", ".tsv.gz")
+# How many features the rank-abundance series carries; the curve is drawn from these.
+RANK_ABUNDANCE_CAP = 200
 LOCATION_RE = re.compile(r"([0-9.]+)\s*([NS])\s+([0-9.]+)\s*([EW])")
 
 
@@ -312,6 +314,11 @@ def write_release(
             if feature.sequence:
                 handle.write(f">{feature.id}\n{feature.sequence}\n")
 
+    # Chart-ready series, so the first page view needs no table query (webapp-plan).
+    ranked = sorted(
+        ((fid, value) for fid, value in zip(feature_ids, totals, strict=True) if value),
+        key=lambda kv: (-kv[1], kv[0]),
+    )
     summary = {
         "dataset_id": study,
         "title": release_title,
@@ -328,6 +335,17 @@ def write_release(
             "median": int(statistics.median(sample_totals)) if sample_totals else 0,
             "max": max(sample_totals) if sample_totals else 0,
         },
+        "sample_reads": [
+            {"sample_accession": sample, "reads": total}
+            for sample, total in sorted(
+                zip(samples, sample_totals, strict=True), key=lambda kv: (-kv[1], kv[0])
+            )
+        ],
+        "rank_abundance": [
+            {"feature_id": fid, "reads": value, "genus": taxonomy[fid]["genus"]}
+            for fid, value in ranked[:RANK_ABUNDANCE_CAP]
+        ],
+        "rank_abundance_features": len(ranked),
         "top_phylum": _top_taxa(feature_ids, taxonomy, "phylum", totals, top_taxa),
         "top_genus": _top_taxa(feature_ids, taxonomy, "genus", totals, top_taxa),
         "downloads": [

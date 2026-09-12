@@ -18,9 +18,9 @@ Format follows Keep a Changelog; versioning follows SemVer.
 - `anndata` from the `publish` extra (and from `dev`): the contract forbids h5ad in
   public releases, so nothing reads one any more.
 
-## [0.1.0] - 2026-09-11
+## [0.0.1] - 2026-09-11
 
-First tagged version: the pipeline runs a study end to end (find -> metadata -> reads ->
+First tagged version (`0.0.1`; the package `__version__` is the source of truth). The pipeline runs a study end to end (find -> metadata -> reads ->
 table) with an injected engine, driven by a small config layer with machine-aware presets.
 
 ### Added
