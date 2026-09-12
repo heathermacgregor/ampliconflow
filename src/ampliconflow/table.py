@@ -67,11 +67,17 @@ def read_features(path: str | Path) -> list[Feature]:
     return features
 
 
+# The vsearch `.uc` column layout, 0-based: 0 type, 1 cluster, 2 length, 3 identity,
+# 4 strand, 5 qlo, 6 tlo, 7 alignment, 8 query label, 9 target label. On an `H` line the
+# target is the feature. Reading column 2 (as this function once did) keys the counts by a
+# number, so every later lookup against a feature id misses and the table comes out empty.
+UC_TARGET_COLUMN = 9
+
+
 def parse_uc(path: str | Path) -> dict[str, int]:
     """Count target features among the hit (``H``) records of a vsearch ``.uc`` file.
 
-    Column 3 (0-based index 2) is the target feature label. Only ``H`` records count;
-    ``N`` (no hit) and the header/``S`` records are ignored.
+    Only ``H`` records count; ``N`` (no hit) and the ``S``/``C`` records are ignored.
     """
     counts: Counter[str] = Counter()
     with open(path, encoding="utf-8") as handle:
@@ -79,9 +85,9 @@ def parse_uc(path: str | Path) -> dict[str, int]:
             if not line.startswith("H"):
                 continue
             fields = line.rstrip("\n").split("\t")
-            if len(fields) < 3:
+            if len(fields) <= UC_TARGET_COLUMN:
                 continue
-            counts[feature_id(fields[2])] += 1
+            counts[feature_id(fields[UC_TARGET_COLUMN])] += 1
     return dict(counts)
 
 

@@ -78,6 +78,7 @@ given), **new** (no legacy counterpart), **pending** (needs verification).
 | `sources/ena.py` :: `_study_rows`, `fetch_runs`, `fetch_samples` | same functions calling `filereport` with `query=study_accession=...` | fixed | study-scoped rows now come from the `search` endpoint; `filereport` requires an `accession` parameter and rejects `result=sample` for a study accession outright | found by acceptance test C: study-level ingest 400'd on every study, so only the single-run path had ever worked |
 | `cache.py` :: `put` empty-body guard | none | new | an empty response body is not written to the cache | a cached blank outlives the request and makes every later read of that URL fail on an empty string, which is how a polluted test cache surfaced |
 | `sources/ena.py` :: `PORTAL_RESULT` | same map with `"experiment": "experiment"` | fixed | the experiment level maps to `read_experiment`; `filereport` rejects a bare `experiment`, and a study accession is invalid for `sample` | found by acceptance test C, second failure in the study bundle path |
+| `table.py` :: `parse_uc` | same function reading column 3 as the target label | fixed | the target is column 10 (`UC_TARGET_COLUMN`) on an `H` line; column 3 is the sequence length, so counts were keyed by a number and every feature lookup missed | found by acceptance test C on a real study: 63 features, reads_mapped 3277, and every count zero because the ids never matched |
 ## Pending verification (leads from the deep read, not yet confirmed)
 
 | claim | source | status | note |

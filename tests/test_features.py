@@ -14,11 +14,12 @@ from ampliconflow.storage import formats
 _OUTPUTS = {
     "--output": ">u1;size=3\nACGTACGT\n>u2;size=1\nACGTACGA\n",
     "--centroids": ">f1;size=30\nACGTACGT\n>f2;size=12\nACGTACGA\n",
+    # The real vsearch layout: query in column 9, target in column 10.
     "--uc": (
         "S\t0\t8\t*\t*\t*\t*\t*\t*\t*\n"
-        "H\tread1\tf1\t*\t*\t99.0\t8\t0\t0\t.\n"
-        "H\tread2\tf1\t*\t*\t99.0\t8\t0\t0\t.\n"
-        "H\tread3\tf2\t*\t*\t99.0\t8\t0\t0\t.\n"
+        "H\t0\t8\t100.0\t+\t0\t0\t8\tread1\tf1;size=30\n"
+        "H\t0\t8\t100.0\t+\t0\t0\t8\tread2\tf1;size=30\n"
+        "H\t0\t8\t100.0\t+\t0\t0\t8\tread3\tf2;size=12\n"
     ),
     "--tabbedout": "f1\td:Bacteria,p:Pseudomonadota\nf2\td:Bacteria,p:Actinomycetota\n",
 }
@@ -59,6 +60,17 @@ def test_feature_id_strips_abundance_annotations() -> None:
     assert table.feature_id("f1;size=30") == "f1"
     assert table.feature_id("ASV_1 size=2") == "ASV_1"
     assert table.feature_id("plain") == "plain"
+
+
+def test_parse_uc_reads_the_target_column(tmp_path: Path) -> None:
+    """A line copied from real vsearch output: the target is column 10, not column 3."""
+    path = tmp_path / "map.uc"
+    path.write_text(
+        "N\t*\t*\t*\t.\t*\t*\t*\tread0\t*\n"
+        "H\t0\t40\t100.0\t+\t0\t0\t=\tread1\tERR1.5;size=10\n"
+        "H\t0\t40\t100.0\t+\t0\t0\t=\tread2\tERR1.5;size=10\n"
+    )
+    assert table.parse_uc(path) == {"ERR1.5": 2}
 
 
 def test_parse_uc_counts_only_hits(tmp_path: Path) -> None:
