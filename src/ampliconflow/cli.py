@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import click
@@ -949,7 +950,13 @@ def merge(cfg, r1, r2, destination, min_overlap, mismatches, error_rate, max_rea
 @click.option(
     "--dataset-id", default=None, help="Dataset identifier (default: the study accession)"
 )
-@click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))
+@click.option(
+    "--out",
+    "out_dir",
+    default=None,
+    type=click.Path(path_type=str),
+    help="Release directory (default: <root>/releases/<dataset>-<date>)",
+)
 @click.option("--title", default=None)
 @click.option("--description", default="")
 @click.option("--license", "license_id", default="CC-BY-4.0", show_default=True)
@@ -964,8 +971,16 @@ def merge(cfg, r1, r2, destination, min_overlap, mismatches, error_rate, max_rea
 @click.pass_obj
 def publish(cfg, run_dir, dataset_id, out_dir, title, description, license_id, citation, site_dir):
     """Convert a pipeline run directory into the web release layout (contract v0.1)."""
+    from .pipeline import read_manifest
     from .publish import write_release
 
+    if out_dir is None:
+        # A release is the unit the site and the data store consume, so it lands under the
+        # state root unless told otherwise; never in scratch.
+        run_study = read_manifest(Path(run_dir))
+        name = dataset_id or run_study.dataset_id or run_study.study_accession
+        stamp = (run_study.created_at or datetime.now(timezone.utc)).date().isoformat()
+        out_dir = str(cfg.path("releases", f"{name}-{stamp.replace('-', '')}"))
     manifest = write_release(
         Path(run_dir),
         Path(out_dir),
@@ -986,6 +1001,20 @@ def publish(cfg, run_dir, dataset_id, out_dir, title, description, license_id, c
         destination = install_release(Path(out_dir), Path(site_dir))
         click.echo(f"site release -> {destination}")
         click.echo("next: upload the release directory, build the site, and push")
+
+
+@main.command("validate-release")
+@click.argument("release_dir", type=click.Path(exists=True, file_okay=False, path_type=str))
+def validate_release_cmd(release_dir):
+    """Check a release directory against the web contract (v0.1)."""
+    from .publish.validate import validate_release
+
+    problems = validate_release(Path(release_dir))
+    for problem in problems:
+        click.echo(f"  {problem}", err=True)
+    if problems:
+        raise click.ClickException(f"{len(problems)} contract problem(s) in {release_dir}")
+    click.echo(f"{release_dir}: contract ok")
 
 
 @main.command("import-h5ad")

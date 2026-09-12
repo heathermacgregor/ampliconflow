@@ -79,6 +79,34 @@ def study_from_path(path: Path) -> str:
     return path.name.split(".")[0]
 
 
+def _name_parts(name: str) -> list[str]:
+    return name.split(".")
+
+
+def _base_id(name: str) -> str:
+    """Study plus region, the id two files share when they are the same study set."""
+    parts = _name_parts(name)
+    study = parts[0]
+    region = parts[3] if len(parts) > 3 else None
+    return f"{study}-{region}" if region else study
+
+
+def dataset_id_for(path: Path) -> str:
+    """A unique dataset id for a legacy file name.
+
+    One ENA study can be processed as several independent sets (a region, a batch), each
+    its own file, so the study accession alone collides. Add the region; where two files in
+    the directory still collide, the layout distinguishes them.
+    """
+    base = _base_id(path.name)
+    siblings = sorted(p.name for p in path.parent.glob("*.h5ad"))
+    clashes = [name for name in siblings if _base_id(name) == base]
+    if len(clashes) <= 1:
+        return base
+    layout = _name_parts(path.name)[2] if len(_name_parts(path.name)) > 2 else None
+    return f"{base}-{layout}" if layout else base
+
+
 def _file_metadata(path: Path) -> dict[str, str | None]:
     """Platform, layout and region the old pipeline put in the file name."""
     parts = path.name.split(".")
@@ -130,6 +158,7 @@ def import_legacy_h5ad(
         raise ConfigError(f"no h5ad at {path}")
     adata = _anndata().read_h5ad(path)
     study = study_accession or study_from_path(path)
+    dataset = dataset_id_for(path)
     if adata.n_obs * adata.n_vars > MAX_CELLS:
         raise ConfigError(
             f"{path.name} holds {adata.n_obs} runs x {adata.n_vars} features; that is a "
@@ -177,6 +206,7 @@ def import_legacy_h5ad(
     manifest = RunManifest.model_validate(
         {
             "study_accession": study,
+            "dataset_id": dataset,
             "producer": producer,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "tool_versions": {"ampliconflow": __version__, "workflow_16s": engine_revision},
@@ -203,6 +233,7 @@ def import_legacy_h5ad(
     )
     return {
         "study_accession": study,
+        "dataset_id": dataset,
         "runs": len(runs),
         "samples": len(sample_rows),
         "features": int(adata.n_vars),

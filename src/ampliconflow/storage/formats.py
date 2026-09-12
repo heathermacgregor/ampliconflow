@@ -23,6 +23,17 @@ from ..errors import ConfigError
 TEXT_KEEP_BYTES = 1_000_000  # 1 MB: at or below stays plain, above gets gzipped
 
 
+def sha256_file(path: str | Path) -> str:
+    """The sha256 of a file, hex. One implementation so publisher and validator agree."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def write_json(path: Path, payload: Any, *, pretty_under_bytes: int = TEXT_KEEP_BYTES) -> Path:
     """Write JSON pretty when small, otherwise compact and gzipped (.json.gz).
 

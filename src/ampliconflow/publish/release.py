@@ -26,6 +26,7 @@ from ..errors import ConfigError
 from ..models import QcVerdict, RunManifest
 from ..storage import formats
 from ..table import FeatureTable, read_count_table, split_taxonomy
+from .validate import require_valid_release
 
 RANKS = ("domain", "phylum", "class", "order", "family", "genus", "species")
 MATE_SUFFIX = re.compile(r"_[12]$")
@@ -36,14 +37,6 @@ COUNTS_SUFFIXES = (".parquet", ".csv.gz", ".tsv.gz")
 # How many features the rank-abundance series carries; the curve is drawn from these.
 RANK_ABUNDANCE_CAP = 200
 LOCATION_RE = re.compile(r"([0-9.]+)\s*([NS])\s+([0-9.]+)\s*([EW])")
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _write_parquet(path: Path, columns: dict[str, list[Any]]) -> None:
@@ -217,8 +210,12 @@ def write_release(
     if not manifest_path.exists():
         raise ConfigError(f"no run manifest at {manifest_path}")
     run_manifest = RunManifest.model_validate(formats.read_json(manifest_path))
-    study = dataset_id or run_manifest.study_accession
-    release_title = title or study
+    # One ENA study can be processed as several independent sets (different regions or
+    # batches), each its own file and release. The dataset id names the release; the study
+    # accession stays a separate field so the site can group the variants later.
+    dataset = dataset_id or run_manifest.dataset_id or run_manifest.study_accession
+    study_accession = run_manifest.study_accession or dataset
+    release_title = title or dataset
 
     feature_table = read_count_table(_counts_path(run_dir, run_manifest))
     run_rows, sample_rows = _metadata_rows(run_dir, run_manifest.study_accession)
@@ -309,7 +306,7 @@ def write_release(
         row = sample_rows.get(sample, {})
         lat, lon = _point(row)
         sample_columns["sample_accession"].append(sample)
-        sample_columns["study_accession"].append(study)
+        sample_columns["study_accession"].append(study_accession)
         sample_columns["latitude"].append(lat)
         sample_columns["longitude"].append(lon)
         has_point = lat is not None and lon is not None
@@ -321,7 +318,8 @@ def write_release(
     _write_parquet(
         out / "studies.parquet",
         {
-            "study_accession": [study],
+            "study_accession": [study_accession],
+            "dataset_id": [dataset],
             "title": [release_title],
             "sample_count": [len(samples)],
             "run_count": [len(runs)],
@@ -342,12 +340,12 @@ def write_release(
             cols_index.append(position[fid])
             values.append(int(value))
     _write_parquet(
-        out / "tables" / f"{study}.parquet",
+        out / "tables" / f"{dataset}.parquet",
         {"sample_index": rows_index, "feature_index": cols_index, "count": values},
     )
 
     # sequences/<study>.fasta.gz: the representative sequences, one feature per record.
-    sequences_path = out / "sequences" / f"{study}.fasta.gz"
+    sequences_path = out / "sequences" / f"{dataset}.fasta.gz"
     sequences_written = any(feature.sequence for feature in feature_table.features)
     if sequences_written:
         sequences_path.parent.mkdir(parents=True, exist_ok=True)
@@ -362,8 +360,12 @@ def write_release(
         key=lambda kv: (-kv[1], kv[0]),
     )
     summary = {
-        "dataset_id": study,
+        "dataset_id": dataset,
         "title": release_title,
+        "study_accession": study_accession,
+        "created_at": run_manifest.created_at.date().isoformat()
+        if run_manifest.created_at
+        else date.today().isoformat(),
         "counts": {
             "studies": 1,
             "samples": len(samples),
@@ -391,12 +393,12 @@ def write_release(
         "top_phylum": _top_taxa(feature_ids, taxonomy, "phylum", totals, top_taxa),
         "top_genus": _top_taxa(feature_ids, taxonomy, "genus", totals, top_taxa),
         "downloads": [
-            {"label": "Count table", "path": f"tables/{study}.parquet"},
+            {"label": "Count table", "path": f"tables/{dataset}.parquet"},
             {"label": "Taxonomy", "path": "features.parquet"},
             {"label": "Sample metadata", "path": "samples.parquet"},
             {"label": "Run metadata", "path": "runs.parquet"},
             *(
-                [{"label": "Sequences", "path": f"sequences/{study}.fasta.gz"}]
+                [{"label": "Sequences", "path": f"sequences/{dataset}.fasta.gz"}]
                 if sequences_written
                 else []
             ),
@@ -408,22 +410,29 @@ def write_release(
     formats.write_json(out / "summary.json", summary)
 
     files = [
-        {"path": str(item.relative_to(out)), "bytes": item.stat().st_size, "sha256": _sha256(item)}
+        {
+            "path": str(item.relative_to(out)),
+            "bytes": item.stat().st_size,
+            "sha256": formats.sha256_file(item),
+        }
         for item in sorted(out.rglob("*"))
         if item.is_file() and item.name != "manifest.json"
     ]
 
+    # An imported legacy study was not processed by this pipeline, so the pipeline version
+    # is the producer's; `published_with` records what actually wrote the release.
+    ampliconflow_version = (
+        pipeline_version or run_manifest.tool_versions.get("ampliconflow") or __version__
+    )
     manifest = {
-        "dataset_id": study,
+        "dataset_id": dataset,
+        "study_accession": study_accession,
         "title": release_title,
         "description": description,
         "producer": run_manifest.producer,
-        "pipeline_version": pipeline_version
-        or run_manifest.tool_versions.get("ampliconflow")
-        or __version__,
-        "created_at": run_manifest.created_at.date().isoformat()
-        if run_manifest.created_at
-        else date.today().isoformat(),
+        "pipeline_version": run_manifest.producer or ampliconflow_version,
+        "published_with": ampliconflow_version,
+        "created_at": summary["created_at"],
         "schema_version": schema_version,
         "counts": summary["counts"],
         "license": {"id": license_id, "url": license_url},
@@ -434,4 +443,6 @@ def write_release(
 
     checksum_lines = [f"{entry['sha256']}  {entry['path']}" for entry in files]
     (out / "checksums.txt").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
+
+    require_valid_release(out)
     return manifest

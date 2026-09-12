@@ -16,6 +16,16 @@ Format follows Keep a Changelog; versioning follows SemVer.
   carries sequences.
 - `table.qiime_taxonomy`: a QIIME/GreenGenes `d__Bacteria; p__...` string as sintax.
 
+- `ampflow validate-release <dir>`: check a release against the contract (manifest fields,
+  file hashes and sizes, checksums, download paths, parquet columns, allowed `geo_source`
+  values, counts against the tables). `write_release` runs the same check before returning,
+  so a broken release is never handed on.
+- `models.RunManifest.dataset_id`: the release name, defaulting to the study accession. The
+  legacy importer derives it from the file name (`<study>-<region>`, disambiguated by layout
+  when two files in the directory collide) and keeps `study_accession` separate, because one
+  ENA study can be processed as several independent sets.
+- `storage.formats.sha256_file`: one hash implementation for publisher and validator.
+
 ### Changed
 - `ampflow publish` takes a pipeline run directory, not an h5ad: it reads the run
   manifest, the feature table under `table/` and (when present) the ingested
