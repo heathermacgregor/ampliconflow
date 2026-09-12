@@ -99,6 +99,11 @@ def find(cfg, query, **filters):
     "--max-reads", type=int, default=2000, show_default=True, help="Reads sampled per run"
 )
 @click.option("--max-runs", type=int, default=None, help="Cap the runs ingested from a study (ENA)")
+@click.option(
+    "--download/--no-download",
+    default=False,
+    help="With --source ena, fetch the runs' reads before processing",
+)
 @click.option("--trim/--no-trim", default=True, show_default=True)
 @click.option(
     "--merge/--no-merge",
@@ -199,6 +204,7 @@ def run(
     source,
     max_reads,
     max_runs,
+    download,
     trim,
     merge_mates,
     lead_trim,
@@ -295,21 +301,22 @@ def run(
         }
     )
 
+    ena_reads: Path | None = None
     if source == "ena":
         if not target:
             raise click.ClickException("--source ena needs a study accession")
         from .cache import MetadataCache
+        from .download import download_study
         from .ingest import ingest_study
-        from .sources.ena import ENASource
+        from .sources.ena import ENASource, looks_like_run
 
         response_cache = (
             MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days)
             if cfg.cache_enabled
             else None
         )
-        summary = ingest_study(
-            ENASource(cache=response_cache), target, Path(out_dir), max_runs=max_runs
-        )
+        source_ena = ENASource(cache=response_cache)
+        summary = ingest_study(source_ena, target, Path(out_dir), max_runs=max_runs)
         click.echo(
             f"study {summary['study_accession']}: {summary['runs']} run(s), "
             f"{summary['samples']} sample(s)"
@@ -317,14 +324,33 @@ def run(
         click.echo(f"  run table    {summary['runs_path']}")
         click.echo(f"  sample table {summary['samples_path']}")
         click.echo(f"  run bundles  {summary['bundles']} (every level kept raw)")
-        click.echo("read-level stages (qc, trim, merge) need the FASTQ files; download them first")
-        return
+        if not download:
+            click.echo("read-level stages (qc, trim, merge) need the FASTQ files; pass --download")
+            return
+        if looks_like_run(target):
+            single = source_ena.run_by_accession(target)
+            runs = [single] if single else []
+        else:
+            runs = source_ena.fetch_runs(target)
+            if max_runs:
+                runs = runs[:max_runs]
+        if not runs:
+            raise click.ClickException(f"no runs found for {target}")
+        reads_dir_out = Path(out_dir) / "reads"
+        transfer = download_study(runs, reads_dir_out, jobs=jobs)
+        click.echo(
+            f"downloaded {transfer['files']} file(s), {transfer['bytes']} bytes, "
+            f"{transfer['skipped']} already present -> {reads_dir_out}"
+        )
+        if transfer["failed"]:
+            raise click.ClickException(f"{transfer['failed']} download(s) failed")
+        ena_reads = reads_dir_out
     if source != "local":
         raise click.ClickException(
             f"{source} ingest is not implemented yet (P2/P3); use --source local or ena"
         )
 
-    source_arg = samplesheet or reads_dir or target
+    source_arg = ena_reads or samplesheet or reads_dir or target
     if not source_arg:
         raise click.ClickException(
             "give a reads directory, --reads DIR, or --samplesheet FILE"
