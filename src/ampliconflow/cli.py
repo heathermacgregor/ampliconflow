@@ -945,9 +945,6 @@ def refs_taxonomy_fetch(cfg, name, force, ttl_days, no_udb):
     click.echo(f"  {found['size_bytes']} bytes  sha256 {found['sha256'][:12]}")
 
 
-@click.argument("snapshot", required=False, type=click.Path(exists=True, path_type=str))
-
-
 @main.command()
 @click.argument("accession")
 @click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))
