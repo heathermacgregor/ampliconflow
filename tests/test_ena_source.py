@@ -104,6 +104,18 @@ def test_study_rows_use_the_search_endpoint(tmp_path: Path) -> None:
     assert "accession" not in call.url.params
 
 
+@respx.mock
+def test_experiment_level_uses_read_experiment(tmp_path: Path) -> None:
+    """`experiment` is not a valid filereport result; the name is `read_experiment`."""
+    route = respx.route(host="www.ebi.ac.uk").mock(
+        return_value=httpx.Response(200, json=[{"experiment_accession": "ERX1"}])
+    )
+    record = ENASource(store=tmp_path / "raw").fetch_portal("experiment", "ERX1")
+
+    assert route.calls[0].request.url.params["result"] == "read_experiment"
+    assert record.payload[0]["experiment_accession"] == "ERX1"
+
+
 SAMPLE_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <SAMPLE_SET>
   <SAMPLE accession="SAMEA1">

@@ -43,10 +43,12 @@ XML_URL = "https://www.ebi.ac.uk/ena/browser/api/xml"
 USER_AGENT = "ampliconflow/0.0.1 (+https://github.com/)"
 
 # Portal result type per level. Runs live under `read_run`.
+# The `filereport` result names. Note `read_experiment`: a bare `experiment` is rejected
+# ("Result experiment is invalid"), and a study accession is not valid for `sample`.
 PORTAL_RESULT = {
     "study": "study",
     "sample": "sample",
-    "experiment": "experiment",
+    "experiment": "read_experiment",
     "run": "read_run",
 }
 # Levels that only the browser XML API serves.
