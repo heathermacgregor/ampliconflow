@@ -9,6 +9,7 @@ import respx
 
 from ampliconflow.cache import MetadataCache
 from ampliconflow.enrich.publications import PublicationFinder, _clean_title, _year
+from ampliconflow.enrich.review import Review, load_review, merge_review, save_review
 from ampliconflow.errors import SourceError
 from ampliconflow.sources.raw import RawStore
 
@@ -532,3 +533,66 @@ def test_an_accession_in_the_text_finds_the_paper(tmp_path):
     assert [publication.doi for publication in found] == ["10.1/acc"]
     assert found[0].match == "verified"  # the organization confirmed it despite the title
     assert found[0].match_score < 0.55  # the title alone would never have kept it
+
+
+def test_a_review_file_round_trips_and_merges(tmp_path):
+    path = tmp_path / "review" / "PRJTEST.json"
+    assert load_review(path).is_empty()
+    save_review(path, Review(accept=["10.1/abc"]))
+    merged = merge_review(load_review(path), accept=["42576824", "10.1/ABC"], reject=["10.2/xyz"])
+    assert merged.accept == ["10.1/abc", "42576824"]  # duplicate DOI in a new case is ignored
+    assert merged.reject == ["10.2/xyz"]
+
+
+@respx.mock
+def test_a_review_accepts_a_known_paper_and_rejects_a_lead(tmp_path):
+    _ena_route()
+    _ncbi_route()
+    known = {
+        "hitCount": 1,
+        "resultList": {
+            "result": [
+                {"id": "55", "doi": "10.1/known", "title": "The known paper", "pubYear": "2020"}
+            ]
+        },
+    }
+
+    def epmc(request):
+        query = request.url.params.get("query", "")
+        return httpx.Response(200, json=known if 'DOI:"10.1/known"' in query else EPMC_EMPTY)
+
+    respx.get(EPMC_SEARCH).mock(side_effect=epmc)
+    respx.get(CROSSREF).mock(return_value=httpx.Response(200, json={"message": {"items": []}}))
+    respx.get(OPENALEX).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "id": "https://openalex.org/W5",
+                        "doi": "https://doi.org/10.1/lead",
+                        "title": "Simulated nitrogen deposition in some place",
+                        "publication_year": 2019,
+                        "authorships": [{"institutions": [{"display_name": "University of Rue"}]}],
+                    }
+                ]
+            },
+        )
+    )
+    respx.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").mock(
+        return_value=httpx.Response(200, json={"esearchresult": {"idlist": []}})
+    )
+    finder = _finder(tmp_path)
+
+    found = finder.find(
+        title="Simulated nitrogen deposition",
+        accession="PRJTEST",
+        review=Review(accept=["10.1/known"], reject=["10.1/lead"]),
+        full_text=False,
+        supplements=False,
+    )
+
+    # the accepted DOI was fetched even though no search returned it; the lead was dropped
+    assert [publication.doi for publication in found] == ["10.1/known"]
+    assert found[0].match == "confirmed"
+    assert finder.candidates == []

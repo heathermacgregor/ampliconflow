@@ -38,6 +38,7 @@ from ..cache import MetadataCache, cache_key
 from ..errors import SourceError
 from ..sources.raw import RawStore
 from .protocols import ArticleFacts, article_facts
+from .review import Review, identifier_query
 from .supplements import SupplementFacts, read_supplement
 
 EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
@@ -345,6 +346,7 @@ class PublicationFinder:
         organization: str | None = None,
         limit: int = 5,
         accessions: list[str] | None = None,
+        review: Review | None = None,
         full_text: bool = True,
         supplements: bool = True,
         candidates: bool = True,
@@ -362,6 +364,11 @@ class PublicationFinder:
         themselves as free text (the study, its alternates, a sample), because a paper
         usually names its data in the data-availability statement even when its title says
         something else. `accessions` adds more to try; the study accession is always tried.
+
+        A person may also accept a lead or reject a false one `review` (`Review`): a
+        rejected paper leaves the results and the leads, an accepted one is promoted to
+        `confirmed`, and an accepted identifier the search never found is fetched by that
+        identifier. The decisions never edit a field a release carries.
 
         The submitter's organization (`center_name`, or `organization`) is the confirming
         key: a paper whose affiliations never mention the submitters is a plausible hit,
@@ -502,12 +509,50 @@ class PublicationFinder:
                 leads.append(publication)
         self.candidates = _dedupe(leads)
 
+        if review is not None and not review.is_empty():
+            found = self._apply_review(found, review, key)
+
         found = _dedupe(found)
         if full_text:
             self.read_full_text(found, accession=key)
         if supplements:
             self.read_supplements(found, accession=key)
         return found[:limit]
+
+    def _apply_review(
+        self, found: list[Publication], review: Review, key: str
+    ) -> list[Publication]:
+        """A person's decisions, applied last: reject removes, accept promotes or fetches."""
+        rejected = review.rejected()
+        found = [publication for publication in found if not _named(publication, rejected)]
+        self.candidates = [
+            publication for publication in self.candidates if not _named(publication, rejected)
+        ]
+        accepted = {item.strip().lower() for item in review.accept if item.strip()}
+        leads: list[Publication] = []
+        for publication in self.candidates:
+            if _named(publication, accepted):
+                publication.match = "confirmed"
+                found.append(publication)
+            else:
+                leads.append(publication)
+        self.candidates = leads
+        for publication in found:
+            if _named(publication, accepted):
+                publication.match = "confirmed"
+        for identifier in review.accept:
+            if any(_named(publication, {identifier.strip().lower()}) for publication in found):
+                continue
+            for publication in self._try(
+                "europepmc accepted",
+                lambda identifier=identifier: self.europepmc(
+                    identifier_query(identifier), accession=key, limit=1
+                ),
+            ):
+                publication.match = "confirmed"
+                found.append(publication)
+                break
+        return found
 
     def _get_bytes(self, url: str, *, accession: str, level: str) -> bytes | None:
         """A binary GET (a supplement archive), kept raw and reused on a second run."""
@@ -584,7 +629,20 @@ def _doi(row: dict[str, Any]) -> str | None:
     return None
 
 
-_MATCH_RANK = {"declared": 3, "verified": 2, "candidate": 1}
+_MATCH_RANK = {"confirmed": 4, "declared": 3, "verified": 2, "candidate": 1}
+
+
+def _named(publication: Publication, identifiers: set[str]) -> bool:
+    """Whether a paper carries one of these identifiers (DOI, PMID, PMC id, work id)."""
+    if not identifiers:
+        return False
+    known = {
+        (publication.doi or "").lower(),
+        (publication.id or "").lower(),
+        (publication.pmcid or "").lower(),
+        (publication.id or "").rsplit("/", 1)[-1].lower(),
+    }
+    return bool(known & identifiers)
 
 
 def _dedupe(found: list[Publication]) -> list[Publication]:

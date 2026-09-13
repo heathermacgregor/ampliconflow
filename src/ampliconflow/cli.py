@@ -1149,6 +1149,23 @@ def enrich():
     help="Submitter's organization; confirms a scored title match (default: the ENA "
     "study's center_name)",
 )
+@click.option(
+    "--accept",
+    multiple=True,
+    help="A DOI, PMID or PMC id to accept as a match (repeatable); remembered for the study",
+)
+@click.option(
+    "--reject",
+    multiple=True,
+    help="A DOI, PMID or PMC id to reject (repeatable); remembered for the study",
+)
+@click.option(
+    "--review",
+    "review_path",
+    default=None,
+    type=click.Path(path_type=str),
+    help="Review file to read and write (default: <root>/review/<accession>.json)",
+)
 @click.option("--limit", type=int, default=5, show_default=True)
 @click.option(
     "--full-text/--no-full-text",
@@ -1171,13 +1188,31 @@ def enrich():
 )
 @click.pass_obj
 def enrich_publications(
-    cfg, accession, title, organization, limit, full_text, supplements, run_dir
+    cfg,
+    accession,
+    title,
+    organization,
+    accept,
+    reject,
+    review_path,
+    limit,
+    full_text,
+    supplements,
+    run_dir,
 ):
     """Find the papers a study's data was published in (Europe PMC, then PubMed)."""
     from .cache import MetadataCache
     from .enrich.publications import PublicationFinder
+    from .enrich.review import load_review, merge_review, save_review
     from .sources.raw import RawStore
     from .storage import formats
+
+    # A person's accept/reject decisions, read from the study's review file and written back
+    # when new ones are given. The search never waits for them.
+    review_file = review_path or cfg.path("review", f"{accession}.json")
+    review = merge_review(load_review(review_file), accept=list(accept), reject=list(reject))
+    if review.accept or review.reject:
+        save_review(review_file, review)
 
     cache = (
         MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days) if cfg.cache_enabled else None
@@ -1188,6 +1223,7 @@ def enrich_publications(
             title=title,
             accession=accession,
             organization=organization,
+            review=review,
             limit=limit,
             full_text=full_text,
             supplements=supplements,
@@ -1261,6 +1297,7 @@ def enrich_publications(
         "publications": [publication.model_dump() for publication in found],
         # Scored title matches the submitter's organization did not confirm: leads, not matches.
         "candidates": [publication.model_dump() for publication in finder.candidates],
+        "review": review.model_dump(),
         "supplement": {
             "files": [item.model_dump() for item in supplement_files],
             "tables": [table.model_dump() for table in supplement_tables],
@@ -1342,6 +1379,11 @@ def enrich_publications(
         )
         click.echo(f"{accession}: no publication found{hint}")
         return
+    if not review.is_empty():
+        click.echo(
+            f"review: {len(review.accept)} accept, {len(review.reject)} reject ({review_file})",
+            err=True,
+        )
     if finder.candidates and not found:
         click.echo(
             f"{accession}: {len(finder.candidates)} candidate(s), none confirmed by the "
