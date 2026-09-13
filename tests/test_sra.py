@@ -1,6 +1,7 @@
 """Tests for the SRA source (NCBI metadata, ENA-mirrored reads), offline."""
 
 import httpx
+import pytest
 import respx
 
 from ampliconflow.models import LibraryLayout
@@ -108,3 +109,56 @@ def test_fetch_runs_with_no_search_hits_returns_nothing(tmp_path):
     )
     source = _source(tmp_path)
     assert source.fetch_runs("SRP1") == []
+
+
+SRA_XML_PLATFORM = SRA_XML.replace(
+    "</LIBRARY_DESCRIPTOR></DESIGN>",
+    "</LIBRARY_DESCRIPTOR></DESIGN>"
+    "<PLATFORM><ILLUMINA><INSTRUMENT_MODEL>MiSeq</INSTRUMENT_MODEL></ILLUMINA></PLATFORM>",
+)
+
+
+def test_sra_term_maps_the_query():
+    from ampliconflow.catalog.query import Query
+    from ampliconflow.sources.sra import _sra_term
+
+    term = _sra_term(Query(target_gene="16S", platform="ILLUMINA", years=(2019, 2021)))
+    assert "AMPLICON[Strategy]" in term
+    assert '"16S"[All Fields]' in term
+    assert '"2019:2021"[PDAT]' in term
+
+
+def test_parse_experiment_packages_reads_study_sample_and_platform():
+    from ampliconflow.sources.sra import parse_experiment_packages
+
+    records = parse_experiment_packages(SRA_XML_PLATFORM)
+    assert records[0]["study"] == "SRP1"
+    assert records[0]["sample"] == "SAMN1"
+    assert records[0]["platform"] == "illumina"
+
+
+def test_search_refuses_geography(tmp_path):
+    from ampliconflow.catalog.query import GeoFilter, Query
+    from ampliconflow.errors import ConfigError
+
+    with pytest.raises(ConfigError):
+        _source(tmp_path).search(Query(geo=GeoFilter(place="Sweden")))
+
+
+@respx.mock
+def test_search_groups_studies_and_samples(tmp_path):
+    from ampliconflow.catalog.query import Query
+
+    respx.get(ESEARCH).mock(
+        return_value=httpx.Response(200, json={"esearchresult": {"idlist": ["1"]}})
+    )
+    respx.get(EFETCH).mock(return_value=httpx.Response(200, text=SRA_XML))
+    source = _source(tmp_path)
+
+    result = source.search(Query(target_gene="16S"), limit=100)
+
+    assert [study.accession for study in result.studies] == ["SRP1"]
+    assert result.studies[0].source.value == "sra"
+    assert result.studies[0].sample_count == 1
+    assert [sample.accession for sample in result.samples] == ["SAMN1"]
+    assert result.samples[0].source.value == "sra"

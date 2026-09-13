@@ -32,6 +32,7 @@ class LibraryLayout(str, Enum):
 class Sample(BaseModel):
     accession: str
     study_accession: str
+    source: DataSource | None = None  # which archive the sample came from
     latitude: float | None = None
     longitude: float | None = None
     geo_source: GeoSource = GeoSource.NONE
@@ -42,6 +43,7 @@ class Sample(BaseModel):
 class Run(BaseModel):
     accession: str
     sample_accession: str
+    source: DataSource | None = None  # which archive the run came from
     layout: LibraryLayout = LibraryLayout.SINGLE
     read_count: int | None = None
     urls: list[str] = Field(default_factory=list)

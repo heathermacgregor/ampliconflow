@@ -136,6 +136,7 @@ CONTRACT_SAMPLE_FIELDS = frozenset(
         "geo_source",
         "environment_term",
         "collection_date",
+        "source",
     }
 )
 LATITUDE_KEY = re.compile(r"^(lat|latitude)", re.IGNORECASE)
@@ -378,11 +379,13 @@ def write_release(
         "target_gene": [],
         "region": [],
         "primers": [],
+        "source": [],
     }
     for run in runs:
         row = run_rows.get(run, {})
         verdict = verdicts.get(run)
         run_columns["run_accession"].append(run)
+        run_columns["source"].append(_text(row.get("source")))
         run_columns["sample_accession"].append(sample_of.get(run, MATE_SUFFIX.sub("", run)))
         run_columns["instrument_model"].append(_text(row.get("instrument_model")))
         run_columns["library_layout"].append(_text(row.get("library_layout")))
@@ -406,6 +409,7 @@ def write_release(
         "geo_source": [],
         "environment_term": [],
         "collection_date": [],
+        "source": [],
     }
     # Columns the paper adds per sample (depth, altitude, its own location string...), unioned
     # over the linked rows so every sample gets the same shape.
@@ -427,6 +431,7 @@ def write_release(
                 geo_source = "publication"
         sample_columns["sample_accession"].append(sample)
         sample_columns["study_accession"].append(study_accession)
+        sample_columns["source"].append(_text(row.get("source")))
         sample_columns["latitude"].append(lat)
         sample_columns["longitude"].append(lon)
         sample_columns["geo_source"].append(geo_source if lat is not None else "none")

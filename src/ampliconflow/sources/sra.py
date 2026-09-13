@@ -19,13 +19,15 @@ from __future__ import annotations
 import json
 import re
 import xml.etree.ElementTree as ET
+from datetime import date
 from typing import Any
 from urllib.parse import urlencode
 
 import httpx
 
 from ..cache import MetadataCache, cache_key
-from ..models import DataSource, LibraryLayout, Run, Sample, Study
+from ..errors import ConfigError
+from ..models import DataSource, LibraryLayout, Run, Sample, SelectionSet, Study
 from .raw import RawRecord, RawStore
 
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
@@ -70,6 +72,57 @@ def parse_bioproject(xml_text: str) -> tuple[str | None, list[str]]:
     return title, pmids
 
 
+def _sra_term(query) -> str:
+    """The esearch term for a find query, in SRA's field vocabulary.
+
+    SRA carries the strategy, the gene (as free text), the platform and the publication date;
+    it has no country field, so geography is refused by `search` rather than pushed here.
+    """
+    terms = ["AMPLICON[Strategy]"]
+    for value in (query.target_gene, query.region, query.environment, query.text, query.platform):
+        if value:
+            terms.append(f'"{value}"[All Fields]')
+    if query.years:
+        terms.append(f'"{query.years[0]}:{query.years[1]}"[PDAT]')
+    return " AND ".join(terms)
+
+
+def parse_experiment_packages(xml_text: str) -> list[dict[str, Any]]:
+    """The (study, sample, platform, title) of each SRA experiment package, tolerated."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return []
+    records: list[dict[str, Any]] = []
+    for package in root.iter("EXPERIMENT_PACKAGE"):
+        study = next(
+            (node.get("accession") for node in package.iter("STUDY_REF") if node.get("accession")),
+            None,
+        )
+        sample = next(
+            (node.get("accession") for node in package.iter("SAMPLE") if node.get("accession")),
+            None,
+        )
+        platform = next(
+            (
+                _local(child.tag)
+                for node in package.iter("PLATFORM")
+                for child in node
+                if child.tag
+            ),
+            None,
+        )
+        records.append(
+            {
+                "study": study or "",
+                "sample": sample or "",
+                "platform": platform or "",
+                "title": _text(next(iter(package.iter("TITLE")), None)),
+            }
+        )
+    return records
+
+
 def parse_sra_runs(xml_text: str) -> list[Run]:
     """The runs of an SRA `efetch` payload: accession, sample, layout, spot count.
 
@@ -106,6 +159,7 @@ def parse_sra_runs(xml_text: str) -> list[Run]:
                 Run(
                     accession=accession,
                     sample_accession=sample_accession,
+                    source=DataSource.SRA,
                     layout=layout,
                     read_count=int(spots) if spots and spots.isdigit() else None,
                 )
@@ -217,7 +271,13 @@ class SRASource:
         for run in self.fetch_runs(study_accession):
             if run.sample_accession and run.sample_accession not in known:
                 known.add(run.sample_accession)
-                seen.append(Sample(accession=run.sample_accession, study_accession=study_accession))
+                seen.append(
+                    Sample(
+                        accession=run.sample_accession,
+                        study_accession=study_accession,
+                        source=DataSource.SRA,
+                    )
+                )
         return seen
 
     def _ena_reads(self, accessions: list[str]) -> dict[str, tuple[list[str], list[str]]]:
@@ -252,10 +312,71 @@ class SRASource:
             reads[accession] = (_split_ftp(row), _split(row.get("fastq_md5")))
         return reads
 
-    def search(self, **filters) -> list[Study]:  # pragma: no cover - discovery not ported
-        raise NotImplementedError(
-            "SRA discovery is not ported; use `ampflow find` (ENA) or fetch a study by "
-            "accession with --source sra"
+    def search(self, query, *, limit: int = 5_000, whole: bool = False) -> SelectionSet:
+        """Studies matching a query, from NCBI's SRA.
+
+        A capped `esearch` over `AMPLICON[Strategy]`, not an archive walk: SRA has no date
+        slice like ENA's `first_public`, so `whole` is refused. Geography is refused too:
+        the SRA index carries no country field, and a place would silently degrade to a
+        match on any field, which is worse than saying no.
+        """
+        if whole:
+            raise ConfigError("--all walks ENA only; SRA discovery is a capped search")
+        if query.geo.active():
+            raise ConfigError(
+                "SRA discovery has no geography (no country field); use the ENA source for "
+                "--geo and --geo-near"
+            )
+        ids = self._esearch("sra", _sra_term(query), retmax=limit)
+        empty = SelectionSet(query=query.model_dump(mode="json"), created_at=date.today())
+        if not ids:
+            return empty
+        studies: dict[str, dict[str, Any]] = {}
+        samples: dict[str, Sample] = {}
+        for start in range(0, len(ids), 500):
+            for record in parse_experiment_packages(self._efetch("sra", ids[start : start + 500])):
+                accession = record["study"]
+                if not accession:
+                    continue
+                entry = studies.setdefault(
+                    accession, {"samples": set(), "platforms": set(), "title": record["title"]}
+                )
+                if record["sample"]:
+                    entry["samples"].add(record["sample"])
+                    samples.setdefault(
+                        record["sample"],
+                        Sample(
+                            accession=record["sample"],
+                            study_accession=accession,
+                            source=DataSource.SRA,
+                        ),
+                    )
+                if record["platform"]:
+                    entry["platforms"].add(record["platform"])
+        minimum = query.min_samples_per_study
+        kept = [
+            (accession, entry)
+            for accession, entry in studies.items()
+            if minimum is None or len(entry["samples"]) >= minimum
+        ]
+        kept.sort(key=lambda item: (-len(item[1]["samples"]), item[0]))
+        kept_accessions = {accession for accession, _ in kept}
+        return SelectionSet(
+            query=query.model_dump(mode="json"),
+            created_at=date.today(),
+            studies=[
+                Study(
+                    accession=accession,
+                    source=DataSource.SRA,
+                    title=entry["title"],
+                    platform=", ".join(sorted(entry["platforms"])) or None,
+                    sample_count=len(entry["samples"]),
+                )
+                for accession, entry in kept
+            ],
+            samples=[
+                sample for sample in samples.values() if sample.study_accession in kept_accessions
+            ],
         )
 
 

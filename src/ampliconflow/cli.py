@@ -80,6 +80,13 @@ def main(ctx, root, tmp_dir, config_path, preset, no_cache, as_json, verbose):
 @click.option("--radius-km", type=float, default=None)
 @click.option("--years", default=None, help="Year range, e.g. 1990-2023")
 @click.option("--platform", default=None, help="Platform or model, e.g. illumina-miseq")
+@click.option(
+    "--source",
+    type=click.Choice(["ena", "sra", "all"]),
+    default="ena",
+    show_default=True,
+    help="Archive to search; 'all' merges ENA and SRA",
+)
 @click.option("--min-samples", type=int, default=None, help="Minimum samples per study")
 @click.option("--limit", type=int, default=5000, show_default=True, help="ENA runs to scan")
 @click.option("--max-studies", type=int, default=50, show_default=True, help="Studies to print")
@@ -106,6 +113,7 @@ def find(
     limit,
     max_studies,
     scan_all,
+    source,
 ):
     """Search ENA for studies matching a filter.
 
@@ -117,6 +125,8 @@ def find(
     from .cache import MetadataCache
     from .catalog.query import GeoFilter, Query, parse, parse_years
     from .sources.ena import ENASource
+    from .sources.raw import RawStore
+    from .sources.sra import SRASource
 
     spec = parse(query) if query else Query()
     if gene:
@@ -146,7 +156,23 @@ def find(
     cache = (
         MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days) if cfg.cache_enabled else None
     )
-    result = ENASource(cache=cache).search(spec, limit=limit, whole=scan_all)
+    # One archive, or both merged. ENA and SRA use different study accessions, so `all`
+    # unions the two sets rather than deduplicating across them; a study that both archives
+    # hold appears twice unless the same accession names it.
+    if source == "sra":
+        result = SRASource(cache=cache, raw=RawStore(cfg.path("raw"))).search(
+            spec, limit=limit, whole=scan_all
+        )
+    elif source == "all":
+        merged = [
+            ENASource(cache=cache).search(spec, limit=limit, whole=scan_all),
+            SRASource(cache=cache, raw=RawStore(cfg.path("raw"))).search(
+                spec, limit=limit, whole=scan_all
+            ),
+        ]
+        result = _merge_selections(merged)
+    else:
+        result = ENASource(cache=cache).search(spec, limit=limit, whole=scan_all)
     if cfg.as_json:
         click.echo(result.model_dump_json(indent=2))
         return
@@ -1170,6 +1196,29 @@ def batch_emit(
     for name, path in paths.items():
         click.echo(f"  {name:<8} {path}")
     click.echo(f"submit with: sbatch {paths['submit']}")
+
+
+def _merge_selections(results):
+    """Union several selection sets: studies by accession, samples by accession.
+
+    ENA and SRA name a study differently (PRJEB/PRJNA against SRP), so the union keeps both
+    unless an accession is literally shared; the caller is told that `all` is a union.
+    """
+    from .models import SelectionSet
+
+    studies: dict[str, object] = {}
+    samples: dict[str, object] = {}
+    for result in results:
+        for study in result.studies:
+            studies.setdefault(study.accession, study)
+        for sample in result.samples:
+            samples.setdefault(sample.accession, sample)
+    return SelectionSet(
+        query=results[0].query,
+        created_at=results[0].created_at,
+        studies=list(studies.values()),
+        samples=list(samples.values()),
+    )
 
 
 @main.group()

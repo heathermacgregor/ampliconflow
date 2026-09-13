@@ -216,6 +216,7 @@ def _run_from_row(row: dict[str, Any]) -> Run:
     return Run(
         accession=accession,
         sample_accession=row.get("sample_accession") or accession,
+        source=DataSource.ENA,
         layout=_layout(row.get("library_layout")),
         read_count=int(row["read_count"]) if row.get("read_count") else None,
         urls=_ftp_urls(row.get("fastq_ftp")),
@@ -328,10 +329,13 @@ class ENASource:
         text, url = self._get(f"{self.xml_url}/{accession}")
         self._keep(accession, "sample", text, url)
         records = parse_sample_xml(text)
-        record: dict[str, Any] = records[0] if records else {"accession": accession, "attributes": {}}
+        record: dict[str, Any] = (
+            records[0] if records else {"accession": accession, "attributes": {}}
+        )
         return Sample(
             accession=record["accession"] or accession,
             study_accession=study_accession or "",
+            source=DataSource.ENA,
             attributes=dict(record["attributes"]),
         )
 
@@ -360,6 +364,7 @@ class ENASource:
                     Sample(
                         accession=record["accession"],
                         study_accession=study_accession or "",
+                        source=DataSource.ENA,
                         attributes=dict(record["attributes"]),
                     )
                 )
@@ -500,6 +505,7 @@ class ENASource:
                 Sample(
                     accession=accession,
                     study_accession=study_accession,
+                    source=DataSource.ENA,
                     attributes={key: str(value) for key, value in row.items()},
                 )
             )
@@ -600,7 +606,10 @@ class ENASource:
             if sample:
                 entry["samples"].add(sample)
                 if keep_samples:
-                    samples.setdefault(sample, Sample(accession=sample, study_accession=accession))
+                    samples.setdefault(
+                        sample,
+                        Sample(accession=sample, study_accession=accession, source=DataSource.ENA),
+                    )
             if row.get("instrument_platform"):
                 entry["platforms"].add(row["instrument_platform"])
 

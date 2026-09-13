@@ -99,6 +99,13 @@ def ingest_study(
     bundle = source.fetch_study_bundle(study_accession, max_runs=max_runs)
     run_table = _table(_rows(bundle["runs"]), "run_accession")
     sample_table = _table(_rows(bundle["samples"]), "sample_accession")
+    # Which archive each level came from, so it survives into the release tables.
+    source_name = getattr(source, "name", None)
+    if source_name:
+        for row in run_table.values():
+            row.setdefault("source", source_name)
+        for row in sample_table.values():
+            row.setdefault("source", source_name)
 
     # The experiment XML carries the library construction protocol, the design description
     # and the targeted loci. Each run names its experiment, so the columns merge into the
