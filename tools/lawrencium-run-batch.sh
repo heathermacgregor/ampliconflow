@@ -12,6 +12,19 @@ REPO="$WORK/ampliconflow"
 STUDIES="${1:-$WORK/studies.txt}"
 
 echo "== environment =="
+if ! command -v conda >/dev/null 2>&1; then
+  for prefix in "$HOME/miniconda3" "$HOME/miniconda" "$HOME/anaconda3" /opt/conda; do
+    if [ -f "$prefix/etc/profile.d/conda.sh" ]; then
+      # shellcheck disable=SC1091
+      source "$prefix/etc/profile.d/conda.sh"
+      break
+    fi
+  done
+fi
+command -v conda >/dev/null 2>&1 || {
+  echo "conda not found; run lawrencium-setup.sh first" >&2
+  exit 1
+}
 CONDA_BASE="$(conda info --base)"
 # shellcheck disable=SC1091
 source "$CONDA_BASE/etc/profile.d/conda.sh"
