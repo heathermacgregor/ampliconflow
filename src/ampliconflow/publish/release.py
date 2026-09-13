@@ -127,6 +127,76 @@ def _published_point(enrichment: dict[str, Any]) -> tuple[float, float] | None:
     return None
 
 
+CONTRACT_SAMPLE_FIELDS = frozenset(
+    {
+        "sample_accession",
+        "study_accession",
+        "latitude",
+        "longitude",
+        "geo_source",
+        "environment_term",
+        "collection_date",
+    }
+)
+LATITUDE_KEY = re.compile(r"^(lat|latitude)", re.IGNORECASE)
+LONGITUDE_KEY = re.compile(r"^(lon|lng|long|longitude)", re.IGNORECASE)
+DATE_KEY = re.compile(r"(collection|sampl|collect).*date|^date$", re.IGNORECASE)
+
+
+def _column_name(key: str) -> str:
+    """The parquet-safe name of a paper column: ``Depth (cm)`` -> ``depth_cm``."""
+    text = re.sub(r"[^0-9a-z]+", "_", str(key).strip().lower())
+    return text.strip("_")[:60]
+
+
+def _paper_columns(paper: dict[str, Any]) -> dict[str, str]:
+    """A linked row's values as columns, minus the ones the contract already names."""
+    columns: dict[str, str] = {}
+    for key, value in (paper or {}).items():
+        name = _column_name(key)
+        clean = _text(value)
+        if not name or clean is None or name in CONTRACT_SAMPLE_FIELDS:
+            continue
+        columns[name] = clean
+    return columns
+
+
+def _paper_point(paper: dict[str, Any]) -> tuple[float, float] | None:
+    """The coordinates a linked row states, when it states both."""
+    latitude = longitude = None
+    for key, value in (paper or {}).items():
+        number = _number(value)
+        if number is None:
+            continue
+        if latitude is None and LATITUDE_KEY.match(key):
+            latitude = number
+        elif longitude is None and LONGITUDE_KEY.match(key):
+            longitude = number
+    if latitude is None or longitude is None:
+        return None
+    if not (-90 <= latitude <= 90) or not (-180 <= longitude <= 180):
+        return None
+    return latitude, longitude
+
+
+def _paper_date(paper: dict[str, Any]) -> str | None:
+    """The collection date a linked row states (an Excel serial is converted)."""
+    for key, value in (paper or {}).items():
+        if not DATE_KEY.search(key):
+            continue
+        text = _text(value)
+        if text is None:
+            continue
+        if text.isdigit():
+            from ..enrich.linking import excel_serial_to_date
+
+            converted = excel_serial_to_date(text)
+            if converted:
+                return converted
+        return text
+    return None
+
+
 def _published_value(enrichment: dict[str, Any], field: str) -> Any:
     """A protocol value the paper states, unwrapped from its provenance record."""
     entry = (enrichment.get("protocol") or {}).get(field)
@@ -248,6 +318,7 @@ def write_release(
     run_rows, sample_rows = _metadata_rows(run_dir, run_manifest.study_accession)
     enrichment = _enrichment(run_dir, run_manifest.study_accession)
     published_point = _published_point(enrichment)
+    linked_samples = enrichment.get("samples") or {}
     published_primers = _published_value(enrichment, "primers") or []
     published_region = _published_value(enrichment, "subfragment")
 
@@ -336,22 +407,36 @@ def write_release(
         "environment_term": [],
         "collection_date": [],
     }
+    # Columns the paper adds per sample (depth, altitude, its own location string...), unioned
+    # over the linked rows so every sample gets the same shape.
+    paper_columns = {sample: _paper_columns(linked_samples.get(sample, {})) for sample in samples}
+    extra_names = sorted({name for columns in paper_columns.values() for name in columns})
+    extra_values: dict[str, list[Any]] = {name: [] for name in extra_names}
+
     for sample in samples:
         row = sample_rows.get(sample, {})
+        paper = linked_samples.get(sample, {})
         lat, lon = _point(row)
         geo_source = "metadata" if lat is not None and lon is not None else "none"
-        if (lat is None or lon is None) and published_point is not None:
-            # The archive carried no coordinates; the paper did. Say so.
-            lat, lon = published_point
-            geo_source = "publication"
+        if lat is None or lon is None:
+            # The archive carried no coordinates; the paper's own row did, or the study's
+            # single paper coordinate does. Either way the release says which.
+            paper_point = _paper_point(paper) or published_point
+            if paper_point is not None:
+                lat, lon = paper_point
+                geo_source = "publication"
         sample_columns["sample_accession"].append(sample)
         sample_columns["study_accession"].append(study_accession)
         sample_columns["latitude"].append(lat)
         sample_columns["longitude"].append(lon)
         sample_columns["geo_source"].append(geo_source if lat is not None else "none")
         sample_columns["environment_term"].append(_environment(row))
-        sample_columns["collection_date"].append(_text(row.get("collection_date")))
-    _write_parquet(out / "samples.parquet", sample_columns)
+        sample_columns["collection_date"].append(
+            _text(row.get("collection_date")) or _paper_date(paper)
+        )
+        for name in extra_names:
+            extra_values[name].append(paper_columns[sample].get(name))
+    _write_parquet(out / "samples.parquet", {**sample_columns, **extra_values})
 
     _write_parquet(
         out / "studies.parquet",
@@ -465,6 +550,13 @@ def write_release(
             "coordinates": bool(published_point),
             "fields": used,
         }
+        linked = sum(1 for sample in samples if sample in linked_samples)
+        if linked:
+            summary["enrichment"]["samples_linked"] = linked
+            summary["enrichment"]["sample_fields"] = extra_names
+            summary["enrichment"]["sample_geo_source"] = sum(
+                1 for value in sample_columns["geo_source"] if value == "publication"
+            )
     formats.write_json(out / "summary.json", summary)
 
     files = [

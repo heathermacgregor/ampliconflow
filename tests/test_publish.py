@@ -312,3 +312,76 @@ def test_a_paper_fills_the_gaps_and_the_release_says_so(tmp_path):
     assert summary["enrichment"]["source"] == "publication"
     assert summary["enrichment"]["coordinates"] is True
     assert manifest["publication"]["doi"] == "10.1/abc"
+
+
+def test_per_sample_paper_values_reach_the_release(tmp_path):
+    """The linked supplement rows land on the sample they belong to, with the source said."""
+    run_dir = tmp_path / "run"
+    (run_dir / "table").mkdir(parents=True)
+    (run_dir / "metadata").mkdir()
+    formats.write_table(
+        run_dir / "table" / "counts.parquet",
+        {
+            "feature_id": FEATURES,
+            "sequence": SEQUENCES,
+            "taxonomy": [TAXONOMY[fid] for fid in FEATURES],
+            "DRR1": [5, 0, 3],
+        },
+    )
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "study_accession": "PRJTEST",
+                "created_at": "2026-09-12T00:00:00+00:00",
+                "tool_versions": {"ampliconflow": "0.0.1"},
+                "feature_table": {
+                    "engine": "vsearch",
+                    "artifacts": {"counts": "table/counts.parquet"},
+                },
+            }
+        )
+    )
+    (run_dir / "metadata" / "PRJTEST.runs.json").write_text(
+        json.dumps({"DRR1": {"run_accession": "DRR1", "sample_accession": "SAMD1"}})
+    )
+    # the archive has no coordinates, no date, no depth for this sample
+    (run_dir / "metadata" / "PRJTEST.samples.json").write_text(
+        json.dumps({"SAMD1": {"sample_accession": "SAMD1"}})
+    )
+    # ... but the paper's linked row does
+    (run_dir / "metadata" / "PRJTEST.enrichment.json").write_text(
+        json.dumps(
+            {
+                "accession": "PRJTEST",
+                "publications": [{"source": "europepmc", "id": "1", "doi": "10.1/abc"}],
+                "samples": {
+                    "SAMD1": {
+                        "Soil Community": "S49",
+                        "Latitude": "35.4255166",
+                        "Longitude": "-106.6498",
+                        "Altitude": "5405",
+                        "Collection Date": "43300",
+                        "Depth": "0-2cm",
+                    }
+                },
+                "link": {"linked": 1, "strategies": {"label": 1}},
+            }
+        )
+    )
+    out = tmp_path / "release"
+
+    manifest = write_release(run_dir, out)
+
+    samples = pq.read_table(out / "samples.parquet").to_pydict()
+    assert samples["geo_source"] == ["publication"]
+    assert samples["latitude"] == [35.4255166]
+    assert samples["longitude"] == [-106.6498]
+    assert samples["collection_date"] == ["2018-07-19"]  # the Excel serial, converted
+    assert samples["depth"] == ["0-2cm"]
+    assert samples["altitude"] == ["5405"]
+    assert samples["soil_community"] == ["S49"]
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["enrichment"]["samples_linked"] == 1
+    assert "depth" in summary["enrichment"]["sample_fields"]
+    assert "depth" in manifest["enrichment"]["sample_fields"]
