@@ -62,8 +62,31 @@ ENA_DECLARED = ENA_STUDY.replace(
 )
 
 
+NCBI_EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
+OPENALEX = "https://api.openalex.org/works"
+CROSSREF = "https://api.crossref.org/works"
+# A BioProject record with no paper attached and one submitting organization.
+EMPTY_BIOPROJECT = (
+    '<RecordSet><DocumentSummary uid="1"><Project><ProjectID>'
+    '<ArchiveID accession="PRJTEST" archive="NCBI" id="1"/></ProjectID></Project>'
+    "<Submission><Description><Organization role=\"owner\" type=\"institute\">"
+    "<Name>University of Rue</Name></Organization></Description></Submission>"
+    "</DocumentSummary></RecordSet>"
+)
+
+
 def _ena_route(payload: str = ENA_STUDY):
     return respx.get(ENA_XML).mock(return_value=httpx.Response(200, text=payload))
+
+
+def _ncbi_route(payload: str = EMPTY_BIOPROJECT):
+    return respx.get(NCBI_EFETCH).mock(return_value=httpx.Response(200, text=payload))
+
+
+def _loose_ok():
+    """The two extra indexes answer, with nothing: enough for a test that misses."""
+    respx.get(OPENALEX).mock(return_value=httpx.Response(200, json={"results": []}))
+    respx.get(CROSSREF).mock(return_value=httpx.Response(200, json={"message": {"items": []}}))
 
 
 
@@ -132,6 +155,7 @@ def test_title_search_parses_dedupes_and_keeps_the_payload(tmp_path):
         return httpx.Response(200, json=EPMC_EMPTY if query.startswith("PRJTEST") else EPMC_HIT)
 
     _ena_route(ENA_STUDY)
+    _ncbi_route()
     route = respx.get(EPMC_SEARCH).mock(side_effect=handler)
     finder = _finder(tmp_path)
 
@@ -154,6 +178,7 @@ def test_title_search_parses_dedupes_and_keeps_the_payload(tmp_path):
 @respx.mock
 def test_second_run_is_served_from_the_cache(tmp_path):
     _ena_route(ENA_STUDY)
+    _ncbi_route()
     route = respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_HIT))
     finder = _finder(tmp_path)
 
@@ -178,6 +203,7 @@ def test_second_run_is_served_from_the_cache(tmp_path):
 @respx.mock
 def test_pubmed_fallback_when_europe_pmc_finds_nothing(tmp_path):
     _ena_route(ENA_STUDY)
+    _ncbi_route()
     respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_EMPTY))
     respx.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").mock(
         return_value=httpx.Response(200, json=PUBMED_SEARCH)
@@ -215,6 +241,7 @@ def test_full_text_is_kept_raw(tmp_path):
 def test_a_dead_source_falls_through_to_the_other(tmp_path):
     # Europe PMC is down (503 on every attempt); PubMed still answers.
     _ena_route()
+    _ncbi_route()
     respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(503))
     respx.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").mock(
         return_value=httpx.Response(200, json=PUBMED_SEARCH)
@@ -235,6 +262,9 @@ def test_a_dead_source_falls_through_to_the_other(tmp_path):
 @respx.mock
 def test_every_source_down_is_one_clean_error(tmp_path):
     respx.get(ENA_XML).mock(return_value=httpx.Response(503))
+    respx.get(NCBI_EFETCH).mock(return_value=httpx.Response(503))
+    respx.get(OPENALEX).mock(return_value=httpx.Response(503))
+    respx.get(CROSSREF).mock(return_value=httpx.Response(503))
     respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(503))
     respx.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").mock(
         return_value=httpx.Response(503)
@@ -326,6 +356,7 @@ def test_the_supplement_is_read_when_asked(tmp_path):
 
 @respx.mock
 def test_a_declared_pubmed_id_is_read_before_any_search(tmp_path):
+    _ncbi_route()
     _ena_route(ENA_DECLARED)
     # The accession query and the title query both find nothing; only the declared PMID hits.
     def handler(request):
@@ -345,6 +376,7 @@ def test_a_declared_pubmed_id_is_read_before_any_search(tmp_path):
 @respx.mock
 def test_the_submitters_organization_confirms_a_loose_title(tmp_path):
     _ena_route()
+    _ncbi_route()
     loose = {
         "hitCount": 2,
         "resultList": {
@@ -376,6 +408,7 @@ def test_the_submitters_organization_confirms_a_loose_title(tmp_path):
     respx.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").mock(
         return_value=httpx.Response(200, json={"esearchresult": {"idlist": []}})
     )
+    _loose_ok()
     finder = _finder(tmp_path)
 
     found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST",
@@ -387,3 +420,68 @@ def test_the_submitters_organization_confirms_a_loose_title(tmp_path):
     assert found[0].organization_match is True
     assert [publication.doi for publication in finder.candidates] == ["10.1/other"]
     assert finder.candidates[0].organization_match is False
+
+
+@respx.mock
+def test_an_ncbi_bioproject_declares_the_paper(tmp_path):
+    # ENA carries no paper; NCBI's BioProject record does. Both are read.
+    _ena_route()
+    bioproject = EMPTY_BIOPROJECT.replace(
+        "<Submission>",
+        "<Publication id=\"777\" status=\"ePublished\">"
+        "<DbType>ePubmed</DbType></Publication><Submission>",
+    )
+    _ncbi_route(bioproject)
+
+    def handler(request):
+        query = request.url.params.get("query", "")
+        return httpx.Response(200, json=EPMC_HIT if "EXT_ID:777" in query else EPMC_EMPTY)
+
+    respx.get(EPMC_SEARCH).mock(side_effect=handler)
+    finder = _finder(tmp_path)
+
+    found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST",
+                        full_text=False, supplements=False)
+
+    assert found and found[0].match == "declared"
+    assert finder.ncbi_bioproject("PRJTEST")[1] == "University of Rue"
+
+
+@respx.mock
+def test_openalex_supplies_a_confirmed_candidate(tmp_path):
+    # Europe PMC misses; OpenAlex returns the paper with the submitter's institution.
+    _ena_route()
+    _ncbi_route()
+    respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_EMPTY))
+    respx.get(CROSSREF).mock(return_value=httpx.Response(200, json={"message": {"items": []}}))
+    respx.get(OPENALEX).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "id": "https://openalex.org/W1",
+                        "doi": "https://doi.org/10.1/oa",
+                        "title": "Simulated nitrogen deposition shapes soil communities",
+                        "publication_year": 2023,
+                        "authorships": [
+                            {"institutions": [{"display_name": "University of Rue"}]}
+                        ],
+                        "open_access": {"is_oa": True},
+                    }
+                ]
+            },
+        )
+    )
+    respx.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").mock(
+        return_value=httpx.Response(200, json={"esearchresult": {"idlist": []}})
+    )
+    finder = _finder(tmp_path)
+
+    found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST",
+                        full_text=False, supplements=False)
+
+    assert [publication.source for publication in found] == ["openalex"]
+    assert found[0].doi == "10.1/oa"
+    assert found[0].organization_match is True
+    assert found[0].match == "verified"

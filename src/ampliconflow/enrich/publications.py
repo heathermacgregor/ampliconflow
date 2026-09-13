@@ -1,9 +1,16 @@
-"""Find the papers a study's data was published in (Europe PMC, then PubMed).
+"""Find the papers a study's data was published in.
 
-An accession is not a publication key: asking Europe PMC or PubMed for `PRJEB69514` finds
-nothing, while the study *title* finds the paper. So the path is title -> Europe PMC search
--> DOI/PMCID -> abstract, and for an open-access article the full text as well. Accession
-lookups are still tried first, because they are cheap and sometimes hit.
+An accession is not a publication key: asking an index for `PRJEB69514` finds nothing,
+while the study *title* finds the paper. So the order is: what the archives declare, then
+an exact title search, then a scored loose-title search confirmed by the submitter's
+organization.
+
+Declarations are read from both archives, because their coverage differs: ENA's study XML
+(`<DB>PUBMED</DB>` / `center_name`) and NCBI's BioProject record (`<Publication>`, the
+submitting `<Organization>`), where an SRA study's paper is attached. Searches run across
+several indexes: Europe PMC (which also returns preprints, so bioRxiv and medRxiv are
+covered), OpenAlex and Crossref (both carry author institutions). PubMed is the last
+fallback, only when Europe PMC answered with nothing at all.
 
 Every response is kept raw before it is parsed and cached on disk (Rue's raw-first rule,
 2026-09-10), so a second run is offline and the original is recoverable. A publication
@@ -42,6 +49,10 @@ PUBMED_SEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_SUMMARY = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
 USER_AGENT = "ampliconflow/0.0.1 (+https://github.com/)"
 ENA_XML = "https://www.ebi.ac.uk/ena/browser/api/xml"
+NCBI_EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
+OPENALEX = "https://api.openalex.org/works"
+CROSSREF = "https://api.crossref.org/works"
+MAILTO = "macgregor@berkeley.edu"  # a polite contact for the open APIs that ask for one
 # A scored title match below this (or sharing fewer words) is not close enough to keep.
 TITLE_CANDIDATE_THRESHOLD = 0.55
 TITLE_CANDIDATE_MIN_SHARED = 3
@@ -233,6 +244,73 @@ class PublicationFinder:
         self._keep(accession, "ena_study", text, answered)
         return _pubmed_ids(text), _center_name(text)
 
+    def ncbi_bioproject(self, accession: str) -> tuple[list[str], str | None]:
+        """The PMIDs NCBI's BioProject record declares, and its submitting organization.
+
+        An SRA study's paper is attached to its BioProject, and a project mirrored in ENA
+        often carries the link on one side and not the other, so both archives are read.
+        """
+        text, answered = self._get(
+            NCBI_EFETCH, {"db": "bioproject", "id": accession, "rettype": "xml"}
+        )
+        self._keep(accession, "ncbi_bioproject", text, answered)
+        return _ncbi_pubmed_ids(text), _ncbi_organization(text)
+
+    # -- searching more than one index -----------------------------------------
+
+    def openalex(self, query: str, *, accession: str, limit: int = 10) -> list[Publication]:
+        """OpenAlex title search; carries every author's institutions and the preprints."""
+        text, url = self._get(OPENALEX, {"search": query, "per-page": limit, "mailto": MAILTO})
+        payload = self._json(text, url)
+        provenance = self._keep(accession, f"openalex_{_slug(query)}", payload, url)
+        found: list[Publication] = []
+        for row in payload.get("results", []) or []:
+            doi = (row.get("doi") or "").replace("https://doi.org/", "") or None
+            found.append(
+                Publication(
+                    source="openalex",
+                    id=str(row.get("id") or doi or ""),
+                    doi=doi,
+                    title=row.get("title") or row.get("display_name"),
+                    year=_year(row.get("publication_year")),
+                    journal=((row.get("primary_location") or {}).get("source") or {}).get(
+                        "display_name"
+                    ),
+                    affiliations=_openalex_affiliations(row),
+                    open_access=bool((row.get("open_access") or {}).get("is_oa")),
+                    url=row.get("id"),
+                    provenance=provenance,
+                )
+            )
+        return [publication for publication in found if publication.id]
+
+    def crossref(self, query: str, *, accession: str, limit: int = 10) -> list[Publication]:
+        """Crossref bibliographic search; the DOI of record, with author affiliations."""
+        text, url = self._get(
+            CROSSREF, {"query.bibliographic": query, "rows": limit, "mailto": MAILTO}
+        )
+        payload = self._json(text, url)
+        provenance = self._keep(accession, f"crossref_{_slug(query)}", payload, url)
+        found: list[Publication] = []
+        for item in (payload.get("message", {}) or {}).get("items", []) or []:
+            doi = item.get("DOI")
+            issued = ((item.get("issued") or {}).get("date-parts") or [[None]])[0]
+            found.append(
+                Publication(
+                    source="crossref",
+                    id=doi or "",
+                    doi=doi,
+                    title=(item.get("title") or [None])[0],
+                    journal=(item.get("container-title") or [None])[0],
+                    year=_year(issued[0] if issued else None),
+                    authors=_crossref_authors(item),
+                    affiliations=_crossref_affiliations(item),
+                    url=f"https://doi.org/{doi}" if doi else None,
+                    provenance=provenance,
+                )
+            )
+        return [publication for publication in found if publication.id]
+
     def _json(self, text: str, url: str) -> dict[str, Any]:
         import json
 
@@ -290,13 +368,20 @@ class PublicationFinder:
         self.candidates = []
         found: list[Publication] = []
 
-        # 1. the archive's own declaration (authoritative, no title guessing)
+        # 1. what the archives themselves declare (authoritative, no title guessing); ENA
+        #    and NCBI BioProject are read together, since their coverage differs.
         declared_pmids: list[str] = []
         center: str | None = None
         if accession:
-            declared_pmids, center = self._try_value(
-                "ena study", lambda: self.ena_study(accession), ([], None)
-            )
+            for what, call in (
+                ("ena study", lambda: self.ena_study(accession)),
+                ("ncbi bioproject", lambda: self.ncbi_bioproject(accession)),
+            ):
+                pmids, org = self._try_value(what, call, ([], None))
+                for pmid in pmids:
+                    if pmid not in declared_pmids:
+                        declared_pmids.append(pmid)
+                center = center or org
             for pmid in declared_pmids[:limit]:
                 for publication in self._try(
                     "europepmc declared",
@@ -348,16 +433,32 @@ class PublicationFinder:
                 publication.match_score = _title_similarity(clean, publication.title or "")[0]
             found.extend(exact)
             if candidates and not exact and not declared_pmids:
-                # No exact hit and no declaration: cast wider, then score every title.
-                for publication in search(
-                    "europepmc loose",
-                    lambda: self.europepmc(clean, accession=key, limit=max(limit * 2, 10)),
+                # No exact hit and no declaration: cast wider across three indexes, then
+                # score every title. Europe PMC also returns preprints (bioRxiv, medRxiv);
+                # OpenAlex and Crossref add author institutions the confirmation can use.
+                for what, call in (
+                    (
+                        "europepmc loose",
+                        lambda: self.europepmc(clean, accession=key, limit=max(limit * 2, 10)),
+                    ),
+                    (
+                        "openalex",
+                        lambda: self.openalex(clean, accession=key, limit=max(limit * 2, 10)),
+                    ),
+                    (
+                        "crossref",
+                        lambda: self.crossref(clean, accession=key, limit=max(limit * 2, 10)),
+                    ),
                 ):
-                    score, shared = _title_similarity(clean, publication.title or "")
-                    publication.match_score = score
-                    if score >= TITLE_CANDIDATE_THRESHOLD and shared >= TITLE_CANDIDATE_MIN_SHARED:
-                        publication.match = "candidate"
-                        self.candidates.append(publication)
+                    for publication in search(what, call):
+                        score, shared = _title_similarity(clean, publication.title or "")
+                        publication.match_score = score
+                        if (
+                            score >= TITLE_CANDIDATE_THRESHOLD
+                            and shared >= TITLE_CANDIDATE_MIN_SHARED
+                        ):
+                            publication.match = "candidate"
+                            self.candidates.append(publication)
 
         if not found and searched and failed == searched:
             raise SourceError("every source failed: " + "; ".join(self.failures))
@@ -512,6 +613,63 @@ def _center_name(xml_text: str) -> str | None:
         if node is not None and node.get("center_name"):
             return node.get("center_name")
     return None
+
+
+def _ncbi_pubmed_ids(xml_text: str) -> list[str]:
+    """The PMIDs an NCBI BioProject XML declares, in order, deduplicated."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return []
+    ids: list[str] = []
+    for publication in root.iter("Publication"):
+        if (publication.findtext("DbType") or "").strip().lower() in ("epubmed", "pubmed"):
+            value = (publication.get("id") or "").strip()
+            if value and value not in ids:
+                ids.append(value)
+    return ids
+
+
+def _ncbi_organization(xml_text: str) -> str | None:
+    """The submitting organization on an NCBI BioProject XML record, when present."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+    node = root.find(".//Organization/Name")
+    return node.text.strip() if node is not None and node.text else None
+
+
+def _openalex_affiliations(row: dict[str, Any]) -> list[str]:
+    """Every institution named across an OpenAlex work's authorships, deduplicated."""
+    names: list[str] = []
+    for authorship in row.get("authorships") or []:
+        for institution in authorship.get("institutions") or []:
+            name = institution.get("display_name")
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def _crossref_authors(item: dict[str, Any]) -> str | None:
+    """The first few author names on a Crossref item, given then family."""
+    names = [
+        " ".join(part for part in (author.get("given"), author.get("family")) if part)
+        for author in item.get("author") or []
+    ]
+    names = [name for name in names if name]
+    return ", ".join(names[:8]) or None
+
+
+def _crossref_affiliations(item: dict[str, Any]) -> list[str]:
+    """Every author affiliation a Crossref item carries, deduplicated."""
+    names: list[str] = []
+    for author in item.get("author") or []:
+        for affiliation in author.get("affiliation") or []:
+            name = affiliation.get("name")
+            if name and name not in names:
+                names.append(name)
+    return names
 
 
 def _affiliations(row: dict[str, Any]) -> list[str]:
