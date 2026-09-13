@@ -1144,8 +1144,15 @@ def enrich():
 )
 @click.option("--limit", type=int, default=5, show_default=True)
 @click.option("--full-text", is_flag=True, default=False, help="Also keep open-access full text")
+@click.option(
+    "--run-dir",
+    "run_dir",
+    default=None,
+    type=click.Path(path_type=str),
+    help="Also write metadata/<accession>.enrichment.json here, for `publish`",
+)
 @click.pass_obj
-def enrich_publications(cfg, accession, title, limit, full_text):
+def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
     """Find the papers a study's data was published in (Europe PMC, then PubMed)."""
     from .cache import MetadataCache
     from .enrich.publications import PublicationFinder
@@ -1162,12 +1169,28 @@ def enrich_publications(cfg, accession, title, limit, full_text):
         raise click.ClickException(str(error)) from error
     for failure in finder.failures:
         click.echo(f"warn: {failure}", err=True)
-    formats.write_json(
-        cfg.path("publications", f"{accession}.json"),
-        [publication.model_dump() for publication in found],
-    )
+    # The papers say how the data was made and where the samples were taken. Extract what
+    # the text states, each value with its provenance, and keep it as one artifact.
+    from .enrich.protocols import extract_coordinates, extract_protocol
+
+    text = " ".join([title or "", *[publication.abstract or "" for publication in found]]).strip()
+    source_url = found[0].provenance.get("source") if found else None
+    protocol = {
+        name: item.to_json() for name, item in extract_protocol(text, source_url=source_url).items()
+    }
+    coordinates = [coordinate.model_dump() for coordinate in extract_coordinates(text)]
+    artifact = {
+        "accession": accession,
+        "title": title,
+        "publications": [publication.model_dump() for publication in found],
+        "protocol": protocol,
+        "coordinates": coordinates,
+    }
+    formats.write_json(cfg.path("publications", f"{accession}.json"), artifact)
+    if run_dir:
+        formats.write_json(Path(run_dir) / "metadata" / f"{accession}.enrichment.json", artifact)
     if cfg.as_json:
-        click.echo(json.dumps([publication.model_dump() for publication in found], indent=2))
+        click.echo(json.dumps(artifact, indent=2))
         return
     if not found:
         hint = (
@@ -1181,6 +1204,10 @@ def enrich_publications(cfg, accession, title, limit, full_text):
         if publication.doi:
             click.echo(f"    doi {publication.doi}")
         click.echo(f"    {publication.source}: {publication.provenance.get('source')}")
+    if protocol:
+        click.echo("protocol from the text: " + ", ".join(sorted(protocol)))
+    if coordinates:
+        click.echo(f"coordinates in the text: {len(coordinates)} pair(s)")
 
 
 @main.command("import-h5ad")

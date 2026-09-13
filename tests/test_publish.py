@@ -237,3 +237,78 @@ def test_install_release_copies_only_the_site_files(tmp_path):
     # the data files stay in the release directory, for the data store
     assert not (destination / "features.parquet").exists()
     assert not (destination / "tables").exists()
+
+
+def test_a_paper_fills_the_gaps_and_the_release_says_so(tmp_path):
+    """No coordinates in the archive, no primers in a verdict: the paper supplies both."""
+    run_dir = tmp_path / "run"
+    (run_dir / "table").mkdir(parents=True)
+    (run_dir / "metadata").mkdir()
+    formats.write_table(
+        run_dir / "table" / "counts.parquet",
+        {
+            "feature_id": FEATURES,
+            "sequence": SEQUENCES,
+            "taxonomy": [TAXONOMY[fid] for fid in FEATURES],
+            "DRR1": [5, 0, 3],
+        },
+    )
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "study_accession": "PRJTEST",
+                "created_at": "2026-09-12T00:00:00+00:00",
+                "tool_versions": {"ampliconflow": "0.0.1"},
+                "feature_table": {
+                    "engine": "vsearch",
+                    "artifacts": {"counts": "table/counts.parquet"},
+                },
+            }
+        )
+    )
+    # the archive carries no coordinates and no method
+    (run_dir / "metadata" / "PRJTEST.runs.json").write_text(
+        json.dumps({"DRR1": {"run_accession": "DRR1", "sample_accession": "SAMD1"}})
+    )
+    (run_dir / "metadata" / "PRJTEST.samples.json").write_text(
+        json.dumps({"SAMD1": {"sample_accession": "SAMD1"}})
+    )
+    # what `ampflow enrich publications --run-dir` leaves behind
+    (run_dir / "metadata" / "PRJTEST.enrichment.json").write_text(
+        json.dumps(
+            {
+                "accession": "PRJTEST",
+                "publications": [
+                    {
+                        "source": "europepmc",
+                        "id": "1",
+                        "doi": "10.1/abc",
+                        "title": "A paper",
+                        "year": 2024,
+                    }
+                ],
+                "protocol": {
+                    "primers": {"value": ["515F", "806R"], "source": "publication"},
+                    "subfragment": {"value": "V4", "source": "publication"},
+                },
+                "coordinates": [{"latitude": 37.182, "longitude": -91.174, "snippet": "37.182 N"}],
+            }
+        )
+    )
+    out = tmp_path / "release"
+
+    manifest = write_release(run_dir, out)
+
+    samples = pq.read_table(out / "samples.parquet").to_pydict()
+    assert samples["geo_source"] == ["publication"]
+    assert samples["latitude"] == [37.182]
+
+    runs = pq.read_table(out / "runs.parquet").to_pydict()
+    assert runs["primers"] == [["515F", "806R"]]
+    assert runs["region"] == ["V4"]
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["publication"]["doi"] == "10.1/abc"
+    assert summary["enrichment"]["source"] == "publication"
+    assert summary["enrichment"]["coordinates"] is True
+    assert manifest["publication"]["doi"] == "10.1/abc"

@@ -22,6 +22,12 @@ The pipeline writes a `metadata` section in every run report and puts the resolv
 `platform` on the run verdict, so `qc/cohorts.py` now groups by target gene, subfragment,
 anchored primers and platform.
 
+The publication path is built (`enrich/publications.py`, `enrich/protocols.py`): a study's
+paper is found by accession then title (Europe PMC, PubMed fallback), kept raw and cached,
+and the text's protocol fields and coordinates are extracted with provenance. `write_release`
+uses them only to fill gaps, and records `geo_source: publication`. Known limit: primer names
+are matched against the packaged snapshot, so a paper's own alias for a primer is not matched.
+
 Built since: the sample XML path (custom `SAMPLE_ATTRIBUTE` tags are the submitted
 columns the portal catalog drops); the ENA adapter and the raw payload store (`sources/ena.py`,
 `sources/raw.py`; raw-first, hashed per record, at every level). Not yet built: the

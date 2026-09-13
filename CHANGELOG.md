@@ -33,6 +33,16 @@ Format follows Keep a Changelog; versioning follows SemVer.
   and sha256; a source that is down is reported and does not stop the search. The result is
   written to `<root>/publications/<accession>.json`.
 
+- The publication path is wired into the release. `extract_protocol` reads what a paper states
+  (extraction kit, polymerase, platform, V-region, primers by their snapshot names, PCR
+  cycles) and `extract_coordinates` reads the latitude/longitude pairs it prints, each value
+  with provenance (source `publication`, the URL, the sha256 of the text). `ampflow enrich
+  publications --run-dir DIR` writes `metadata/<study>.enrichment.json`; `write_release` uses
+  it as a fallback — a sample with no archive coordinates gets the paper's, recorded as
+  `geo_source: publication`, and a run with no verdict gets the paper's primers and region —
+  and the summary and manifest carry the paper (id, doi, title, year) and an `enrichment`
+  block saying what came from it.
+
 ### Changed
 - `ampflow publish` takes a pipeline run directory, not an h5ad: it reads the run
   manifest, the feature table under `table/` and (when present) the ingested

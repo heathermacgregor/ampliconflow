@@ -108,6 +108,33 @@ def _metadata_rows(run_dir: Path, study: str) -> tuple[dict[str, dict], dict[str
     return load(f"{study}.runs.json"), load(f"{study}.samples.json")
 
 
+def _enrichment(run_dir: Path, study: str) -> dict[str, Any]:
+    """The publication-derived fields for a study, when the enrich step wrote them.
+
+    `ampflow enrich publications --run-dir DIR` leaves this next to the run's metadata.
+    """
+    path = run_dir / METADATA_DIR / f"{study}.enrichment.json"
+    return formats.read_json(path) if path.exists() else {}
+
+
+def _published_point(enrichment: dict[str, Any]) -> tuple[float, float] | None:
+    """The first coordinate pair a paper printed, when the archive carries none."""
+    for coordinate in enrichment.get("coordinates") or []:
+        try:
+            return float(coordinate["latitude"]), float(coordinate["longitude"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return None
+
+
+def _published_value(enrichment: dict[str, Any], field: str) -> Any:
+    """A protocol value the paper states, unwrapped from its provenance record."""
+    entry = (enrichment.get("protocol") or {}).get(field)
+    if isinstance(entry, dict):
+        return entry.get("value")
+    return entry
+
+
 def _aggregate(
     feature_table: FeatureTable, sample_of: dict[str, str]
 ) -> tuple[list[str], list[dict[str, int]]]:
@@ -219,6 +246,10 @@ def write_release(
 
     feature_table = read_count_table(_counts_path(run_dir, run_manifest))
     run_rows, sample_rows = _metadata_rows(run_dir, run_manifest.study_accession)
+    enrichment = _enrichment(run_dir, run_manifest.study_accession)
+    published_point = _published_point(enrichment)
+    published_primers = _published_value(enrichment, "primers") or []
+    published_region = _published_value(enrichment, "subfragment")
 
     # The count table is keyed by run accession; the contract wants samples. Resolve each
     # run through the ingest table, then aggregate, so two runs of one sample merge.
@@ -288,8 +319,11 @@ def write_release(
         run_columns["target_gene"].append(
             _target_gene(verdict) or run_field(run, "target_gene") or gene
         )
-        run_columns["region"].append(verdict.subfragment if verdict else run_field(run, "region"))
-        run_columns["primers"].append(list(verdict.primers) if verdict else [])
+        run_columns["region"].append(
+            (verdict.subfragment if verdict else run_field(run, "region")) or published_region
+        )
+        from_verdict = list(verdict.primers) if verdict and verdict.primers else []
+        run_columns["primers"].append(from_verdict or list(published_primers))
     _write_parquet(out / "runs.parquet", run_columns)
 
     # samples.parquet: one row per sample. Coordinates come from the ingest table only.
@@ -305,12 +339,16 @@ def write_release(
     for sample in samples:
         row = sample_rows.get(sample, {})
         lat, lon = _point(row)
+        geo_source = "metadata" if lat is not None and lon is not None else "none"
+        if (lat is None or lon is None) and published_point is not None:
+            # The archive carried no coordinates; the paper did. Say so.
+            lat, lon = published_point
+            geo_source = "publication"
         sample_columns["sample_accession"].append(sample)
         sample_columns["study_accession"].append(study_accession)
         sample_columns["latitude"].append(lat)
         sample_columns["longitude"].append(lon)
-        has_point = lat is not None and lon is not None
-        sample_columns["geo_source"].append("metadata" if has_point else "none")
+        sample_columns["geo_source"].append(geo_source if lat is not None else "none")
         sample_columns["environment_term"].append(_environment(row))
         sample_columns["collection_date"].append(_text(row.get("collection_date")))
     _write_parquet(out / "samples.parquet", sample_columns)
@@ -407,6 +445,26 @@ def write_release(
     }
     if run_manifest.producer:
         summary["producer"] = run_manifest.producer
+    published = enrichment.get("publications") or []
+    publication_block = (
+        {
+            key: published[0].get(key)
+            for key in ("source", "id", "doi", "title", "year")
+            if published[0].get(key)
+        }
+        if published
+        else None
+    )
+    if publication_block:
+        summary["publication"] = publication_block
+        used = sorted(
+            name for name in ("primers", "subfragment") if _published_value(enrichment, name)
+        )
+        summary["enrichment"] = {
+            "source": "publication",
+            "coordinates": bool(published_point),
+            "fields": used,
+        }
     formats.write_json(out / "summary.json", summary)
 
     files = [
@@ -430,6 +488,8 @@ def write_release(
         "title": release_title,
         "description": description,
         "producer": run_manifest.producer,
+        "publication": summary.get("publication"),
+        "enrichment": summary.get("enrichment"),
         "pipeline_version": run_manifest.producer or ampliconflow_version,
         "published_with": ampliconflow_version,
         "created_at": summary["created_at"],
