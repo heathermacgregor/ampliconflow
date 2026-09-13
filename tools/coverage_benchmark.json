@@ -1,0 +1,8 @@
+[
+  {"accession": "PRJEB69514", "paper": "10.3389/fmars.2024.1341619", "note": "title differs from study title; found by accession"},
+  {"accession": "PRJNA851447", "paper": "10.21203/rs.3.rs-2086262/v1", "note": "paper title is an anagram of the study title; preprint"},
+  {"accession": "PRJNA529679", "paper": "31406327", "note": "human genome, not 16S; both archives declare the PMID"},
+  {"accession": "PRJEB2206", "paper": "20729318", "note": "ENA study XML declares the PMID; OpenAlex finds nothing"},
+  {"accession": "PRJNA715505", "paper": null, "note": "control: no paper in either archive, none by accession"},
+  {"accession": "PRJDB12980", "paper": null, "note": "control: legacy release, no declared paper"}
+]
