@@ -1,6 +1,10 @@
 """Tests for what a paper's text says about the protocol and the sampling sites."""
 
-from ampliconflow.enrich.protocols import extract_coordinates, extract_protocol
+from ampliconflow.enrich.protocols import (
+    extract_coordinates,
+    extract_protocol,
+    methods_from_jats,
+)
 
 ABSTRACT = (
     "DNA was extracted with the DNeasy PowerSoil kit. Amplicons were produced with KAPA HiFi "
@@ -50,3 +54,29 @@ def test_coordinates_in_both_printed_forms():
 
     assert extract_coordinates("no coordinates here") == []
     assert extract_coordinates("point 99.0 N, 200.0 E") == []  # out of range is dropped
+
+
+def test_methods_are_read_from_the_jats_sections():
+    xml = (
+        "<article><front><abstract><p>abstract</p></abstract></front><body>"
+        '<sec sec-type="materials|methods"><p>DNeasy PowerSoil, 515MCR/926R, 30 cycles.</p></sec>'
+        "<sec><title>Results</title><p>Chloroflexi.</p></sec>"
+        "</body></article>"
+    )
+    text = methods_from_jats(xml)
+    assert "PowerSoil" in text and "515MCR" in text
+    assert "Chloroflexi" not in text
+
+
+def test_a_heading_is_enough_when_the_publisher_typed_nothing():
+    xml = (
+        "<article><body><sec><title>Sampling and DNA extraction</title>"
+        "<p>PowerSoil kit.</p></sec></body></article>"
+    )
+    assert "PowerSoil" in methods_from_jats(xml)
+
+
+def test_no_methods_and_broken_xml_yield_nothing():
+    only_results = "<article><body><sec><title>Results</title><p>x</p></sec></body></article>"
+    assert methods_from_jats(only_results) == ""
+    assert methods_from_jats("<article><body>truncated") == ""

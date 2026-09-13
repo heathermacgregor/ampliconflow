@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1143,7 +1144,12 @@ def enrich():
     help="Study title (as ENA carries it); an accession alone rarely resolves",
 )
 @click.option("--limit", type=int, default=5, show_default=True)
-@click.option("--full-text", is_flag=True, default=False, help="Also keep open-access full text")
+@click.option(
+    "--full-text/--no-full-text",
+    default=True,
+    show_default=True,
+    help="Read the open-access full text too; the methods carry the kit and primers",
+)
 @click.option(
     "--run-dir",
     "run_dir",
@@ -1169,12 +1175,21 @@ def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
         raise click.ClickException(str(error)) from error
     for failure in finder.failures:
         click.echo(f"warn: {failure}", err=True)
-    # The papers say how the data was made and where the samples were taken. Extract what
-    # the text states, each value with its provenance, and keep it as one artifact.
+    # The methods section is where a kit or a primer is named, so it is read first; the
+    # abstract only fills in, and the artifact records which text answered.
     from .enrich.protocols import extract_coordinates, extract_protocol
+    from .enrich.publications import EUROPE_PMC_FULL_TEXT
 
-    text = " ".join([title or "", *[publication.abstract or "" for publication in found]]).strip()
-    source_url = found[0].provenance.get("source") if found else None
+    methods = " ".join(publication.methods or "" for publication in found).strip()
+    abstracts = " ".join(publication.abstract or "" for publication in found).strip()
+    text = " ".join(part for part in (methods, abstracts, title or "") if part).strip()
+    text_source = "full_text" if methods else ("abstract" if abstracts else "title")
+    pmcid = next((publication.pmcid for publication in found if publication.methods), None)
+    source_url = (
+        EUROPE_PMC_FULL_TEXT.format(pmcid=pmcid)
+        if pmcid
+        else (found[0].provenance.get("source") if found else None)
+    )
     protocol = {
         name: item.to_json() for name, item in extract_protocol(text, source_url=source_url).items()
     }
@@ -1183,6 +1198,11 @@ def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
         "accession": accession,
         "title": title,
         "publications": [publication.model_dump() for publication in found],
+        "text": {
+            "source": text_source,
+            "url": source_url,
+            "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if text else None,
+        },
         "protocol": protocol,
         "coordinates": coordinates,
     }
@@ -1204,6 +1224,7 @@ def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
         if publication.doi:
             click.echo(f"    doi {publication.doi}")
         click.echo(f"    {publication.source}: {publication.provenance.get('source')}")
+    click.echo(f"read the {artifact['text']['source']}")
     if protocol:
         click.echo("protocol from the text: " + ", ".join(sorted(protocol)))
     if coordinates:

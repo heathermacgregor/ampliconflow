@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Any
 
@@ -52,6 +53,61 @@ LATLON_DECIMAL = re.compile(
     r"lat(?:itude)?\s*[:=]?\s*(-?\d{1,3}(?:\.\d+)?)\D{1,12}?lon(?:gitude)?\s*[:=]?\s*(-?\d{1,3}(?:\.\d+)?)",
     re.IGNORECASE,
 )
+
+
+# JATS section headings that mean "this is the methods". A paper that uses no sec-type
+# still gets read: the heading is what we have.
+METHOD_TYPES = ("methods", "materials", "materials|methods", "method")
+METHOD_TITLES = re.compile(
+    r"method|material|protocol|sampl|study site|site description|experimental design|"
+    r"dna extraction|sequencing|library prep",
+    re.IGNORECASE,
+)
+ABSTRACT_TYPES = ("abstract", "summary")
+
+
+def methods_from_jats(xml: str) -> str:
+    """The methods text of a JATS article, or "" when the article has none.
+
+    Prefers sections the publisher typed (`sec-type="methods"`), then sections whose
+    heading reads like methods. References, results and discussion are left out: a kit
+    named in a reference is not this study's kit.
+    """
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return ""
+
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1].lower()
+
+    def text_of(element: ET.Element) -> str:
+        return re.sub(r"\s+", " ", "".join(element.itertext())).strip()
+
+    typed: list[str] = []
+    titled: list[str] = []
+    for section in root.iter():
+        if local(section.tag) != "sec":
+            continue
+        kind = (section.get("sec-type") or "").lower().replace(" ", "")
+        body = text_of(section)
+        if not body:
+            continue
+        if kind in METHOD_TYPES:
+            typed.append(body)
+            continue
+        title = ""
+        for child in section:
+            if local(child.tag) == "title":
+                title = text_of(child)
+                break
+        if title and METHOD_TITLES.search(title):
+            titled.append(body)
+    if typed:
+        return " ".join(typed)
+    if titled:
+        return " ".join(titled)
+    return ""
 
 
 class Coordinate(BaseModel):

@@ -43,6 +43,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
   and the summary and manifest carry the paper (id, doi, title, year) and an `enrichment`
   block saying what came from it.
 
+- The publication fields now come from the methods, not the abstract. The open-access full
+  text is read by default (`--no-full-text` skips it), its JATS methods sections are parsed
+  (`methods_from_jats`: `sec-type` first, then a heading that reads like methods, never
+  results or references), and `Publication.methods` carries them. Extraction runs over the
+  methods first and the abstract only fills in, and the artifact records which text answered
+  (`text.source` = `full_text` | `abstract` | `title`, with its URL and sha256).
+
 ### Changed
 - `ampflow publish` takes a pipeline run directory, not an h5ad: it reads the run
   manifest, the feature table under `table/` and (when present) the ingested

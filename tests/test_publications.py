@@ -69,7 +69,7 @@ def test_title_search_parses_dedupes_and_keeps_the_payload(tmp_path):
     route = respx.get(EPMC_SEARCH).mock(side_effect=handler)
     finder = _finder(tmp_path)
 
-    found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST")
+    found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST", full_text=False)
 
     assert [publication.id for publication in found] == ["42576824"]
     assert found[0].doi == "10.1/abc"
@@ -85,9 +85,9 @@ def test_second_run_is_served_from_the_cache(tmp_path):
     route = respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_HIT))
     finder = _finder(tmp_path)
 
-    finder.find(title="Simulated nitrogen deposition", accession="PRJTEST")
+    finder.find(title="Simulated nitrogen deposition", accession="PRJTEST", full_text=False)
     calls = route.call_count
-    finder.find(title="Simulated nitrogen deposition", accession="PRJTEST")
+    finder.find(title="Simulated nitrogen deposition", accession="PRJTEST", full_text=False)
 
     assert calls == 2
     assert route.call_count == calls  # nothing new went out
@@ -104,7 +104,7 @@ def test_pubmed_fallback_when_europe_pmc_finds_nothing(tmp_path):
     )
     finder = _finder(tmp_path)
 
-    found = finder.find(title="A fallback paper", accession="PRJTEST")
+    found = finder.find(title="A fallback paper", accession="PRJTEST", full_text=False)
 
     assert [publication.source for publication in found] == ["pubmed"]
     assert found[0].doi == "10.2/xyz"
@@ -138,7 +138,7 @@ def test_a_dead_source_falls_through_to_the_other(tmp_path):
     )
     finder = _finder(tmp_path)
 
-    found = finder.find(title="A fallback paper", accession="PRJTEST")
+    found = finder.find(title="A fallback paper", accession="PRJTEST", full_text=False)
 
     assert [publication.source for publication in found] == ["pubmed"]
     assert finder.failures  # the dead source is recorded, not hidden
@@ -153,6 +153,48 @@ def test_every_source_down_is_one_clean_error(tmp_path):
     finder = _finder(tmp_path)
 
     with pytest.raises(SourceError) as raised:
-        finder.find(title="A fallback paper", accession="PRJTEST")
+        finder.find(title="A fallback paper", accession="PRJTEST", full_text=False)
 
     assert "every source failed" in str(raised.value)
+
+
+JATS = (
+    "<article><front><abstract><p>An abstract that names no kit.</p></abstract></front><body>"
+    '<sec sec-type="materials|methods"><title>Materials and methods</title>'
+    "<p>DNA was extracted with the DNeasy PowerSoil kit and amplified with 515MCR and 926R "
+    "for 30 cycles at site 37.182 N, 91.174 W.</p></sec>"
+    "<sec><title>Results</title><p>Chloroflexi dominated.</p></sec>"
+    "<sec><title>References</title><p>Smith 2019 used the MoBio kit.</p></sec>"
+    "</body></article>"
+)
+
+
+@respx.mock
+def test_the_methods_are_read_from_the_full_text(tmp_path):
+    respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_HIT))
+    respx.get("https://www.ebi.ac.uk/europepmc/webservices/rest/PMC13375295/fullTextXML").mock(
+        return_value=httpx.Response(200, text=JATS)
+    )
+    finder = _finder(tmp_path)
+
+    found = finder.find(title="Simulated nitrogen deposition", full_text=True)
+
+    methods = found[0].methods
+    assert methods and "PowerSoil" in methods
+    assert "Chloroflexi" not in methods  # results are not methods
+    assert "Smith 2019" not in methods  # a kit named in a reference is not ours
+
+
+@respx.mock
+def test_a_closed_paper_keeps_no_methods(tmp_path):
+    closed = {
+        "hitCount": 1,
+        "resultList": {"result": [{"id": "5", "title": "Closed", "abstractText": "text"}]},
+    }
+    respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=closed))
+    finder = _finder(tmp_path)
+
+    found = finder.find(title="Closed", full_text=True)
+
+    assert found[0].methods is None
+    assert found[0].abstract == "text"
