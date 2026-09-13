@@ -54,6 +54,6 @@ echo "== 4/4 check =="
 ampflow --version
 vsearch --version | head -1
 echo
-echo "conda prefix for --activate: $(dirname "$(dirname "$(command -v conda)")")"
-echo "emit a batch with:  ampflow batch emit studies.txt --out $WORK/batch \\"
-echo "  --runs-root $WORK/runs --releases-root $WORK/releases --activate <prefix above>"
+CONDA_BASE="$(conda info --base)"
+echo "conda prefix for --activate: $CONDA_BASE"
+echo "emit a batch with:  bash $WORK/ampliconflow/tools/lawrencium-run-batch.sh"

@@ -1,0 +1,50 @@
+#!/bin/bash
+# Emit an ampliconflow batch for Lawrencium and say how to submit it.
+#
+#   bash lawrencium-run-batch.sh [studies.txt]
+#
+# With no argument it writes a small starter list (a real, ENA-hosted smoke test) into
+# ~/amplicon/studies.txt. Put one accession per line to give it your own list.
+set -euo pipefail
+
+WORK="${WORK:-$HOME/amplicon}"
+REPO="$WORK/ampliconflow"
+STUDIES="${1:-$WORK/studies.txt}"
+
+echo "== environment =="
+CONDA_BASE="$(conda info --base)"
+# shellcheck disable=SC1091
+source "$CONDA_BASE/etc/profile.d/conda.sh"
+conda activate ampliconflow
+ampflow --version
+echo "conda base: $CONDA_BASE"
+
+echo "== studies =="
+if [ ! -f "$STUDIES" ]; then
+  cat > "$STUDIES" <<'LIST'
+# one accession per line; blank lines and # comments are ignored.
+# These three are real ENA 16S amplicon studies and are the smoke test.
+PRJEB69514
+PRJNA851447
+PRJEB2206
+LIST
+fi
+echo "list: $STUDIES ($(grep -cvE '^[[:space:]]*(#|$)' "$STUDIES") accession(s))"
+
+echo "== emit =="
+ampflow batch emit "$STUDIES" \
+  --out "$WORK/batch" \
+  --runs-root "$WORK/runs" \
+  --releases-root "$WORK/releases" \
+  --activate "$CONDA_BASE" \
+  --engine vsearch \
+  --threads 4 --jobs 4 \
+  --time 24:00:00
+
+echo
+echo "review $WORK/batch/submit.sh (partition, time), then submit:"
+echo "  sbatch $WORK/batch/submit.sh"
+echo
+echo "for a one-study smoke test first:"
+echo "  printf 'PRJEB69514\\n' > $WORK/smoke.txt"
+echo "  bash $0 $WORK/smoke.txt"
