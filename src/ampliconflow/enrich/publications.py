@@ -16,7 +16,10 @@ the protocol extraction that consumes it is a later increment.
 
 from __future__ import annotations
 
+import re
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from typing import Any
 from urllib.parse import urlencode
 
@@ -38,6 +41,10 @@ EUROPE_PMC_SUPPLEMENT = (
 PUBMED_SEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_SUMMARY = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
 USER_AGENT = "ampliconflow/0.0.1 (+https://github.com/)"
+ENA_XML = "https://www.ebi.ac.uk/ena/browser/api/xml"
+# A scored title match below this (or sharing fewer words) is not close enough to keep.
+TITLE_CANDIDATE_THRESHOLD = 0.55
+TITLE_CANDIDATE_MIN_SHARED = 3
 
 
 class Publication(BaseModel):
@@ -57,6 +64,14 @@ class Publication(BaseModel):
     supplement: SupplementFacts | None = None  # what the supplementary files held
     open_access: bool = False
     url: str | None = None
+    # How the match was made: `declared` (the archive linked it), `verified` (exact title,
+    # or a scored title the submitter's organization confirms), `candidate` (a scored
+    # title only). A caller can trust `declared`/`verified` and treat `candidate` as a lead.
+    match: str = "verified"
+    match_score: float | None = None  # title similarity; 1.0 is an exact title
+    affiliation: str | None = None  # the first author's affiliation, when the record has one
+    affiliations: list[str] = Field(default_factory=list)  # every author affiliation seen
+    organization_match: bool | None = None  # the submitter's organization seen in an affiliation
     provenance: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -141,6 +156,8 @@ class PublicationFinder:
                     year=_year(row.get("pubYear")),
                     authors=row.get("authorString"),
                     abstract=row.get("abstractText"),
+                    affiliation=row.get("affiliation"),
+                    affiliations=_affiliations(row),
                     open_access=str(row.get("isOpenAccess", "")).upper() == "Y",
                     url=(
                         f"https://europepmc.org/article/MED/{row.get('id')}"
@@ -202,6 +219,20 @@ class PublicationFinder:
             )
         return found
 
+    # -- what the archive itself declares ---------------------------------------
+
+    def ena_study(self, accession: str) -> tuple[list[str], str | None]:
+        """The publication IDs an ENA study/project record declares, and its center.
+
+        ENA's XML carries a `<DB>PUBMED</DB>` cross-reference, or a `<PUBLICATION>` with a
+        `pubmed_id`, when the submitters attached a paper to the record; it also carries
+        `center_name`, the submitting organization. This is authoritative (no title
+        guessing) and cheap, so it is tried before any search.
+        """
+        text, answered = self._get(f"{ENA_XML}/{accession}", {})
+        self._keep(accession, "ena_study", text, answered)
+        return _pubmed_ids(text), _center_name(text)
+
     def _json(self, text: str, url: str) -> dict[str, Any]:
         import json
 
@@ -220,48 +251,132 @@ class PublicationFinder:
             self.failures.append(f"{what}: {error}")
             return []
 
+    def _try_value(self, what: str, call: Any, default: Any = None) -> Any:
+        """A source call that returns a value (not a list); an error yields `default`."""
+        try:
+            return call()
+        except SourceError as error:
+            self.failures.append(f"{what}: {error}")
+            return default
+
     def find(
         self,
         *,
         title: str | None = None,
         accession: str | None = None,
+        organization: str | None = None,
         limit: int = 5,
         full_text: bool = True,
         supplements: bool = True,
+        candidates: bool = True,
     ) -> list[Publication]:
-        """The papers for a study, by title (reliable) and accession (cheap, rarely hits).
+        """The papers for a study, most reliable first.
 
-        Europe PMC first, PubMed as the fallback. If a source is down its failure is
-        recorded on `self.failures` and the other source still gets its chance; only when
-        every source fails does the search raise.
+        Order of confidence:
+
+        1. what the ENA record declares (`<DB>PUBMED</DB>`), authoritative and cheap;
+        2. an exact title match (Europe PMC, PubMed as the fallback);
+        3. a scored loose-title match, kept only when the submitting organization
+           appears in the paper's author affiliations.
+
+        The submitter's organization (`center_name`, or `organization`) is the confirming
+        key: a paper whose affiliations never mention the submitters is a plausible hit,
+        not a match, so it is recorded on `self.candidates` and kept out of the returned
+        papers. When every source fails the search raises; when the sources answer but
+        hold no paper, it returns an empty list (no paper found is a result, not an error).
         """
         key = accession or (title or "unknown")
         self.failures = []
+        self.candidates = []
         found: list[Publication] = []
+
+        # 1. the archive's own declaration (authoritative, no title guessing)
+        declared_pmids: list[str] = []
+        center: str | None = None
+        if accession:
+            declared_pmids, center = self._try_value(
+                "ena study", lambda: self.ena_study(accession), ([], None)
+            )
+            for pmid in declared_pmids[:limit]:
+                for publication in self._try(
+                    "europepmc declared",
+                    lambda pmid=pmid: self.europepmc(
+                        f"EXT_ID:{pmid} AND SRC:MED", accession=key, limit=1
+                    ),
+                ):
+                    publication.match = "declared"
+                    found.append(publication)
+
+        organization = organization or center
+        searched = failed = 0
+
+        def search(what: str, call: Any) -> list[Publication]:
+            """A primary source call, counted so an all-failed search can be told apart."""
+            nonlocal searched, failed
+            searched += 1
+            try:
+                return call()
+            except SourceError as error:
+                self.failures.append(f"{what}: {error}")
+                failed += 1
+                return []
+
         if accession:
             found.extend(
-                self._try(
+                search(
                     "europepmc accession",
                     lambda: self.europepmc(accession, accession=key, limit=limit),
                 )
             )
+
+        exact: list[Publication] = []
         if title:
             clean = _clean_title(title)
-            found.extend(
-                self._try(
-                    "europepmc title",
-                    lambda: self.europepmc(f'TITLE:"{clean}"', accession=key, limit=limit),
-                )
+            exact = search(
+                "europepmc title",
+                lambda: self.europepmc(f'TITLE:"{clean}"', accession=key, limit=limit),
             )
-            if not found:
-                found.extend(
-                    self._try(
-                        "pubmed title",
-                        lambda: self.pubmed(f'"{clean}"[Title]', accession=key, limit=limit),
-                    )
+            if not exact and not found:
+                # PubMed only when Europe PMC has answered with nothing at all, so one
+                # healthy source is never backed by a second needless call.
+                exact = search(
+                    "pubmed title",
+                    lambda: self.pubmed(f'"{clean}"[Title]', accession=key, limit=limit),
                 )
-        if not found and self.failures and len(self.failures) == _attempted(accession, title):
+            for publication in exact:
+                publication.match = "verified"
+                publication.match_score = _title_similarity(clean, publication.title or "")[0]
+            found.extend(exact)
+            if candidates and not exact and not declared_pmids:
+                # No exact hit and no declaration: cast wider, then score every title.
+                for publication in search(
+                    "europepmc loose",
+                    lambda: self.europepmc(clean, accession=key, limit=max(limit * 2, 10)),
+                ):
+                    score, shared = _title_similarity(clean, publication.title or "")
+                    publication.match_score = score
+                    if score >= TITLE_CANDIDATE_THRESHOLD and shared >= TITLE_CANDIDATE_MIN_SHARED:
+                        publication.match = "candidate"
+                        self.candidates.append(publication)
+
+        if not found and searched and failed == searched:
             raise SourceError("every source failed: " + "; ".join(self.failures))
+
+        # The organization confirms a scored candidate; confirmed ones become matches and
+        # the rest stay on `self.candidates` as leads, never mixed into the returned papers.
+        leads: list[Publication] = []
+        for publication in self.candidates:
+            affiliations = publication.affiliations or (
+                [publication.affiliation] if publication.affiliation else []
+            )
+            publication.organization_match = _organization_match(organization, affiliations)
+            if publication.organization_match:
+                publication.match = "verified"
+                found.append(publication)
+            else:
+                leads.append(publication)
+        self.candidates = leads
+
         found = _dedupe(found)
         if full_text:
             self.read_full_text(found, accession=key)
@@ -324,11 +439,6 @@ class PublicationFinder:
             publication.article = facts
 
 
-def _attempted(accession: str | None, title: str | None) -> int:
-    """How many source calls the search made, so an all-failed result can be told apart."""
-    return (1 if accession else 0) + 2
-
-
 def _slug(text: str) -> str:
     keep = [character if character.isalnum() else "-" for character in text.lower()]
     return "".join(keep).strip("-")[:60] or "query"
@@ -349,14 +459,141 @@ def _doi(row: dict[str, Any]) -> str | None:
     return None
 
 
+_MATCH_RANK = {"declared": 3, "verified": 2, "candidate": 1}
+
+
 def _dedupe(found: list[Publication]) -> list[Publication]:
-    """One entry per paper: by DOI, else by PMID, keeping the first (Europe PMC)."""
-    seen: set[str] = set()
-    unique: list[Publication] = []
+    """One entry per paper: by DOI, else by PMID, keeping the most confident match."""
+    best: dict[str, Publication] = {}
+    order: list[str] = []
     for publication in found:
         key = (publication.doi or publication.id or "").lower()
-        if not key or key in seen:
+        if not key:
             continue
-        seen.add(key)
-        unique.append(publication)
-    return unique
+        current = best.get(key)
+        if current is None:
+            best[key] = publication
+            order.append(key)
+        elif _MATCH_RANK.get(publication.match, 0) > _MATCH_RANK.get(current.match, 0):
+            best[key] = publication
+    return [best[key] for key in order]
+
+
+# -- reading the archive's and a paper's own words --------------------------------
+
+
+def _pubmed_ids(xml_text: str) -> list[str]:
+    """The PMIDs an ENA study/project XML declares, in order, deduplicated."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return []
+    ids: list[str] = []
+    for xref in root.iter("XREF_LINK"):
+        if (xref.findtext("DB") or "").strip().upper() == "PUBMED":
+            value = (xref.findtext("ID") or "").strip()
+            if value and value not in ids:
+                ids.append(value)
+    for node in root.iter("PUBLICATION"):
+        value = (node.get("pubmed_id") or "").strip()
+        if value and value not in ids:
+            ids.append(value)
+    return ids
+
+
+def _center_name(xml_text: str) -> str | None:
+    """The submitting organization on an ENA study/project XML record, when present."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return None
+    for tag in ("STUDY", "PROJECT"):
+        node = root.find(f".//{tag}")
+        if node is not None and node.get("center_name"):
+            return node.get("center_name")
+    return None
+
+
+def _affiliations(row: dict[str, Any]) -> list[str]:
+    """Every author affiliation a Europe PMC core record carries, first author first."""
+    found: list[str] = []
+    top = row.get("affiliation")
+    if top:
+        found.append(top)
+    for author in (row.get("authorList") or {}).get("author") or []:
+        affiliation = author.get("affiliation") if isinstance(author, dict) else None
+        if affiliation and affiliation not in found:
+            found.append(affiliation)
+    return found
+
+
+_WORD = re.compile(r"[a-z0-9]+")
+_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "into",
+        "over",
+        "under",
+        "between",
+        "study",
+        "studies",
+        "sample",
+        "samples",
+        "dataset",
+        "datasets",
+        "data",
+        "using",
+        "based",
+        "analysis",
+        "characterization",
+        "characterisation",
+    }
+)
+
+
+def _tokens(text: str) -> set[str]:
+    """The significant lowercase words of a title or an affiliation."""
+    return {
+        word
+        for word in _WORD.findall((text or "").lower())
+        if len(word) >= 3 and word not in _STOPWORDS
+    }
+
+
+def _title_similarity(left: str, right: str) -> tuple[float, int]:
+    """A title match score in [0, 1] and the number of shared words."""
+    a, b = _tokens(left), _tokens(right)
+    if not a or not b:
+        return 0.0, 0
+    shared = a & b
+    jaccard = len(shared) / len(a | b)
+    ratio = SequenceMatcher(None, " ".join(sorted(a)), " ".join(sorted(b))).ratio()
+    return round(max(jaccard, 0.9 * ratio), 3), len(shared)
+
+
+def _normalize(text: str) -> str:
+    return " ".join(_WORD.findall((text or "").lower()))
+
+
+def _organization_match(organization: str | None, affiliations: list[str]) -> bool | None:
+    """Whether the submitters' organization appears in a candidate's affiliations.
+
+    `None` when there is no organization to check with (unknown, not a mismatch).
+    A full-name substring or two shared words counts as the same organization.
+    """
+    if not organization:
+        return None
+    target = _normalize(organization)
+    wanted = _tokens(organization)
+    for affiliation in affiliations or []:
+        if not affiliation:
+            continue
+        if target and target in _normalize(affiliation):
+            return True
+        if len(wanted & _tokens(affiliation)) >= 2:
+            return True
+    return False

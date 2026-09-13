@@ -46,6 +46,25 @@ PUBMED_SUMMARY = {
     }
 }
 EPMC_SEARCH = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+ENA_XML = "https://www.ebi.ac.uk/ena/browser/api/xml/PRJTEST"
+# An ENA study record as its XML really looks, with the submitting organization and no
+# paper attached: the center_name is what confirms a later scored title match.
+ENA_STUDY = (
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<STUDY_SET><STUDY accession="PRJTEST" center_name="University of Rue">'
+    "<IDENTIFIERS><PRIMARY_ID>PRJTEST</PRIMARY_ID></IDENTIFIERS>"
+    "<TITLE>Simulated nitrogen deposition</TITLE></STUDY></STUDY_SET>"
+)
+# A study whose submitters attached a paper: the archive declares the PMID itself.
+ENA_DECLARED = ENA_STUDY.replace(
+    "</STUDY></STUDY_SET>",
+    "<XREF_LINK><DB>PUBMED</DB><ID>999</ID></XREF_LINK></STUDY></STUDY_SET>",
+)
+
+
+def _ena_route(payload: str = ENA_STUDY):
+    return respx.get(ENA_XML).mock(return_value=httpx.Response(200, text=payload))
+
 
 
 def _xlsx(sheet: list[list[str]]) -> bytes:
@@ -112,6 +131,7 @@ def test_title_search_parses_dedupes_and_keeps_the_payload(tmp_path):
         query = request.url.params.get("query", "")
         return httpx.Response(200, json=EPMC_EMPTY if query.startswith("PRJTEST") else EPMC_HIT)
 
+    _ena_route(ENA_STUDY)
     route = respx.get(EPMC_SEARCH).mock(side_effect=handler)
     finder = _finder(tmp_path)
 
@@ -133,6 +153,7 @@ def test_title_search_parses_dedupes_and_keeps_the_payload(tmp_path):
 
 @respx.mock
 def test_second_run_is_served_from_the_cache(tmp_path):
+    _ena_route(ENA_STUDY)
     route = respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_HIT))
     finder = _finder(tmp_path)
 
@@ -156,6 +177,7 @@ def test_second_run_is_served_from_the_cache(tmp_path):
 
 @respx.mock
 def test_pubmed_fallback_when_europe_pmc_finds_nothing(tmp_path):
+    _ena_route(ENA_STUDY)
     respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_EMPTY))
     respx.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").mock(
         return_value=httpx.Response(200, json=PUBMED_SEARCH)
@@ -192,6 +214,7 @@ def test_full_text_is_kept_raw(tmp_path):
 @respx.mock
 def test_a_dead_source_falls_through_to_the_other(tmp_path):
     # Europe PMC is down (503 on every attempt); PubMed still answers.
+    _ena_route()
     respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(503))
     respx.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").mock(
         return_value=httpx.Response(200, json=PUBMED_SEARCH)
@@ -211,6 +234,7 @@ def test_a_dead_source_falls_through_to_the_other(tmp_path):
 
 @respx.mock
 def test_every_source_down_is_one_clean_error(tmp_path):
+    respx.get(ENA_XML).mock(return_value=httpx.Response(503))
     respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(503))
     respx.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").mock(
         return_value=httpx.Response(503)
@@ -298,3 +322,68 @@ def test_the_supplement_is_read_when_asked(tmp_path):
     assert supplement is not None
     assert supplement.tables[0].columns == ["sample", "depth"]
     assert supplement.tables[0].rows == [["A", "1 m"]]
+
+
+@respx.mock
+def test_a_declared_pubmed_id_is_read_before_any_search(tmp_path):
+    _ena_route(ENA_DECLARED)
+    # The accession query and the title query both find nothing; only the declared PMID hits.
+    def handler(request):
+        query = request.url.params.get("query", "")
+        return httpx.Response(200, json=EPMC_HIT if "EXT_ID:999" in query else EPMC_EMPTY)
+
+    respx.get(EPMC_SEARCH).mock(side_effect=handler)
+    finder = _finder(tmp_path)
+
+    found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST",
+                        full_text=False, supplements=False)
+
+    assert found and found[0].match == "declared"
+    assert finder.ena_study("PRJTEST")[1] == "University of Rue"  # the center_name is exposed
+
+
+@respx.mock
+def test_the_submitters_organization_confirms_a_loose_title(tmp_path):
+    _ena_route()
+    loose = {
+        "hitCount": 2,
+        "resultList": {
+            "result": [
+                {
+                    "id": "1",
+                    "doi": "10.1/mine",
+                    "title": "Simulated nitrogen deposition over temperate grassland",
+                    "affiliation": "School of Life Sciences, University of Rue, CA",
+                },
+                {
+                    "id": "2",
+                    "doi": "10.1/other",
+                    "title": "Simulated nitrogen deposition across a distant continent",
+                    "affiliation": "Some Other Institute, Elsewhere",
+                },
+            ]
+        },
+    }
+    # the accession and exact-title queries miss; only the loose bare-title query hits
+    respx.get(EPMC_SEARCH).mock(
+        side_effect=lambda request: httpx.Response(
+            200,
+            json=loose
+            if request.url.params.get("query", "") == "Simulated nitrogen deposition"
+            else EPMC_EMPTY,
+        )
+    )
+    respx.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").mock(
+        return_value=httpx.Response(200, json={"esearchresult": {"idlist": []}})
+    )
+    finder = _finder(tmp_path)
+
+    found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST",
+                        full_text=False, supplements=False)
+
+    # only the paper with the submitters' organization is a match; the other is a lead
+    assert [publication.doi for publication in found] == ["10.1/mine"]
+    assert found[0].match == "verified"
+    assert found[0].organization_match is True
+    assert [publication.doi for publication in finder.candidates] == ["10.1/other"]
+    assert finder.candidates[0].organization_match is False

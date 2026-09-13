@@ -1143,6 +1143,12 @@ def enrich():
     default=None,
     help="Study title (as ENA carries it); an accession alone rarely resolves",
 )
+@click.option(
+    "--organization",
+    default=None,
+    help="Submitter's organization; confirms a scored title match (default: the ENA "
+    "study's center_name)",
+)
 @click.option("--limit", type=int, default=5, show_default=True)
 @click.option(
     "--full-text/--no-full-text",
@@ -1164,7 +1170,9 @@ def enrich():
     help="Also write metadata/<accession>.enrichment.json here, for `publish`",
 )
 @click.pass_obj
-def enrich_publications(cfg, accession, title, limit, full_text, supplements, run_dir):
+def enrich_publications(
+    cfg, accession, title, organization, limit, full_text, supplements, run_dir
+):
     """Find the papers a study's data was published in (Europe PMC, then PubMed)."""
     from .cache import MetadataCache
     from .enrich.publications import PublicationFinder
@@ -1179,6 +1187,7 @@ def enrich_publications(cfg, accession, title, limit, full_text, supplements, ru
         found = finder.find(
             title=title,
             accession=accession,
+            organization=organization,
             limit=limit,
             full_text=full_text,
             supplements=supplements,
@@ -1250,6 +1259,8 @@ def enrich_publications(cfg, accession, title, limit, full_text, supplements, ru
         "accession": accession,
         "title": title,
         "publications": [publication.model_dump() for publication in found],
+        # Scored title matches the submitter's organization did not confirm: leads, not matches.
+        "candidates": [publication.model_dump() for publication in finder.candidates],
         "supplement": {
             "files": [item.model_dump() for item in supplement_files],
             "tables": [table.model_dump() for table in supplement_tables],
@@ -1331,8 +1342,16 @@ def enrich_publications(cfg, accession, title, limit, full_text, supplements, ru
         )
         click.echo(f"{accession}: no publication found{hint}")
         return
+    if finder.candidates and not found:
+        click.echo(
+            f"{accession}: {len(finder.candidates)} candidate(s), none confirmed by the "
+            "submitter's organization; pass --organization to check"
+        )
     for publication in found:
-        click.echo(f"{publication.id}  {publication.year or '?'}  {publication.journal or '-'}")
+        click.echo(
+            f"{publication.id}  {publication.year or '?'}  {publication.journal or '-'}  "
+            f"[{publication.match}]"
+        )
         click.echo(f"    {publication.title}")
         if publication.doi:
             click.echo(f"    doi {publication.doi}")
