@@ -24,6 +24,8 @@ INDEX_NAME = "index.json"
 
 
 def _sha256(payload: Any) -> str:
+    if isinstance(payload, bytes):
+        return hashlib.sha256(payload).hexdigest()
     blob = payload if isinstance(payload, str) else json.dumps(payload, sort_keys=True, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -99,7 +101,10 @@ class RawStore:
         )
         destination = self.root / accession / f"{level}.json"
         destination.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(payload, str):
+        if isinstance(payload, bytes):
+            destination = destination.with_suffix(".zip")
+            destination.write_bytes(payload)
+        elif isinstance(payload, str):
             destination = destination.with_suffix(".xml")
             destination.write_text(payload)
         else:

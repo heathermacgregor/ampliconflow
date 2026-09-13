@@ -76,6 +76,31 @@ Format follows Keep a Changelog; versioning follows SemVer.
   software citations, so a link is a link, not proof of a data repository; the reader does not
   claim otherwise.
 
+- The supplementary files are read. Europe PMC serves a ZIP per open-access article, and
+  that is where the sample table lives that a paper never put in ENA: `ampflow enrich
+  publications` now fetches it (kept raw and hashed, reused offline), recurses into nested
+  archives, and reads what it can without a new dependency — XLSX through the format's own
+  XML, CSV/TSV through `csv`. Each table keeps its file and sheet, its caption when the sheet
+  carries one, and its rows as printed; a table that looks like the sample table says
+  `likely_sample_table` instead of claiming the mapping; a PDF is named in `unread` because
+  there is no text extractor here.
+- On the PRJNA851447 paper the supplement yields 15 files and 6 tables, and `Supp Table 1`
+  (12 rows, 9 columns — the initial soils with location, latitude, longitude, altitude, date
+  of collection and depth) is flagged as the sample table. Its figure PDF is reported as not
+  read. That is the sample metadata outside ENA, arriving as rows.
+
+- Sample by sample. `enrich/linking.py` joins a paper's supplement rows to the study's
+  samples, strongest key first: an accession printed in the row, then a label that matches the
+  archive's sample title or alias after normalisation (`Neg.DOC.2` is `Neg-DOC-2-Fun`), then
+  the coordinates, closest sample winning. A row that names a marker (`bacteria`, `fungi`,
+  `16S`, `ITS`) is separated from the other sample of the same community by that marker rather
+  than by order, and Excel serial dates are converted. Every match records the key that made
+  it; unmatched samples and rows are reported, because a partial link is the honest answer.
+- With a run directory, `enrich publications` writes the linked per-sample values into the
+  enrichment artifact (`samples`, plus a `link` report). Live on PRJNA851447: 84 of 88 ENA
+  samples linked to the supplement's rows, all by the label key; the four left over are the
+  samples whose rows the paper prints differently.
+
 ### Changed
 - `ampflow publish` takes a pipeline run directory, not an h5ad: it reads the run
   manifest, the feature table under `table/` and (when present) the ingested

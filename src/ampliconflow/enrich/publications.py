@@ -28,9 +28,13 @@ from ..cache import MetadataCache, cache_key
 from ..errors import SourceError
 from ..sources.raw import RawStore
 from .protocols import ArticleFacts, article_facts
+from .supplements import SupplementFacts, read_supplement
 
 EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 EUROPE_PMC_FULL_TEXT = "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML"
+EUROPE_PMC_SUPPLEMENT = (
+    "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/supplementaryFiles"
+)
 PUBMED_SEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_SUMMARY = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
 USER_AGENT = "ampliconflow/0.0.1 (+https://github.com/)"
@@ -50,6 +54,7 @@ class Publication(BaseModel):
     abstract: str | None = None
     methods: str | None = None  # the methods text, when the open-access full text was read
     article: ArticleFacts | None = None  # captions, tables, links, supplement pointers
+    supplement: SupplementFacts | None = None  # what the supplementary files held
     open_access: bool = False
     url: str | None = None
     provenance: dict[str, Any] = Field(default_factory=dict)
@@ -222,6 +227,7 @@ class PublicationFinder:
         accession: str | None = None,
         limit: int = 5,
         full_text: bool = True,
+        supplements: bool = True,
     ) -> list[Publication]:
         """The papers for a study, by title (reliable) and accession (cheap, rarely hits).
 
@@ -259,7 +265,45 @@ class PublicationFinder:
         found = _dedupe(found)
         if full_text:
             self.read_full_text(found, accession=key)
+        if supplements:
+            self.read_supplements(found, accession=key)
         return found[:limit]
+
+    def _get_bytes(self, url: str, *, accession: str, level: str) -> bytes | None:
+        """A binary GET (a supplement archive), kept raw and reused on a second run."""
+        from pathlib import Path
+
+        if self.raw is not None:
+            record = self.raw.get(accession, level)
+            if record is not None and Path(record.path).exists():
+                return Path(record.path).read_bytes()
+        try:
+            response = self.client.get(url)
+            response.raise_for_status()
+        except httpx.HTTPError:  # pragma: no cover - depends on the network
+            return None
+        data = response.content
+        if self.raw is not None:
+            self.raw.put(accession, level, data, str(response.request.url))
+        return data
+
+    def read_supplements(self, publications: list[Publication], *, accession: str) -> None:
+        """Read each open-access paper's supplementary files into `Publication.supplement`.
+
+        This is where a paper keeps the sample table it never put in ENA. A supplement that
+        cannot be fetched leaves `supplement = None`, and one that holds only a PDF says so
+        in its `unread` list rather than appearing covered.
+        """
+        for publication in publications:
+            if not (publication.pmcid and publication.open_access):
+                continue
+            data = self._get_bytes(
+                EUROPE_PMC_SUPPLEMENT.format(pmcid=publication.pmcid),
+                accession=accession,
+                level=f"supplement_{publication.pmcid}",
+            )
+            if data:
+                publication.supplement = read_supplement(data, label=publication.pmcid)
 
     def read_full_text(self, publications: list[Publication], *, accession: str) -> None:
         """Read each open-access paper: methods into `methods`, the rest into `article`.

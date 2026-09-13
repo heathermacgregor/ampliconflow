@@ -1151,6 +1151,12 @@ def enrich():
     help="Read the open-access full text too; the methods carry the kit and primers",
 )
 @click.option(
+    "--supplements/--no-supplements",
+    default=True,
+    show_default=True,
+    help="Fetch the supplementary files too; that is where the sample tables live",
+)
+@click.option(
     "--run-dir",
     "run_dir",
     default=None,
@@ -1158,7 +1164,7 @@ def enrich():
     help="Also write metadata/<accession>.enrichment.json here, for `publish`",
 )
 @click.pass_obj
-def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
+def enrich_publications(cfg, accession, title, limit, full_text, supplements, run_dir):
     """Find the papers a study's data was published in (Europe PMC, then PubMed)."""
     from .cache import MetadataCache
     from .enrich.publications import PublicationFinder
@@ -1170,7 +1176,13 @@ def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
     )
     finder = PublicationFinder(cache=cache, raw=RawStore(cfg.path("raw")))
     try:
-        found = finder.find(title=title, accession=accession, limit=limit, full_text=full_text)
+        found = finder.find(
+            title=title,
+            accession=accession,
+            limit=limit,
+            full_text=full_text,
+            supplements=supplements,
+        )
     except AmpliconflowError as error:
         raise click.ClickException(str(error)) from error
     for failure in finder.failures:
@@ -1219,10 +1231,30 @@ def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
         for publication in found
         for pointer in (publication.article.supplements if publication.article else [])
     ]
+    supplement_files = [
+        item
+        for publication in found
+        for item in (publication.supplement.files if publication.supplement else [])
+    ]
+    supplement_tables = [
+        table
+        for publication in found
+        for table in (publication.supplement.tables if publication.supplement else [])
+    ]
+    supplement_unread = [
+        note
+        for publication in found
+        for note in (publication.supplement.unread if publication.supplement else [])
+    ]
     artifact = {
         "accession": accession,
         "title": title,
         "publications": [publication.model_dump() for publication in found],
+        "supplement": {
+            "files": [item.model_dump() for item in supplement_files],
+            "tables": [table.model_dump() for table in supplement_tables],
+            "unread": supplement_unread,
+        },
         "text": {
             "source": text_source,
             "url": source_url,
@@ -1265,6 +1297,29 @@ def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
         },
     }
     formats.write_json(cfg.path("publications", f"{accession}.json"), artifact)
+    # With the run's own sample table on hand, link the paper's rows to samples one by one.
+    samples_path = Path(run_dir) / "metadata" / f"{accession}.samples.json" if run_dir else None
+    if samples_path and samples_path.exists():
+        from .enrich.linking import link_samples
+        from .enrich.supplements import SupplementTable
+
+        archive_tables = [
+            SupplementTable.model_validate(table) for table in artifact["supplement"]["tables"]
+        ]
+        columns_by_label = {table.label: table.columns for table in archive_tables}
+        linked = link_samples(archive_tables, formats.read_json(samples_path))
+        artifact["samples"] = {
+            item.sample_accession: dict(
+                zip(columns_by_label.get(item.table, []), item.row, strict=False)
+            )
+            for item in linked.links
+        }
+        artifact["link"] = {
+            "linked": len(linked.links),
+            "strategies": linked.strategies,
+            "unmatched_samples": linked.unmatched_samples,
+            "unmatched_rows": linked.unmatched_rows,
+        }
     if run_dir:
         formats.write_json(Path(run_dir) / "metadata" / f"{accession}.enrichment.json", artifact)
     if cfg.as_json:
@@ -1289,8 +1344,26 @@ def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
         click.echo(f"coordinates in the text: {len(coordinates)} pair(s)")
     if artifact["article"]["tables"]:
         click.echo(f"tables in the article: {len(artifact['article']['tables'])}")
-    if artifact["article"]["supplements"]:
+    if supplement_files:
+        tables = artifact["supplement"]["tables"]
+        click.echo(f"supplement: {len(supplement_files)} file(s), {len(tables)} table(s)")
+        for table in tables:
+            mark = " <- looks like the sample table" if table["likely_sample_table"] else ""
+            click.echo(
+                f"    {table['label']}: {len(table['rows'])} row(s), "
+                f"{len(table['columns'])} column(s){mark}"
+            )
+    elif artifact["article"]["supplements"]:
         click.echo(f"supplement pointers: {len(artifact['article']['supplements'])} (not fetched)")
+    for note in supplement_unread:
+        click.echo(f"    not read: {note}")
+    if artifact.get("link"):
+        link = artifact["link"]
+        click.echo(
+            f"linked {link['linked']} sample(s) to the paper's rows "
+            f"({', '.join(f'{k} x{v}' for k, v in link['strategies'].items())}); "
+            f"{len(link['unmatched_samples'])} sample(s) unlinked"
+        )
 
 
 @main.command("import-h5ad")

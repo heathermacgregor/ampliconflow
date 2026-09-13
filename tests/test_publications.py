@@ -1,5 +1,8 @@
 """Tests for the publication finder (Europe PMC, then PubMed), offline."""
 
+import io
+import zipfile
+
 import httpx
 import pytest
 import respx
@@ -45,6 +48,49 @@ PUBMED_SUMMARY = {
 EPMC_SEARCH = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 
 
+def _xlsx(sheet: list[list[str]]) -> bytes:
+    """A one-sheet XLSX, minimal but valid enough for the reader."""
+    ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    values: list[str] = []
+    for row in sheet:
+        for cell in row:
+            if cell and cell not in values:
+                values.append(cell)
+    shared = f'<sst xmlns="{ns}">' + "".join(f"<si><t>{v}</t></si>" for v in values) + "</sst>"
+    body = "".join(
+        f'<row r="{r}">'
+        + "".join(
+            f'<c r="{chr(64 + c)}{r}" t="s"><v>{values.index(cell)}</v></c>'
+            for c, cell in enumerate(row, 1)
+            if cell
+        )
+        + "</row>"
+        for r, row in enumerate(sheet, 1)
+    )
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as archive:
+        archive.writestr("xl/sharedStrings.xml", shared)
+        archive.writestr(
+            "xl/workbook.xml",
+            f'<workbook xmlns="{ns}"><sheets><sheet name="T1"/></sheets></workbook>',
+        )
+        archive.writestr(
+            "xl/worksheets/sheet1.xml",
+            f'<worksheet xmlns="{ns}"><sheetData>{body}</sheetData></worksheet>',
+        )
+    return payload.getvalue()
+
+
+_SUPPLEMENT_XLSX = _xlsx([["sample", "depth"], ["A", "1 m"]])
+
+
+def _supplement_zip() -> bytes:
+    payload = io.BytesIO()
+    with zipfile.ZipFile(payload, "w") as archive:
+        archive.writestr("table.xlsx", _SUPPLEMENT_XLSX)
+    return payload.getvalue()
+
+
 def _finder(tmp_path, **kwargs):
     return PublicationFinder(
         cache=MetadataCache(tmp_path / "cache"),
@@ -69,7 +115,12 @@ def test_title_search_parses_dedupes_and_keeps_the_payload(tmp_path):
     route = respx.get(EPMC_SEARCH).mock(side_effect=handler)
     finder = _finder(tmp_path)
 
-    found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST", full_text=False)
+    found = finder.find(
+        title="Simulated nitrogen deposition",
+        accession="PRJTEST",
+        full_text=False,
+        supplements=False,
+    )
 
     assert [publication.id for publication in found] == ["42576824"]
     assert found[0].doi == "10.1/abc"
@@ -85,9 +136,19 @@ def test_second_run_is_served_from_the_cache(tmp_path):
     route = respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_HIT))
     finder = _finder(tmp_path)
 
-    finder.find(title="Simulated nitrogen deposition", accession="PRJTEST", full_text=False)
+    finder.find(
+        title="Simulated nitrogen deposition",
+        accession="PRJTEST",
+        full_text=False,
+        supplements=False,
+    )
     calls = route.call_count
-    finder.find(title="Simulated nitrogen deposition", accession="PRJTEST", full_text=False)
+    finder.find(
+        title="Simulated nitrogen deposition",
+        accession="PRJTEST",
+        full_text=False,
+        supplements=False,
+    )
 
     assert calls == 2
     assert route.call_count == calls  # nothing new went out
@@ -104,7 +165,9 @@ def test_pubmed_fallback_when_europe_pmc_finds_nothing(tmp_path):
     )
     finder = _finder(tmp_path)
 
-    found = finder.find(title="A fallback paper", accession="PRJTEST", full_text=False)
+    found = finder.find(
+        title="A fallback paper", accession="PRJTEST", full_text=False, supplements=False
+    )
 
     assert [publication.source for publication in found] == ["pubmed"]
     assert found[0].doi == "10.2/xyz"
@@ -119,7 +182,7 @@ def test_full_text_is_kept_raw(tmp_path):
     )
     finder = _finder(tmp_path)
 
-    found = finder.find(title="Simulated nitrogen deposition", full_text=True)
+    found = finder.find(title="Simulated nitrogen deposition", full_text=True, supplements=False)
 
     assert found and found[0].pmcid == "PMC13375295"
     kept = list((tmp_path / "raw").rglob("fulltext_*.xml"))
@@ -138,7 +201,9 @@ def test_a_dead_source_falls_through_to_the_other(tmp_path):
     )
     finder = _finder(tmp_path)
 
-    found = finder.find(title="A fallback paper", accession="PRJTEST", full_text=False)
+    found = finder.find(
+        title="A fallback paper", accession="PRJTEST", full_text=False, supplements=False
+    )
 
     assert [publication.source for publication in found] == ["pubmed"]
     assert finder.failures  # the dead source is recorded, not hidden
@@ -153,7 +218,9 @@ def test_every_source_down_is_one_clean_error(tmp_path):
     finder = _finder(tmp_path)
 
     with pytest.raises(SourceError) as raised:
-        finder.find(title="A fallback paper", accession="PRJTEST", full_text=False)
+        finder.find(
+            title="A fallback paper", accession="PRJTEST", full_text=False, supplements=False
+        )
 
     assert "every source failed" in str(raised.value)
 
@@ -182,7 +249,7 @@ def test_the_methods_are_read_from_the_full_text(tmp_path):
     )
     finder = _finder(tmp_path)
 
-    found = finder.find(title="Simulated nitrogen deposition", full_text=True)
+    found = finder.find(title="Simulated nitrogen deposition", full_text=True, supplements=False)
 
     methods = found[0].methods
     assert methods and "PowerSoil" in methods
@@ -208,7 +275,26 @@ def test_a_closed_paper_keeps_no_methods(tmp_path):
     respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=closed))
     finder = _finder(tmp_path)
 
-    found = finder.find(title="Closed", full_text=True)
+    found = finder.find(title="Closed", full_text=True, supplements=False)
 
     assert found[0].methods is None
     assert found[0].abstract == "text"
+
+
+@respx.mock
+def test_the_supplement_is_read_when_asked(tmp_path):
+    respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_HIT))
+    respx.get("https://www.ebi.ac.uk/europepmc/webservices/rest/PMC13375295/fullTextXML").mock(
+        return_value=httpx.Response(200, text=JATS)
+    )
+    respx.get(
+        "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC13375295/supplementaryFiles"
+    ).mock(return_value=httpx.Response(200, content=_supplement_zip()))
+    finder = _finder(tmp_path)
+
+    found = finder.find(title="Simulated nitrogen deposition", supplements=True, full_text=True)
+
+    supplement = found[0].supplement
+    assert supplement is not None
+    assert supplement.tables[0].columns == ["sample", "depth"]
+    assert supplement.tables[0].rows == [["A", "1 m"]]
