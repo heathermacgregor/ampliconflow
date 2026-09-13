@@ -596,3 +596,59 @@ def test_a_review_accepts_a_known_paper_and_rejects_a_lead(tmp_path):
     assert [publication.doi for publication in found] == ["10.1/known"]
     assert found[0].match == "confirmed"
     assert finder.candidates == []
+
+
+def test_pdf_extraction_prefers_pdftotext(monkeypatch):
+    from ampliconflow.enrich import pdf
+
+    monkeypatch.setattr(pdf, "_with_pdftotext", lambda data: "from pdftotext")
+    monkeypatch.setattr(pdf, "_with_pypdf", lambda data: "from pypdf")
+    assert pdf.extract_text(b"x") == ("from pdftotext", "pdftotext")
+    monkeypatch.setattr(pdf, "_with_pdftotext", lambda data: None)
+    assert pdf.extract_text(b"x") == ("from pypdf", "pypdf")
+    monkeypatch.setattr(pdf, "_with_pypdf", lambda data: None)
+    assert pdf.extract_text(b"x") == (None, "")
+
+
+def test_methods_from_plain_text():
+    from ampliconflow.enrich.protocols import methods_from_text
+
+    text = "Intro\nMaterials and Methods\nDNA was extracted with the DNeasy kit.\nResults\nX\n"
+    methods = methods_from_text(text)
+    assert "DNeasy" in methods
+    assert "Results" not in methods
+    assert methods_from_text("no heading here") == ""
+
+
+@respx.mock
+def test_a_pdf_is_read_when_there_is_no_open_access_xml(tmp_path, monkeypatch):
+    closed = {
+        "hitCount": 1,
+        "resultList": {
+            "result": [
+                {"id": "9", "doi": "10.1/pdf", "title": "A closed paper", "pubYear": "2021"}
+            ]
+        },
+    }
+    respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=closed))
+    respx.get(f"{OPENALEX}/https://doi.org/10.1/pdf").mock(
+        return_value=httpx.Response(
+            200, json={"best_oa_location": {"pdf_url": "https://example.org/paper.pdf"}}
+        )
+    )
+    respx.get("https://example.org/paper.pdf").mock(
+        return_value=httpx.Response(200, content=b"%PDF-1.4 not really")
+    )
+    monkeypatch.setattr(
+        "ampliconflow.enrich.publications.extract_text",
+        lambda data: (
+            "Intro\nMaterials and Methods\nDNA was extracted with the DNeasy kit.\nResults\nX\n",
+            "pypdf",
+        ),
+    )
+    finder = _finder(tmp_path)
+
+    found = finder.find(title="A closed paper", full_text=True, supplements=False)
+
+    assert found[0].methods and "DNeasy" in found[0].methods
+    assert found[0].full_text_source == "pdf:pypdf"

@@ -178,6 +178,35 @@ def _table(element: ET.Element, local) -> TableCapture:
     return TableCapture(label=label, caption=caption, columns=columns, rows=rows)
 
 
+_METHOD_HEADING = re.compile(
+    r"(?im)^[\s\d.]*\b(materials?\s+and\s+methods?|methods?|methodology|experimental\s+procedures?)\b.*$"
+)
+_END_HEADING = re.compile(
+    r"(?im)^[\s\d.]*\b(results?|discussion|conclusions?|references|acknowledg\w*|"
+    r"data\s+availability|supplementary\s+(?:information|material)|funding|"
+    r"author\s+contributions?)\b.*$"
+)
+
+
+def methods_from_text(text: str) -> str:
+    """The methods section of a plain-text article (usually a PDF), or "" when none.
+
+    A PDF has no section markup, so the heading is looked for by its words: the first
+    methods-like heading opens the section, and the next common heading closes it. When
+    there is no closing heading the rest of the text is taken (capped), and when there is no
+    opening heading the reader is told "" rather than handed the whole article as methods.
+    """
+    if not text:
+        return ""
+    start = _METHOD_HEADING.search(text)
+    if not start:
+        return ""
+    rest = text[start.end() :]
+    end = _END_HEADING.search(rest)
+    body = rest[: end.start()] if end else rest[:20000]
+    return re.sub(r"\s+", " ", body).strip()
+
+
 def methods_from_jats(xml: str) -> str:
     """The methods text of a JATS article, or "" when the article has none.
 

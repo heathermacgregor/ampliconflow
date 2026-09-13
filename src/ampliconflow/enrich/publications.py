@@ -37,7 +37,8 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 from ..cache import MetadataCache, cache_key
 from ..errors import SourceError
 from ..sources.raw import RawStore
-from .protocols import ArticleFacts, article_facts
+from .pdf import extract_text
+from .protocols import ArticleFacts, article_facts, methods_from_text
 from .review import Review, identifier_query
 from .supplements import SupplementFacts, read_supplement
 
@@ -53,6 +54,7 @@ ENA_XML = "https://www.ebi.ac.uk/ena/browser/api/xml"
 NCBI_EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 OPENALEX = "https://api.openalex.org/works"
 CROSSREF = "https://api.crossref.org/works"
+UNPAYWALL = "https://api.unpaywall.org/v2/{doi}"
 MAILTO = "macgregor@berkeley.edu"  # a polite contact for the open APIs that ask for one
 # A scored title match below this (or sharing fewer words) is not close enough to keep.
 TITLE_CANDIDATE_THRESHOLD = 0.55
@@ -71,7 +73,8 @@ class Publication(BaseModel):
     year: int | None = None
     authors: str | None = None
     abstract: str | None = None
-    methods: str | None = None  # the methods text, when the open-access full text was read
+    methods: str | None = None  # the methods text, when a full text was read
+    full_text_source: str | None = None  # jats, or pdf:pdftotext / pdf:pypdf
     article: ArticleFacts | None = None  # captions, tables, links, supplement pointers
     supplement: SupplementFacts | None = None  # what the supplementary files held
     open_access: bool = False
@@ -311,6 +314,33 @@ class PublicationFinder:
                 )
             )
         return [publication for publication in found if publication.id]
+
+    # -- a paper's PDF, when no open-access XML exists --------------------------
+
+    def openalex_work(self, doi: str, *, accession: str) -> dict[str, Any]:
+        """One OpenAlex work, reached by its DOI, with every location it is hosted at."""
+        text, url = self._get(f"{OPENALEX}/https://doi.org/{doi}", {})
+        payload = self._json(text, url)
+        self._keep(accession, f"openalex_doi_{_slug(doi)}", payload, url)
+        return payload
+
+    def unpaywall(self, doi: str, *, accession: str) -> dict[str, Any]:
+        """Unpaywall's record for a DOI; its whole purpose is the best free copy."""
+        text, url = self._get(UNPAYWALL.format(doi=doi), {"email": MAILTO})
+        payload = self._json(text, url)
+        self._keep(accession, f"unpaywall_{_slug(doi)}", payload, url)
+        return payload
+
+    def oa_pdf_url(self, doi: str, *, accession: str) -> str | None:
+        """An open-access PDF URL for a DOI: OpenAlex first, then Unpaywall, then None."""
+        work = self._try_value(
+            "openalex oa", lambda: self.openalex_work(doi, accession=accession), None
+        )
+        url = _openalex_pdf_url(work) if work else None
+        if url:
+            return url
+        row = self._try_value("unpaywall", lambda: self.unpaywall(doi, accession=accession), None)
+        return _unpaywall_pdf_url(row) if row else None
 
     def _json(self, text: str, url: str) -> dict[str, Any]:
         import json
@@ -599,14 +629,30 @@ class PublicationFinder:
         `article = None`, and the caller falls back to the abstract rather than pretending.
         """
         for publication in publications:
-            if not (publication.pmcid and publication.open_access):
+            xml = (
+                self.europepmc_full_text(publication.pmcid, accession=accession)
+                if publication.pmcid and publication.open_access
+                else None
+            )
+            if xml:
+                facts = article_facts(xml)
+                publication.methods = facts.methods or None
+                publication.article = facts
+                publication.full_text_source = "jats"
                 continue
-            xml = self.europepmc_full_text(publication.pmcid, accession=accession)
-            if not xml:
-                continue
-            facts = article_facts(xml)
-            publication.methods = facts.methods or None
-            publication.article = facts
+            # No open-access XML: try the publisher's PDF for the DOI. `full_text_source`
+            # records which reader answered, so a release never passes off one as the other.
+            if publication.doi:
+                url = self.oa_pdf_url(publication.doi, accession=accession)
+                if url:
+                    data = self._get_bytes(
+                        url, accession=accession, level=f"pdf_{_slug(publication.doi)}"
+                    )
+                    if data:
+                        text, how = extract_text(data)
+                        if text:
+                            publication.methods = methods_from_text(text) or None
+                            publication.full_text_source = f"pdf:{how}"
 
 
 def _slug(text: str) -> str:
@@ -695,6 +741,23 @@ def _center_name(xml_text: str) -> str | None:
         if node is not None and node.get("center_name"):
             return node.get("center_name")
     return None
+
+
+def _openalex_pdf_url(work: dict[str, Any]) -> str | None:
+    """A PDF URL from an OpenAlex work: the best open location, then any, then the OA page."""
+    best = work.get("best_oa_location") or {}
+    if best.get("pdf_url"):
+        return best["pdf_url"]
+    for location in work.get("locations") or []:
+        if location.get("pdf_url"):
+            return location["pdf_url"]
+    return (work.get("open_access") or {}).get("oa_url")
+
+
+def _unpaywall_pdf_url(row: dict[str, Any]) -> str | None:
+    """A PDF URL from an Unpaywall record, the best open location first."""
+    best = row.get("best_oa_location") or {}
+    return best.get("url_for_pdf") or best.get("url")
 
 
 def _ncbi_pubmed_ids(xml_text: str) -> list[str]:
