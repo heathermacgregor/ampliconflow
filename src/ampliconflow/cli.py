@@ -1193,7 +1193,32 @@ def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
     protocol = {
         name: item.to_json() for name, item in extract_protocol(text, source_url=source_url).items()
     }
-    coordinates = [coordinate.model_dump() for coordinate in extract_coordinates(text)]
+    coordinates = extract_coordinates(text)
+    # a caption can carry a site's coordinates too, so it is read, and marked as a caption
+    captions = " ".join(
+        caption
+        for publication in found
+        for caption in (publication.article.captions if publication.article else [])
+    )
+    seen = {(round(item.latitude, 4), round(item.longitude, 4)) for item in coordinates}
+    for item in extract_coordinates(captions):
+        key = (round(item.latitude, 4), round(item.longitude, 4))
+        if key in seen:
+            continue
+        seen.add(key)
+        item.source = "caption"
+        coordinates.append(item)
+    coordinates_payload = [coordinate.model_dump() for coordinate in coordinates]
+    tables = [
+        table
+        for publication in found
+        for table in (publication.article.tables if publication.article else [])
+    ]
+    supplements = [
+        pointer
+        for publication in found
+        for pointer in (publication.article.supplements if publication.article else [])
+    ]
     artifact = {
         "accession": accession,
         "title": title,
@@ -1204,7 +1229,40 @@ def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
             "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if text else None,
         },
         "protocol": protocol,
-        "coordinates": coordinates,
+        "coordinates": coordinates_payload,
+        "article": {
+            "tables": [table.model_dump() for table in tables],
+            "captions": captions.split(" ")
+            if False
+            else [
+                caption
+                for publication in found
+                for caption in (publication.article.captions if publication.article else [])
+            ],
+            "links": sorted(
+                {
+                    link
+                    for publication in found
+                    for link in (publication.article.links if publication.article else [])
+                }
+            ),
+            "supplements": supplements,
+            "data_availability": next(
+                (
+                    publication.article.data_availability
+                    for publication in found
+                    if publication.article and publication.article.data_availability
+                ),
+                None,
+            ),
+            "unread": sorted(
+                {
+                    item
+                    for publication in found
+                    for item in (publication.article.unread if publication.article else [])
+                }
+            ),
+        },
     }
     formats.write_json(cfg.path("publications", f"{accession}.json"), artifact)
     if run_dir:
@@ -1229,6 +1287,10 @@ def enrich_publications(cfg, accession, title, limit, full_text, run_dir):
         click.echo("protocol from the text: " + ", ".join(sorted(protocol)))
     if coordinates:
         click.echo(f"coordinates in the text: {len(coordinates)} pair(s)")
+    if artifact["article"]["tables"]:
+        click.echo(f"tables in the article: {len(artifact['article']['tables'])}")
+    if artifact["article"]["supplements"]:
+        click.echo(f"supplement pointers: {len(artifact['article']['supplements'])} (not fetched)")
 
 
 @main.command("import-h5ad")

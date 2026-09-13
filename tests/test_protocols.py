@@ -1,9 +1,25 @@
 """Tests for what a paper's text says about the protocol and the sampling sites."""
 
 from ampliconflow.enrich.protocols import (
+    article_facts,
     extract_coordinates,
     extract_protocol,
     methods_from_jats,
+)
+
+ARTICLE = (
+    '<article xmlns:xlink="http://www.w3.org/1999/xlink"><body>'
+    '<sec sec-type="methods"><title>Methods</title>'
+    "<p>PowerSoil kit, 515f-R806, 30 cycles.</p></sec>"
+    "<sec><title>Data availability</title><p>Reads: PRJNA851447. Code: github.com/x</p></sec>"
+    "<sec><title>Results</title><p>Chloroflexi dominated.</p></sec>"
+    "<table-wrap><label>Table S1</label><caption><p>Sample metadata</p></caption>"
+    "<thead><tr><th>sample</th><th>depth</th></tr></thead>"
+    "<tbody><tr><td>A</td><td>1 m</td></tr><tr><td>B</td><td>6 m</td></tr></tbody></table-wrap>"
+    "<fig><caption><p>Site map at 35.5 N, 106.5 W</p></caption></fig>"
+    "<supplementary-material><p>qvae031_Supplemental_Files</p></supplementary-material>"
+    '<ext-link xlink:href="https://zenodo.org/record/1">zenodo</ext-link>'
+    "</body></article>"
 )
 
 ABSTRACT = (
@@ -109,3 +125,34 @@ def test_a_universality_prefix_is_dropped_for_matching():
 def test_a_name_the_snapshot_does_not_carry_is_not_invented():
     fields = extract_protocol("amplified using 999X only")
     assert "primers" not in fields
+
+
+def test_article_facts_reads_what_the_xml_holds():
+    facts = article_facts(ARTICLE)
+
+    assert "PowerSoil" in facts.methods
+    assert facts.tables[0].label == "Table S1"
+    assert facts.tables[0].caption == "Sample metadata"
+    assert facts.tables[0].columns == ["sample", "depth"]
+    assert facts.tables[0].rows == [["A", "1 m"], ["B", "6 m"]]
+    assert facts.captions == ["Site map at 35.5 N, 106.5 W"]
+    assert facts.links == ["https://zenodo.org/record/1"]
+    assert facts.supplements == ["qvae031_Supplemental_Files"]
+    assert facts.data_availability and "PRJNA851447" in facts.data_availability
+    # the gap is stated, not hidden
+    assert facts.unread and "not fetched" in facts.unread[0]
+
+
+def test_a_table_without_a_header_still_keeps_its_rows():
+    xml = (
+        "<article><body><table-wrap><tbody><tr><td>a</td></tr>"
+        "</tbody></table-wrap></body></article>"
+    )
+    facts = article_facts(xml)
+    assert facts.tables[0].rows == [["a"]]
+    assert facts.tables[0].columns == []
+
+
+def test_broken_xml_yields_empty_facts_not_an_exception():
+    facts = article_facts("<article><body>truncated")
+    assert facts.methods == "" and facts.tables == [] and facts.supplements == []

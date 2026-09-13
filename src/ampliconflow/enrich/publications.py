@@ -27,7 +27,7 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 from ..cache import MetadataCache, cache_key
 from ..errors import SourceError
 from ..sources.raw import RawStore
-from .protocols import methods_from_jats
+from .protocols import ArticleFacts, article_facts
 
 EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 EUROPE_PMC_FULL_TEXT = "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML"
@@ -49,6 +49,7 @@ class Publication(BaseModel):
     authors: str | None = None
     abstract: str | None = None
     methods: str | None = None  # the methods text, when the open-access full text was read
+    article: ArticleFacts | None = None  # captions, tables, links, supplement pointers
     open_access: bool = False
     url: str | None = None
     provenance: dict[str, Any] = Field(default_factory=dict)
@@ -257,22 +258,26 @@ class PublicationFinder:
             raise SourceError("every source failed: " + "; ".join(self.failures))
         found = _dedupe(found)
         if full_text:
-            self.read_methods(found, accession=key)
+            self.read_full_text(found, accession=key)
         return found[:limit]
 
-    def read_methods(self, publications: list[Publication], *, accession: str) -> None:
-        """Read each open-access paper's methods into `Publication.methods`.
+    def read_full_text(self, publications: list[Publication], *, accession: str) -> None:
+        """Read each open-access paper: methods into `methods`, the rest into `article`.
 
-        The abstract rarely names a kit or a primer; the methods do. A paper we cannot read
-        (no PMC id, or not open access) keeps `methods = None`, and the caller falls back to
-        the abstract rather than pretending it read the paper.
+        The abstract rarely names a kit or a primer; the methods do, and the tables and
+        supplement pointers carry the sample metadata a paper never put in ENA. A paper we
+        cannot read (no PMC id, or not open access) keeps `methods = None` and
+        `article = None`, and the caller falls back to the abstract rather than pretending.
         """
         for publication in publications:
             if not (publication.pmcid and publication.open_access):
                 continue
             xml = self.europepmc_full_text(publication.pmcid, accession=accession)
-            if xml:
-                publication.methods = methods_from_jats(xml) or None
+            if not xml:
+                continue
+            facts = article_facts(xml)
+            publication.methods = facts.methods or None
+            publication.article = facts
 
 
 def _attempted(accession: str | None, title: str | None) -> int:

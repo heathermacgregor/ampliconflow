@@ -64,6 +64,18 @@ Format follows Keep a Changelog; versioning follows SemVer.
   (`R806` for `806R`) and a dropped universality marker (`515F` for `U515F`). A name in
   none of those forms is still not matched.
 
+- Reading the article, not only its methods. `article_facts` returns what the JATS XML
+  holds: the methods, the figure captions, the tables the article carries (label, caption,
+  columns, rows), the external links, the supplement pointers and the data-availability
+  statement — and names what it did not fetch (`unread`). `Publication.article` carries it,
+  the enrichment artifact gains an `article` block, and a coordinate found in a caption is
+  marked `source: caption` rather than passing as methods.
+- On the PRJNA851447 paper this reads 6 captions, 7 links, 1 supplement pointer and the data
+  availability statement, and records `supplementary files (1): not fetched` — the honest gap,
+  since that paper's sample table is in the supplement. Its links turn out to be mostly
+  software citations, so a link is a link, not proof of a data repository; the reader does not
+  claim otherwise.
+
 ### Changed
 - `ampflow publish` takes a pipeline run directory, not an h5ad: it reads the run
   manifest, the feature table under `table/` and (when present) the ingested

@@ -31,6 +31,12 @@ against the packaged snapshot, normalising the two conventions its names use (di
 first, and the universality marker dropped: `U515F` is printed `515F`). A name the snapshot
 carries in neither form is not matched.
 
+Still to read, in order: figure captions as a labelled source (captions are already captured,
+not yet used for values), the supplementary files themselves (Europe PMC
+`/PMC.../supplementaryFiles` returns a ZIP: prefer XLSX/CSV inside it, fall back to PDF text,
+keep the archive raw and hash it), and publication-derived per-sample tables once a
+supplement supplies one — that is the sample metadata ENA does not have.
+
 Built since: the sample XML path (custom `SAMPLE_ATTRIBUTE` tags are the submitted
 columns the portal catalog drops); the ENA adapter and the raw payload store (`sources/ena.py`,
 `sources/raw.py`; raw-first, hashed per record, at every level). Not yet built: the

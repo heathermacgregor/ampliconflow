@@ -77,6 +77,107 @@ METHOD_TITLES = re.compile(
 ABSTRACT_TYPES = ("abstract", "summary")
 
 
+AVAILABILITY_TITLE = re.compile(
+    r"data availability|availability of data|data and code|code availability|accession",
+    re.IGNORECASE,
+)
+
+
+def _plain(element: ET.Element) -> str:
+    return re.sub(r"\s+", " ", "".join(element.itertext())).strip()
+
+
+def article_facts(xml: str) -> ArticleFacts:
+    """The methods, captions, tables, links and supplement pointers of a JATS article.
+
+    Only what the XML holds is returned. Tables are kept as printed (label, caption,
+    columns, rows) because a site or sample table is often the sample metadata a paper
+    never put in ENA; captions are kept separately from the methods so a caller can tell
+    which text a value came from. Anything the article points at but this reader does not
+    fetch is named in `unread`.
+    """
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return ArticleFacts()
+
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1].lower()
+
+    captions: list[str] = []
+    tables: list[TableCapture] = []
+    links: list[str] = []
+    supplements: list[str] = []
+    availability: str | None = None
+
+    for element in root.iter():
+        kind = local(element.tag)
+        if kind == "fig":
+            for child in element.iter():
+                if local(child.tag) == "caption":
+                    text = _plain(child)
+                    if text:
+                        captions.append(text)
+        elif kind == "table-wrap":
+            tables.append(_table(element, local))
+        elif kind == "ext-link":
+            href = element.get("{http://www.w3.org/1999/xlink}href") or element.get("href")
+            value = (href or _plain(element)).strip()
+            if value:
+                links.append(value)
+        elif kind == "supplementary-material":
+            value = _plain(element)
+            if value:
+                supplements.append(value)
+
+    for section in root.iter():
+        if local(section.tag) != "sec":
+            continue
+        title = ""
+        for child in section:
+            if local(child.tag) == "title":
+                title = _plain(child)
+                break
+        if title and AVAILABILITY_TITLE.search(title):
+            availability = _plain(section)
+            break
+
+    facts = ArticleFacts(
+        methods=methods_from_jats(xml),
+        captions=captions,
+        tables=tables,
+        links=sorted(set(links)),
+        supplements=supplements,
+        data_availability=availability,
+    )
+    if supplements:
+        facts.unread.append(f"supplementary files ({len(supplements)}): not fetched")
+    return facts
+
+
+def _table(element: ET.Element, local) -> TableCapture:
+    """One JATS table-wrap as label, caption, columns and rows."""
+    label = caption = None
+    columns: list[str] = []
+    rows: list[list[str]] = []
+    for child in element.iter():
+        kind = local(child.tag)
+        if kind == "label" and label is None:
+            label = _plain(child) or None
+        elif kind == "caption" and caption is None:
+            caption = _plain(child) or None
+        elif kind == "tr":
+            cells = [_plain(cell) for cell in child if local(cell.tag) in ("th", "td")]
+            if not cells:
+                continue
+            header = any(local(cell.tag) == "th" for cell in child)
+            if header and not columns:
+                columns = cells
+            else:
+                rows.append(cells)
+    return TableCapture(label=label, caption=caption, columns=columns, rows=rows)
+
+
 def methods_from_jats(xml: str) -> str:
     """The methods text of a JATS article, or "" when the article has none.
 
@@ -127,6 +228,32 @@ class Coordinate(BaseModel):
     latitude: float
     longitude: float
     snippet: str
+    source: str = "text"  # methods | caption | abstract
+
+
+class TableCapture(BaseModel):
+    """A table the article itself carries, kept as it is printed."""
+
+    label: str | None = None
+    caption: str | None = None
+    columns: list[str] = []
+    rows: list[list[str]] = []
+
+
+class ArticleFacts(BaseModel):
+    """Everything in the XML we can read mechanically, besides the prose.
+
+    ``unread`` names what the article points at but this reader does not fetch (the
+    supplementary files), so a caller can see the gap instead of assuming coverage.
+    """
+
+    methods: str = ""
+    captions: list[str] = []
+    tables: list[TableCapture] = []
+    links: list[str] = []
+    supplements: list[str] = []
+    data_availability: str | None = None
+    unread: list[str] = []
 
 
 @dataclass(frozen=True)

@@ -165,6 +165,11 @@ JATS = (
     "for 30 cycles at site 37.182 N, 91.174 W.</p></sec>"
     "<sec><title>Results</title><p>Chloroflexi dominated.</p></sec>"
     "<sec><title>References</title><p>Smith 2019 used the MoBio kit.</p></sec>"
+    "<sec><title>Data availability</title><p>Reads: PRJNA851447</p></sec>"
+    "<table-wrap><label>Table S1</label><caption><p>Sample metadata</p></caption>"
+    "<thead><tr><th>sample</th><th>depth</th></tr></thead>"
+    "<tbody><tr><td>A</td><td>1 m</td></tr></tbody></table-wrap>"
+    "<supplementary-material><p>Supplemental_Files</p></supplementary-material>"
     "</body></article>"
 )
 
@@ -183,6 +188,15 @@ def test_the_methods_are_read_from_the_full_text(tmp_path):
     assert methods and "PowerSoil" in methods
     assert "Chloroflexi" not in methods  # results are not methods
     assert "Smith 2019" not in methods  # a kit named in a reference is not ours
+
+    # the rest of the article rides along: its table, its supplement pointer, its
+    # data-availability statement, and an honest note that the supplement was not fetched
+    article = found[0].article
+    assert article is not None
+    assert article.tables[0].rows == [["A", "1 m"]]
+    assert article.supplements == ["Supplemental_Files"]
+    assert article.data_availability and "PRJNA851447" in article.data_availability
+    assert article.unread
 
 
 @respx.mock
