@@ -45,14 +45,25 @@ fi
 echo "list: $STUDIES ($(grep -cvE '^[[:space:]]*(#|$)' "$STUDIES") accession(s))"
 
 echo "== emit =="
-ampflow batch emit "$STUDIES" \
-  --out "$WORK/batch" \
-  --runs-root "$WORK/runs" \
-  --releases-root "$WORK/releases" \
-  --activate "$CONDA_BASE" \
-  --engine vsearch \
-  --threads 4 --jobs 4 \
-  --time 24:00:00
+emit() {
+  ampflow batch emit "$STUDIES" \
+    --out "$WORK/batch" \
+    --runs-root "$WORK/runs" \
+    --releases-root "$WORK/releases" \
+    --activate "$CONDA_BASE" \
+    --engine vsearch \
+    --threads "${THREADS:-4}" --jobs "${JOBS:-4}" \
+    --time "${WALLTIME:-24:00:00}" \
+    "$@"
+}
+# Set PARTITION to your cluster's queue name; without it Slurm uses its default, which
+# some sites do not define (submit then fails with "Invalid partition name specified").
+if [ -n "${PARTITION:-}" ]; then
+  emit --partition "$PARTITION"
+else
+  emit
+fi
+echo "partition: ${PARTITION:-<slurm default>}   time: ${WALLTIME:-24:00:00}"
 
 echo
 echo "review $WORK/batch/submit.sh (partition, time), then submit:"
