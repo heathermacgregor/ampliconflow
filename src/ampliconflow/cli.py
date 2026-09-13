@@ -1134,6 +1134,7 @@ def batch_emit(
 @main.group()
 def enrich():
     """Optional enrichment: publications now, environment and geo-from-publication later."""
+    """Optional enrichment: publications now, environment and geo-from-publication later."""
 
 
 @enrich.command("publications")
@@ -1625,6 +1626,71 @@ def _config_summary(cfg) -> dict:
         "config_path": str(cfg.config_path) if cfg.config_path else None,
         "settings": cfg.settings.model_dump(),
     }
+
+
+@enrich.command("review")
+@click.argument("accession")
+@click.option("--accept", multiple=True, help="A DOI, PMID or PMC id to accept (repeatable)")
+@click.option("--reject", multiple=True, help="A DOI, PMID or PMC id to reject (repeatable)")
+@click.option(
+    "--review",
+    "review_path",
+    default=None,
+    type=click.Path(path_type=str),
+    help="Review file (default: <root>/review/<accession>.json)",
+)
+@click.pass_obj
+def enrich_review(cfg, accession, accept, reject, review_path):
+    """Review a study's papers: list the matches and the leads, and record a decision.
+
+    Reads the artifact `enrich publications` wrote, so the search is not repeated. A
+    decision is remembered in the study's review file and applied on the next run of
+    `enrich publications`.
+    """
+    from .enrich.review import load_review, merge_review, save_review
+    from .storage import formats
+
+    artifact_path = cfg.path("publications", f"{accession}.json")
+    if not Path(artifact_path).exists():
+        raise click.ClickException(
+            f"no artifact at {artifact_path}; run `ampflow enrich publications {accession}` first"
+        )
+    artifact = formats.read_json(artifact_path)
+    review_file = review_path or cfg.path("review", f"{accession}.json")
+    review = merge_review(load_review(review_file), accept=list(accept), reject=list(reject))
+    if accept or reject:
+        save_review(review_file, review)
+
+    publications = artifact.get("publications", [])
+    candidates = artifact.get("candidates", [])
+    if cfg.as_json:
+        click.echo(
+            json.dumps(
+                {
+                    "accession": accession,
+                    "publications": publications,
+                    "candidates": candidates,
+                    "review": review.model_dump(),
+                },
+                indent=2,
+            )
+        )
+        return
+    click.echo(f"{accession}: {len(publications)} match(es), {len(candidates)} lead(s)")
+    for publication in publications:
+        name = publication.get("doi") or publication.get("id")
+        click.echo(
+            f"  match  [{(publication.get('match') or '?')}] {name}  {publication.get('title')}"
+        )
+    for publication in candidates:
+        name = publication.get("doi") or publication.get("id")
+        click.echo(f"  lead   {name}  {publication.get('title')}")
+    if review.is_empty():
+        click.echo(f"review: none yet ({review_file})")
+    else:
+        click.echo(
+            f"review: accept {review.accept or '-'}; reject {review.reject or '-'} ({review_file})"
+        )
 
 
 if __name__ == "__main__":  # pragma: no cover
