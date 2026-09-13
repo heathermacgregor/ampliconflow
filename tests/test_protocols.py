@@ -80,3 +80,27 @@ def test_no_methods_and_broken_xml_yield_nothing():
     only_results = "<article><body><sec><title>Results</title><p>x</p></sec></body></article>"
     assert methods_from_jats(only_results) == ""
     assert methods_from_jats("<article><body>truncated") == ""
+
+
+def test_degrees_minutes_seconds_are_read():
+    # the form papers actually print GPS in (PRJNA851447's methods, verbatim)
+    text = (
+        "GPS coordinates: 35\u00b0 58\u2019 28\u201d N "
+        "106\u00b0 32\u2019 33\u201d W, 2589 m elevation"
+    )
+    found = extract_coordinates(text)
+    assert found
+    assert abs(found[0].latitude - 35.9744) < 0.001
+    assert abs(found[0].longitude - (-106.5425)) < 0.001
+
+
+def test_a_direction_first_primer_name_is_matched():
+    # "515f-R806": the snapshot names it 806R, the paper prints the direction first
+    fields = extract_protocol("amplified using 515f-R806 primers (Bates et al. 2011)")
+    assert fields["primers"].value == ["806R"]
+
+
+def test_an_alias_the_snapshot_lacks_is_not_invented():
+    # 515f is not in the snapshot (515MCR is a different primer): no guess
+    fields = extract_protocol("amplified using 515f only")
+    assert "primers" not in fields

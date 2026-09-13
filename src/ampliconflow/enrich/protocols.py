@@ -45,6 +45,17 @@ PLATFORMS: dict[str, str] = {
 }
 REGION = re.compile(r"\b(V[1-9])\s*[-–]\s*(V[1-9])\b|\b(V[1-9])\b", re.IGNORECASE)
 CYCLES = re.compile(r"\b(\d{2})\s*(?:pcr\s+)?cycles?\b", re.IGNORECASE)
+LATLON_SECONDS = re.compile(
+    r"(?P<latd>\d{1,3})\s*[\u00b0\u00ba]\s*"
+    r"(?:(?P<latm>\d{1,2})\s*['\u2032\u2019]\s*)?"
+    r"(?:(?P<lats>\d{1,2}(?:\.\d+)?)\s*[\"\u2033\u201d]\s*)?"
+    r"(?P<lath>[NS])\s*[,;]?\s*"
+    r"(?P<lond>\d{1,3})\s*[\u00b0\u00ba]\s*"
+    r"(?:(?P<lonm>\d{1,2})\s*['\u2032\u2019]\s*)?"
+    r"(?:(?P<lons>\d{1,2}(?:\.\d+)?)\s*[\"\u2033\u201d]\s*)?"
+    r"(?P<lonh>[EW])",
+    re.IGNORECASE,
+)
 LATLON_DMS = re.compile(
     r"(\d{1,3}(?:\.\d+)?)\s*°?\s*([NS])\s*[,;\s]+(\d{1,3}(?:\.\d+)?)\s*°?\s*([EW])",
     re.IGNORECASE,
@@ -148,19 +159,30 @@ def _region(text: str) -> _Match | None:
     return _Match(value, text[start : match.end() + 30].strip())
 
 
-def _primers(text: str) -> _Match | None:
-    """Primer names the text prints, matched against the packaged primer snapshot.
+def _spellings(name: str) -> set[str]:
+    """The ways a text may print a primer name.
 
-    Matching is by the snapshot's names, which are probeBase's. A paper's own alias for a
-    primer (``515F`` for ``515MCR``) is a known limit: an alias the snapshot does not carry
-    is not matched, because guessing which name means which sequence would be invention.
+    Direction may come first (``R806`` for the snapshot's ``806R``), and case varies. A
+    different *alias* (``515F`` for ``515MCR``) is not derived: that would be a guess about
+    which name means which sequence, and the snapshot is the authority on that.
     """
+    spellings = {name.lower()}
+    if len(name) > 2 and name[-1] in "FRfr" and name[:-1].rstrip("-").isdigit():
+        spellings.add((name[-1] + name[:-1]).lower())  # R806
+    return spellings
+
+
+def _primers(text: str) -> _Match | None:
+    """Primer names the text prints, matched against the packaged primer snapshot."""
     lowered = text.lower()
     found: list[str] = []
     for name in primer_data.by_name():
         if len(name) < 3:
             continue  # two-letter names are noise in prose
-        if re.search(rf"(?<![a-z0-9]){re.escape(name.lower())}(?![a-z0-9])", lowered):
+        if any(
+            re.search(rf"(?<![a-z0-9]){re.escape(spelling)}(?![a-z0-9])", lowered)
+            for spelling in _spellings(name)
+        ):
             found.append(name)
     if not found:
         return None
@@ -215,6 +237,20 @@ def extract_coordinates(text: str) -> list[Coordinate]:
         seen.add(key)
         found.append(Coordinate(latitude=latitude, longitude=longitude, snippet=snippet))
 
+    def decimal(degrees: str, minutes: str | None, seconds: str | None, hemi: str) -> float:
+        value = float(degrees)
+        if minutes:
+            value += float(minutes) / 60
+        if seconds:
+            value += float(seconds) / 3600
+        return value * (-1 if hemi.upper() in ("S", "W") else 1)
+
+    for match in LATLON_SECONDS.finditer(cleaned):
+        add(
+            decimal(match["latd"], match["latm"], match["lats"], match["lath"]),
+            decimal(match["lond"], match["lonm"], match["lons"], match["lonh"]),
+            match.group(0),
+        )
     for match in LATLON_DMS.finditer(cleaned):
         latitude = float(match.group(1)) * (-1 if match.group(2).upper() == "S" else 1)
         longitude = float(match.group(3)) * (-1 if match.group(4).upper() == "W" else 1)

@@ -50,6 +50,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
   methods first and the abstract only fills in, and the artifact records which text answered
   (`text.source` = `full_text` | `abstract` | `title`, with its URL and sha256).
 
+- Two parsing misses the first real paper exposed. GPS printed as degrees/minutes/seconds
+  (`35° 58' 28" N 106° 32' 33" W`, PRJNA851447's methods) is now read; before, only decimal
+  degrees were, so a paper that gives coordinates that way contributed none. And a primer
+  the text spells with the direction first (`515f-R806` for the snapshot's `806R`) is now
+  matched. An *alias* the snapshot does not carry (`515f` for `515MCR`) is still not
+  guessed — that would be a claim about which sequence a name means.
+
 ### Changed
 - `ampflow publish` takes a pipeline run directory, not an h5ad: it reads the run
   manifest, the feature table under `table/` and (when present) the ingested
