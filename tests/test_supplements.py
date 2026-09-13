@@ -121,3 +121,113 @@ def test_a_broken_archive_is_reported_not_raised():
     facts = read_supplement(b"not a zip at all", label="PMC1")
     assert facts.tables == []
     assert any("not a readable archive" in note for note in facts.unread)
+
+
+def ods_bytes(sheets: dict[str, list[list[str]]]) -> bytes:
+    """A minimal ODS: one content.xml with table/table-row/table-cell elements."""
+    body = []
+    for name, rows in sheets.items():
+        rendered = "".join(
+            "<table:table-row>"
+            + "".join(
+                f'<table:table-cell office:value-type="string"><text:p>{cell}</text:p>'
+                "</table:table-cell>"
+                for cell in row
+            )
+            + "</table:table-row>"
+            for row in rows
+        )
+        body.append(f'<table:table table:name="{name}">{rendered}</table:table>')
+    content = (
+        '<?xml version="1.0"?><office:document-content '
+        'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+        'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+        'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">'
+        f'<office:body><office:spreadsheet>{"".join(body)}</office:spreadsheet></office:body>'
+        "</office:document-content>"
+    )
+    return zip_bytes({"content.xml": content.encode()})
+
+
+def docx_bytes(rows: list[list[str]]) -> bytes:
+    """A minimal DOCX: one table in word/document.xml."""
+    table = (
+        "<w:tbl>"
+        + "".join(
+            "<w:tr>"
+            + "".join(
+                f"<w:tc><w:p><w:r><w:t>{cell}</w:t></w:r></w:p></w:tc>" for cell in row
+            )
+            + "</w:tr>"
+            for row in rows
+        )
+        + "</w:tbl>"
+    )
+    document = (
+        '<?xml version="1.0"?><w:document '
+        'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f"<w:body>{table}</w:body></w:document>"
+    )
+    return zip_bytes({"word/document.xml": document.encode()})
+
+
+def test_an_ods_sheet_is_read_with_its_rows():
+    data = ods_bytes(
+        {"Supp 1": [["Table 1. Soils"], ["sample", "lat", "lon"], ["A", "1.0", "2.0"]]}
+    )
+    facts = read_supplement(zip_bytes({"samples.ods": data}), label="PMC1")
+
+    table = facts.tables[0]
+    assert table.label == "samples.ods:Supp 1"
+    assert table.columns == ["sample", "lat", "lon"]
+    assert table.rows == [["A", "1.0", "2.0"]]
+    assert table.likely_sample_table is True
+
+
+def test_a_docx_table_is_read():
+    book = docx_bytes([["sample", "depth"], ["A", "10 cm"]])
+    facts = read_supplement(zip_bytes({"meta.docx": book}), label="PMC1")
+
+    assert facts.tables[0].label == "meta.docx:table 1"
+    assert facts.tables[0].columns == ["sample", "depth"]
+    assert facts.tables[0].rows == [["A", "10 cm"]]
+
+
+def test_a_tar_archive_is_recursed():
+    import tarfile
+
+    buffer = io.BytesIO()
+    payload = b"sample,lat,lon\nA,1.0,2.0\n"
+    with tarfile.open(fileobj=buffer, mode="w") as tar:
+        info = tarfile.TarInfo("samples.csv")
+        info.size = len(payload)
+        tar.addfile(info, io.BytesIO(payload))
+    facts = read_supplement(zip_bytes({"data.tar": buffer.getvalue()}), label="P")
+
+    assert facts.tables[0].label == "samples.csv"
+    assert facts.tables[0].rows == [["A", "1.0", "2.0"]]
+
+
+def test_a_gzipped_table_is_decompressed_and_read():
+    import gzip
+
+    facts = read_supplement(
+        zip_bytes({"s.csv.gz": gzip.compress(b"sample,lat\nA,1.0\n")}), label="P"
+    )
+    assert facts.tables[0].columns == ["sample", "lat"]
+
+
+def test_an_old_xls_without_libreoffice_is_named_unread(monkeypatch):
+    monkeypatch.setattr("ampliconflow.enrich.supplements.shutil.which", lambda name: None)
+    facts = read_supplement(zip_bytes({"old.xls": b"\xd0\xcf\x11\xe0junk"}), label="P")
+
+    assert facts.tables == []
+    assert any("LibreOffice" in note for note in facts.unread)
+
+
+def test_a_rar_without_a_tool_is_named_unread(monkeypatch):
+    monkeypatch.setattr("ampliconflow.enrich.supplements.shutil.which", lambda name: None)
+    facts = read_supplement(zip_bytes({"pack.rar": b"Rar!\x1a\x07\x00junk"}), label="P")
+
+    assert facts.tables == []
+    assert any("unrar or 7z" in note for note in facts.unread)

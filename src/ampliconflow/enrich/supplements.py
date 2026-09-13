@@ -5,10 +5,14 @@ papers put the real sample metadata — the soil table with its location, coordi
 and collection date — usually as XLSX or CSV, often inside one more ZIP, with a PDF of the
 figures alongside.
 
-This reads what it can without a new dependency: XLSX through the format's own XML, CSV and
-TSV through `csv`, nested archives recursively. A PDF is not read (no text extractor here)
-and is named in `unread` rather than passed off as covered. Every table keeps its source
-file, its caption when the sheet carries one, and its rows as printed.
+This reads what it can without a new dependency: XLSX and ODS through their own XML, DOCX
+tables through its XML, CSV and TSV through `csv`, and ZIP, TAR, gzip, bzip2 and xz
+containers with the standard library. An old binary Office file (`xls`, `doc`, `ppt`) is
+converted with LibreOffice when that is installed, and a `rar` or `7z` archive is unpacked
+when `unrar` or `7z` is; when the tool is missing the file is named in `unread` rather than
+passed off as covered. A PDF is not read here (the finder reads PDFs elsewhere) and is named
+too. Every table keeps its source file, its caption when the sheet carries one, and its rows
+as printed.
 
 Nothing is invented: an empty sheet yields no table, and a table guessed to be the sample
 table says so (`likely_sample_table`) instead of claiming the mapping.
@@ -16,16 +20,31 @@ table says so (`likely_sample_table`) instead of claiming the mapping.
 
 from __future__ import annotations
 
+import bz2
 import csv
+import gzip
 import io
+import lzma
 import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
 import zipfile
+from pathlib import Path
 
 from pydantic import BaseModel
 
 SUPPLEMENT_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/supplementaryFiles"
 TABLE_SUFFIXES = (".xlsx", ".csv", ".tsv", ".txt")
-IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".gif", ".tif", ".tiff")
+SHEET_SUFFIXES = (".ods",)  # a ZIP of XML, like XLSX, read with no new dependency
+DOC_SUFFIXES = (".docx",)  # a ZIP of XML, like ODS; its tables are read
+CONVERT_SUFFIXES = (".xls", ".xlsb", ".doc", ".ppt")  # old binary Office; needs LibreOffice
+PACKED_SUFFIXES = (".rar", ".7z")  # need unrar or 7z
+COMPRESSED_SUFFIXES = (".gz", ".bz2", ".xz")  # stdlib decompression
+ARCHIVE_SUFFIXES = (".zip", ".tar", ".tgz", ".tar.gz", ".tbz2", ".tar.bz2", ".tar.xz", ".zipx")
+IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".gif", ".tif", ".tiff", ".bmp", ".svg")
+ODS_TABLE_NS = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
 SAMPLE_ID = re.compile(r"^(?:SAM[A-Z]?\d+|[ED]R[RS]\d+|PRJ[A-Z]{2}\d+)$", re.IGNORECASE)
 NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
@@ -67,45 +86,276 @@ def read_supplement(data: bytes, *, label: str) -> SupplementFacts:
 
 
 def _read_archive(data: bytes, label: str, facts: SupplementFacts, *, depth: int) -> None:
-    try:
-        archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile:
+    """Read a container (ZIP or TAR); every entry is handled by `_read_entry`."""
+    entries = _entries(data)
+    if entries is None:
         facts.unread.append(f"{label}: not a readable archive")
         return
-    for info in sorted(archive.infolist(), key=lambda item: item.filename):
-        if info.is_dir():
-            continue
-        name = info.filename
-        suffix = name[name.rfind(".") :].lower() if "." in name else ""
-        payload = archive.read(info)
-        kind = "other"
-        if suffix == ".zip":
-            kind = "archive"
-            if depth < 2:
-                facts.files.append(SupplementFile(name=name, bytes=info.file_size, kind=kind))
-                _read_archive(payload, name, facts, depth=depth + 1)
-                continue
-            facts.unread.append(f"{name}: nested too deep, not read")
-        elif suffix in TABLE_SUFFIXES:
-            kind = "table"
-            tables = (
-                _xlsx_tables(payload, name)
-                if suffix == ".xlsx"
-                else _delimited_tables(payload, name)
-            )
+    for name, payload in entries:
+        _read_entry(name, payload, facts, depth=depth)
+
+
+def _read_entry(name: str, payload: bytes, facts: SupplementFacts, *, depth: int) -> None:
+    """One file inside a supplement: read it, recurse into it, or name why it was not."""
+    lower = name.lower()
+    suffix = lower[lower.rfind(".") :] if "." in lower else ""
+    kind = "other"
+    if suffix in ARCHIVE_SUFFIXES:
+        kind = "archive"
+        if depth < 2:
+            facts.files.append(SupplementFile(name=name, bytes=len(payload), kind=kind))
+            _read_archive(payload, name, facts, depth=depth + 1)
+            return
+        facts.unread.append(f"{name}: nested too deep, not read")
+    elif suffix in COMPRESSED_SUFFIXES:
+        raw = _decompress(payload, suffix)
+        if raw is None:
+            facts.unread.append(f"{name}: could not be decompressed")
+        else:
+            _read_entry(name[: -len(suffix)], raw, facts, depth=depth)
+            return
+    elif suffix in SHEET_SUFFIXES or suffix == ".xlsx":
+        kind = "table"
+        tables = (
+            _ods_tables(payload, name) if suffix in SHEET_SUFFIXES else _xlsx_tables(payload, name)
+        )
+        _collect_tables(tables, facts, name)
+    elif suffix in DOC_SUFFIXES:
+        tables = _docx_tables(payload, name)
+        kind = "table" if tables else "document"
+        if tables:
+            facts.tables.extend(tables)
+    elif suffix in TABLE_SUFFIXES:
+        kind = "table"
+        _collect_tables(_delimited_tables(payload, name), facts, name)
+    elif suffix in CONVERT_SUFFIXES:
+        tables = _convert_office_tables(payload, suffix, name)
+        if tables is None:
+            facts.unread.append(f"{name}: {suffix} needs LibreOffice, which is not installed")
+            kind = "document"
+        else:
+            kind = "table" if tables else "document"
             if tables:
                 facts.tables.extend(tables)
-            else:
-                facts.unread.append(f"{name}: no table found inside")
-        elif suffix == ".pdf":
-            kind = "document"
-        elif suffix in IMAGE_SUFFIXES:
-            kind = "image"
-        entry = SupplementFile(name=name, bytes=info.file_size, kind=kind)
-        if kind == "document":
-            entry.unread = "PDF text is not read here (no extractor)"
-            facts.unread.append(f"{name}: PDF not read")
-        facts.files.append(entry)
+    elif suffix in PACKED_SUFFIXES:
+        entries = _unpack_binary(payload, suffix)
+        if entries is None:
+            facts.unread.append(f"{name}: {suffix} needs unrar or 7z, which is not installed")
+        else:
+            kind = "archive"
+            facts.files.append(SupplementFile(name=name, bytes=len(payload), kind=kind))
+            for inner_name, inner in entries:
+                _read_entry(inner_name, inner, facts, depth=depth + 1)
+            return
+    elif suffix == ".pdf":
+        kind = "document"
+    elif suffix in IMAGE_SUFFIXES:
+        kind = "image"
+    entry = SupplementFile(name=name, bytes=len(payload), kind=kind)
+    if suffix == ".pdf":
+        entry.unread = "PDF text is not read here (the finder reads PDFs)"
+        facts.unread.append(f"{name}: PDF not read here")
+    facts.files.append(entry)
+
+
+def _collect_tables(tables: list[SupplementTable], facts: SupplementFacts, name: str) -> None:
+    if tables:
+        facts.tables.extend(tables)
+    else:
+        facts.unread.append(f"{name}: no table found inside")
+
+
+def _entries(data: bytes) -> list[tuple[str, bytes]] | None:
+    """The (name, bytes) inside a ZIP or TAR, or None when the data is neither."""
+    if data[:2] == b"PK":
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                return [
+                    (info.filename, archive.read(info))
+                    for info in sorted(archive.infolist(), key=lambda item: item.filename)
+                    if not info.is_dir()
+                ]
+        except zipfile.BadZipFile:
+            return None
+    if len(data) > 262 and data[257:262] == b"ustar":
+        try:
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                entries: list[tuple[str, bytes]] = []
+                for member in sorted(archive.getmembers(), key=lambda item: item.name):
+                    if not member.isfile():
+                        continue
+                    handle = archive.extractfile(member)
+                    if handle is not None:
+                        entries.append((member.name, handle.read()))
+                return entries
+        except tarfile.TarError:
+            return None
+    return None
+
+
+def _decompress(data: bytes, suffix: str) -> bytes | None:
+    try:
+        if suffix == ".gz":
+            return gzip.decompress(data)
+        if suffix == ".bz2":
+            return bz2.decompress(data)
+        if suffix == ".xz":
+            return lzma.decompress(data)
+    except (OSError, EOFError, ValueError):
+        return None
+    return None
+
+
+def _convert_office_tables(data: bytes, suffix: str, name: str) -> list[SupplementTable] | None:
+    """Read an old binary Office file by converting it with LibreOffice, or None if absent."""
+    binary = shutil.which("soffice") or shutil.which("libreoffice")
+    if not binary:
+        return None
+    target_format = "xlsx" if suffix in (".xls", ".xlsb") else "docx"
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / f"book{suffix}"
+        source.write_bytes(data)
+        try:
+            subprocess.run(
+                [
+                    binary,
+                    "--headless",
+                    "--convert-to",
+                    target_format,
+                    "--outdir",
+                    folder,
+                    str(source),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=180,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        converted = next(Path(folder).glob("*.xlsx"), None) or next(
+            Path(folder).glob("*.docx"), None
+        )
+        if converted is None:
+            return []
+        payload = converted.read_bytes()
+        return (
+            _xlsx_tables(payload, name)
+            if converted.suffix == ".xlsx"
+            else _docx_tables(payload, name)
+        )
+
+
+def _unpack_binary(data: bytes, suffix: str) -> list[tuple[str, bytes]] | None:
+    """Unpack a .rar or .7z archive with the system tool, or None when it is not installed."""
+    binary = None
+    if suffix == ".rar":
+        binary = shutil.which("unrar") or shutil.which("7z")
+    else:
+        binary = shutil.which("7z") or shutil.which("7za")
+    if not binary:
+        return None
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / f"packed{suffix}"
+        source.write_bytes(data)
+        try:
+            subprocess.run(
+                [binary, "x", "-y", f"-o{folder}", str(source)],
+                check=True,
+                capture_output=True,
+                timeout=180,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        entries: list[tuple[str, bytes]] = []
+        for path in sorted(Path(folder).rglob("*")):
+            if path.is_file() and path != source:
+                entries.append((str(path.relative_to(folder)), path.read_bytes()))
+        return entries
+
+
+def _attr(element, name: str) -> str | None:
+    """An attribute by its local name, whatever namespace prefix it carries."""
+    return next((value for key, value in element.attrib.items() if _local(key) == name), None)
+
+
+def _ods_tables(data: bytes, name: str) -> list[SupplementTable]:
+    """Every sheet of an ODS (OpenDocument spreadsheet), from its own XML."""
+    try:
+        book = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return []
+    try:
+        payload = book.read("content.xml")
+    except KeyError:
+        return []
+    tables: list[SupplementTable] = []
+    for sheet in _elements(payload, "table"):
+        sheet_name = _attr(sheet, "name") or "Sheet"
+        rows: list[list[str]] = []
+        for row in sheet:
+            if _local(row.tag) != "table-row":
+                continue
+            cells: list[str] = []
+            for cell in row:
+                if _local(cell.tag) != "table-cell":
+                    continue
+                parts = [
+                    "".join(node.text or "" for node in paragraph.iter())
+                    for paragraph in cell
+                    if _local(paragraph.tag) == "p"
+                ]
+                cells.append(" ".join(part.strip() for part in parts if part.strip()))
+            rows.append(cells)
+        caption, columns, body = _tidy(rows)
+        if not columns or not body:
+            continue
+        tables.append(
+            SupplementTable(
+                label=f"{name}:{sheet_name}",
+                caption=caption,
+                columns=columns,
+                rows=body,
+                likely_sample_table=_likely_sample_table(columns, body),
+            )
+        )
+    return tables
+
+
+def _docx_tables(data: bytes, name: str) -> list[SupplementTable]:
+    """Every table of a DOCX (a Word file is a ZIP of XML)."""
+    try:
+        document = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return []
+    try:
+        payload = document.read("word/document.xml")
+    except KeyError:
+        return []
+    tables: list[SupplementTable] = []
+    for index, table in enumerate(_elements(payload, "tbl"), 1):
+        rows: list[list[str]] = []
+        for row in table:
+            if _local(row.tag) != "tr":
+                continue
+            cells = [
+                " ".join(node.text or "" for node in cell.iter() if _local(node.tag) == "t").strip()
+                for cell in row
+                if _local(cell.tag) == "tc"
+            ]
+            rows.append(cells)
+        caption, columns, body = _tidy(rows)
+        if not columns or not body:
+            continue
+        tables.append(
+            SupplementTable(
+                label=f"{name}:table {index}",
+                caption=caption,
+                columns=columns,
+                rows=body,
+                likely_sample_table=_likely_sample_table(columns, body),
+            )
+        )
+    return tables
 
 
 # -- table readers ---------------------------------------------------------------
