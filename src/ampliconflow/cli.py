@@ -1124,6 +1124,8 @@ def batch():
 @click.option("--releases-root", default=None, type=click.Path(path_type=str))
 @click.option("--site", "site_dir", default=None, type=click.Path(path_type=str))
 @click.option("--partition", default=None)
+@click.option("--account", default=None, help="Slurm account/project, when the cluster needs one")
+@click.option("--qos", default=None, help="Slurm QOS, when the cluster needs one")
 @click.option("--module", default=None, help="module load line for the cluster, if any")
 @click.option("--ampflow", default="ampflow", show_default=True)
 @click.option(
@@ -1148,6 +1150,8 @@ def batch_emit(
     releases_root,
     site_dir,
     partition,
+    account,
+    qos,
     module,
     ampflow,
     activate,
@@ -1180,6 +1184,8 @@ def batch_emit(
         releases_root=releases_root or cfg.path("releases"),
         site_dir=site_dir,
         partition=partition,
+        account=account,
+        qos=qos,
         module=module,
         ampflow=ampflow,
         activate=activate,

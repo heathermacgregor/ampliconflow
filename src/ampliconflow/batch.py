@@ -43,7 +43,7 @@ SUBMIT_TEMPLATE = """#!/bin/bash
 #SBATCH --time={walltime}
 #SBATCH --output={logs}/%A_%a.out
 #SBATCH --error={logs}/%A_%a.err
-{partition_line}{module_line}{worker}
+{partition_line}{account_line}{qos_line}{module_line}{worker}
 """
 
 
@@ -67,6 +67,8 @@ def emit(
     releases_root: str | Path,
     site_dir: str | Path | None = None,
     partition: str | None = None,
+    account: str | None = None,
+    qos: str | None = None,
     module: str | None = None,
     ampflow: str = "ampflow",
     activate: str | None = None,
@@ -123,6 +125,8 @@ def emit(
             walltime=walltime,
             logs=logs,
             partition_line=f"#SBATCH --partition={partition}\n" if partition else "",
+            account_line=f"#SBATCH --account={account}\n" if account else "",
+            qos_line=f"#SBATCH --qos={qos}\n" if qos else "",
             module_line=f"module load {module}\n" if module else "",
             worker=worker_path,
         ),

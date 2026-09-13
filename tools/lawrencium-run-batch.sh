@@ -56,14 +56,14 @@ emit() {
     --time "${WALLTIME:-24:00:00}" \
     "$@"
 }
-# Set PARTITION to your cluster's queue name; without it Slurm uses its default, which
-# some sites do not define (submit then fails with "Invalid partition name specified").
-if [ -n "${PARTITION:-}" ]; then
-  emit --partition "$PARTITION"
-else
-  emit
-fi
-echo "partition: ${PARTITION:-<slurm default>}   time: ${WALLTIME:-24:00:00}"
+# PARTITION, ACCOUNT and QOS are site-specific. Some clusters reject a job with
+# "Invalid partition name" (no partition) or "Invalid qos specification" (no qos).
+args=()
+[ -n "${PARTITION:-}" ] && args+=(--partition "$PARTITION")
+[ -n "${ACCOUNT:-}" ] && args+=(--account "$ACCOUNT")
+[ -n "${QOS:-}" ] && args+=(--qos "$QOS")
+emit "${args[@]+"${args[@]}"}"
+echo "partition: ${PARTITION:-<slurm default>}  account: ${ACCOUNT:-<none>}  qos: ${QOS:-<none>}  time: ${WALLTIME:-24:00:00}"
 
 echo
 echo "review $WORK/batch/submit.sh (partition, time), then submit:"
