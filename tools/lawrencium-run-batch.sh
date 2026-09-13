@@ -62,8 +62,9 @@ args=()
 [ -n "${PARTITION:-}" ] && args+=(--partition "$PARTITION")
 [ -n "${ACCOUNT:-}" ] && args+=(--account "$ACCOUNT")
 [ -n "${QOS:-}" ] && args+=(--qos "$QOS")
+[ -n "${MEM:-}" ] && args+=(--mem "$MEM")
 emit "${args[@]+"${args[@]}"}"
-echo "partition: ${PARTITION:-<slurm default>}  account: ${ACCOUNT:-<none>}  qos: ${QOS:-<none>}  time: ${WALLTIME:-24:00:00}"
+echo "partition: ${PARTITION:-<slurm default>}  account: ${ACCOUNT:-<none>}  qos: ${QOS:-<none>}  mem: ${MEM:-<cluster default>}  time: ${WALLTIME:-24:00:00}"
 
 echo
 echo "review $WORK/batch/submit.sh (partition, time), then submit:"

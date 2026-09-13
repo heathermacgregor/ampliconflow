@@ -1126,6 +1126,7 @@ def batch():
 @click.option("--partition", default=None)
 @click.option("--account", default=None, help="Slurm account/project, when the cluster needs one")
 @click.option("--qos", default=None, help="Slurm QOS, when the cluster needs one")
+@click.option("--mem", default=None, help="Slurm memory per task, e.g. 32G")
 @click.option("--module", default=None, help="module load line for the cluster, if any")
 @click.option("--ampflow", default="ampflow", show_default=True)
 @click.option(
@@ -1152,6 +1153,7 @@ def batch_emit(
     partition,
     account,
     qos,
+    mem,
     module,
     ampflow,
     activate,
@@ -1186,6 +1188,7 @@ def batch_emit(
         partition=partition,
         account=account,
         qos=qos,
+        mem=mem,
         module=module,
         ampflow=ampflow,
         activate=activate,
