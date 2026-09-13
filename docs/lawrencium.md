@@ -14,6 +14,16 @@ files run on Lawrencium, on another cluster, or locally (edit the `#SBATCH` head
 | A partition | `--partition` | Ask the cluster docs / staff. Omit it and Slurm's default applies. |
 | Compute-node internet | must be tested | The worker **downloads FASTQ from ENA**. If compute nodes have no egress, `--download` fails; test with one small study first. |
 
+## The private repo needs a deploy key
+
+The repo is private, so a bare `git clone` fails with `Permission denied (publickey)` until
+this machine's SSH key is added to it as a **read-only deploy key**. One time:
+
+1. On a login node run `bash tools/lawrencium-github-key.sh`; it makes `~/.ssh/id_ed25519`
+   if absent and prints the public key.
+2. Send that one line to Clade, who adds it to the repo.
+3. Re-run the setup script.
+
 ## One-time setup (paste this into a file, run it on a login node)
 
 See `tools/lawrencium-setup.sh` in the repo. It clones the code, creates the env, installs

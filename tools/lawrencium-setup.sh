@@ -13,7 +13,14 @@ mkdir -p "$WORK"
 if [ -d "$WORK/ampliconflow/.git" ]; then
   git -C "$WORK/ampliconflow" pull --ff-only
 else
-  git clone "$REPO" "$WORK/ampliconflow"
+  git clone "$REPO" "$WORK/ampliconflow" || {
+    echo >&2
+    echo "clone failed. The repo is private, so this machine's SSH key must be a deploy key." >&2
+    echo "  1. run: bash lawrencium-github-key.sh" >&2
+    echo "  2. send the printed line to Clade, who adds it to the repo" >&2
+    echo "  3. re-run this script" >&2
+    exit 1
+  }
 fi
 
 echo "== 2/4 conda =="
