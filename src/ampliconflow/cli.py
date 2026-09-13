@@ -450,10 +450,51 @@ def run(
         if transfer["failed"]:
             raise click.ClickException(f"{transfer['failed']} download(s) failed")
         ena_reads = reads_dir_out
-    if source != "local" and ena_reads is None:
-        raise click.ClickException(
-            f"{source} ingest is not implemented yet (P2/P3); use --source local or ena"
+    if source == "sra":
+        if not target:
+            raise click.ClickException("--source sra needs a study or run accession")
+        from .cache import MetadataCache
+        from .download import download_study
+        from .sources.raw import RawStore
+        from .sources.sra import SRASource
+        from .sources.sra import looks_like_run as sra_looks_like_run
+
+        response_cache = (
+            MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days)
+            if cfg.cache_enabled
+            else None
         )
+        source_sra = SRASource(cache=response_cache, raw=RawStore(cfg.path("raw")))
+        runs = None
+        if sra_looks_like_run(target):
+            run = source_sra.run_by_accession(target)
+            if run is None:
+                raise click.ClickException(f"run {target} not found on SRA")
+            click.echo(f"run {target}: {run.read_count or '?'} reads, {len(run.urls)} file(s)")
+            runs = [run]
+        else:
+            study = source_sra.fetch_study(target)
+            runs = source_sra.fetch_runs(target)
+            click.echo(f"study {target}: {study.title or '(untitled)'}")
+            click.echo(f"  {len(runs)} run(s) from SRA, reads resolved from the ENA mirror")
+        if not download:
+            click.echo("read-level stages (qc, trim, merge) need the FASTQ files; pass --download")
+            return
+        if max_runs:
+            runs = runs[:max_runs]
+        if not runs:
+            raise click.ClickException(f"no runs found for {target}")
+        reads_dir_out = Path(out_dir) / "reads"
+        transfer = download_study(runs, reads_dir_out, jobs=jobs)
+        click.echo(
+            f"downloaded {transfer['files']} file(s), {transfer['bytes']} bytes, "
+            f"{transfer['skipped']} already present -> {reads_dir_out}"
+        )
+        if transfer["failed"]:
+            raise click.ClickException(f"{transfer['failed']} download(s) failed")
+        ena_reads = reads_dir_out
+    if source != "local" and ena_reads is None:
+        raise click.ClickException(f"{source} ingest is not implemented yet (P2/P3)")
 
     source_arg = ena_reads or samplesheet or reads_dir or target
     if not source_arg:
