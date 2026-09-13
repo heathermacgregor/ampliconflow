@@ -57,6 +57,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
   matched. An *alias* the snapshot does not carry (`515f` for `515MCR`) is still not
   guessed — that would be a claim about which sequence a name means.
 
+- Correction to the primer matching. The snapshot does carry 515F, as `U515F` (probeBase
+  pB-3751, `GTGCCAGCMGCCGCGGTAA`, forward 515-533) — an earlier note here said it did not,
+  which was wrong (the check that produced it only looked at names beginning "515"). The
+  matcher now normalises the two conventions the snapshot's own names use: direction first
+  (`R806` for `806R`) and a dropped universality marker (`515F` for `U515F`). A name in
+  none of those forms is still not matched.
+
 ### Changed
 - `ampflow publish` takes a pipeline run directory, not an h5ad: it reads the run
   manifest, the feature table under `table/` and (when present) the ingested

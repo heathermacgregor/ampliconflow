@@ -26,8 +26,10 @@ The publication path is built (`enrich/publications.py`, `enrich/protocols.py`):
 paper is found by accession then title (Europe PMC, PubMed fallback), kept raw and cached,
 and the text's protocol fields and coordinates are extracted with provenance. `write_release`
 uses them only to fill gaps, and records `geo_source: publication`. The text read is the methods section of the open-access full text (falling back to
-the abstract), because that is where a kit or a primer is named. Known limit: primer names
-are matched against the packaged snapshot, so a paper's own alias for a primer is not matched.
+the abstract), because that is where a kit or a primer is named. Primer names are matched
+against the packaged snapshot, normalising the two conventions its names use (direction
+first, and the universality marker dropped: `U515F` is printed `515F`). A name the snapshot
+carries in neither form is not matched.
 
 Built since: the sample XML path (custom `SAMPLE_ATTRIBUTE` tags are the submitted
 columns the portal catalog drops); the ENA adapter and the raw payload store (`sources/ena.py`,

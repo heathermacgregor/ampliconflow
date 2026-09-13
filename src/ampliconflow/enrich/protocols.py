@@ -160,15 +160,27 @@ def _region(text: str) -> _Match | None:
 
 
 def _spellings(name: str) -> set[str]:
-    """The ways a text may print a primer name.
+    """The ways a text may print a primer name, from the name itself.
 
-    Direction may come first (``R806`` for the snapshot's ``806R``), and case varies. A
-    different *alias* (``515F`` for ``515MCR``) is not derived: that would be a guess about
-    which name means which sequence, and the snapshot is the authority on that.
+    Two conventions, both mechanical rather than guessed:
+
+    - direction may come first (``R806`` for the snapshot's ``806R``);
+    - a leading universality marker may be dropped (``U515F`` is printed ``515F``), which is
+      how the 515F the papers use appears in the snapshot.
+
+    Nothing else is derived: a name the snapshot does not carry in any of these forms is not
+    matched, because mapping one primer name to another primer's sequence would be invention.
     """
     spellings = {name.lower()}
-    if len(name) > 2 and name[-1] in "FRfr" and name[:-1].rstrip("-").isdigit():
-        spellings.add((name[-1] + name[:-1]).lower())  # R806
+    stripped = name[1:].lower() if len(name) > 1 and name[0] in "Uu" else None
+    if stripped and stripped[0].isdigit():
+        spellings.add(stripped)  # U515F -> 515f
+    for candidate in (name, stripped):
+        if not candidate or len(candidate) < 2 or candidate[-1] not in "FRfr":
+            continue
+        head, tail = candidate[:-1], candidate[-1]
+        if head.rstrip("-").isdigit():
+            spellings.add((tail + head).lower())  # 806R -> r806
     return spellings
 
 

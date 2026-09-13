@@ -21,8 +21,8 @@ def test_extracts_the_named_protocol_fields():
     assert fields["polymerase"].value.lower().startswith("kapa hifi")
     assert fields["subfragment"].value == "V4"
     assert fields["pcr_cycles"].value == 30
-    # matched by the packaged snapshot's names; 515F is not one of them (515MCR is)
-    assert set(fields["primers"].value) == {"806R"}
+    # matched by the snapshot's names: 806R, and U515F, which papers print as 515F
+    assert set(fields["primers"].value) == {"806R", "U515F"}
 
 
 def test_every_field_carries_its_provenance():
@@ -95,12 +95,17 @@ def test_degrees_minutes_seconds_are_read():
 
 
 def test_a_direction_first_primer_name_is_matched():
-    # "515f-R806": the snapshot names it 806R, the paper prints the direction first
+    # "515f-R806": the paper prints the direction first, and 515f without its U marker
     fields = extract_protocol("amplified using 515f-R806 primers (Bates et al. 2011)")
-    assert fields["primers"].value == ["806R"]
+    assert fields["primers"].value == ["806R", "U515F"]
 
 
-def test_an_alias_the_snapshot_lacks_is_not_invented():
-    # 515f is not in the snapshot (515MCR is a different primer): no guess
+def test_a_universality_prefix_is_dropped_for_matching():
+    # the snapshot names it U515F; papers print 515F, so the leading marker is dropped
     fields = extract_protocol("amplified using 515f only")
+    assert fields["primers"].value == ["U515F"]
+
+
+def test_a_name_the_snapshot_does_not_carry_is_not_invented():
+    fields = extract_protocol("amplified using 999X only")
     assert "primers" not in fields
