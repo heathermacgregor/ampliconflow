@@ -1,0 +1,48 @@
+#!/bin/bash
+# One-time Lawrencium setup. Paste this file to the cluster and run it on a LOGIN node:
+#   bash lawrencium-setup.sh
+# It is idempotent: safe to run again after a `git pull`.
+set -euo pipefail
+
+REPO="${REPO:-git@github.com:heathermacgregor/ampliconflow.git}"
+WORK="${WORK:-$HOME/amplicon}"
+ENV_NAME="${ENV_NAME:-ampliconflow}"
+
+echo "== 1/4 code =="
+mkdir -p "$WORK"
+if [ -d "$WORK/ampliconflow/.git" ]; then
+  git -C "$WORK/ampliconflow" pull --ff-only
+else
+  git clone "$REPO" "$WORK/ampliconflow"
+fi
+
+echo "== 2/4 conda =="
+if ! command -v conda >/dev/null 2>&1; then
+  if [ -f "$HOME/miniconda3/etc/profile.d/conda.sh" ]; then
+    # shellcheck disable=SC1091
+    source "$HOME/miniconda3/etc/profile.d/conda.sh"
+  else
+    echo "conda not found. Install miniconda in \$HOME, then re-run:" >&2
+    echo "  wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh" >&2
+    echo "  bash Miniconda3-latest-Linux-x86_64.sh -b -p \$HOME/miniconda3" >&2
+    exit 1
+  fi
+fi
+eval "$(conda shell.bash hook)"
+
+echo "== 3/4 environment =="
+if ! conda env list | awk '{print $1}' | grep -qx "$ENV_NAME"; then
+  conda create -y -n "$ENV_NAME" -c conda-forge python=3.12 pip
+fi
+conda activate "$ENV_NAME"
+pip install -e "$WORK/ampliconflow"
+# vsearch into the same env, so the worker finds it without a module load
+conda install -y -c bioconda -c conda-forge vsearch
+
+echo "== 4/4 check =="
+ampflow --version
+vsearch --version | head -1
+echo
+echo "conda prefix for --activate: $(dirname "$(dirname "$(command -v conda)")")"
+echo "emit a batch with:  ampflow batch emit studies.txt --out $WORK/batch \\"
+echo "  --runs-root $WORK/runs --releases-root $WORK/releases --activate <prefix above>"

@@ -1,0 +1,52 @@
+# Running the pipeline on Lawrencium (LBNL)
+
+The batch is embarrassingly parallel: `ampflow batch emit` writes a study list, a worker
+script and a Slurm submit script. Nothing in the code talks to Slurm, so the same three
+files run on Lawrencium, on another cluster, or locally (edit the `#SBATCH` header).
+
+## What the cluster needs (fill these in once)
+
+| Item | Where it goes | Note |
+|---|---|---|
+| The code | `~/amplicon/ampliconflow` | `git clone` the repo. Lawrencium login nodes have outbound internet. |
+| A conda env named `ampliconflow` | `<conda prefix>` | Python 3.12, the package installed editable, **and `vsearch`** in the same env. |
+| `vsearch` | in the env | `conda install -c bioconda vsearch` (or `module load` it, and pass `--module`). |
+| A partition | `--partition` | Ask the cluster docs / staff. Omit it and Slurm's default applies. |
+| Compute-node internet | must be tested | The worker **downloads FASTQ from ENA**. If compute nodes have no egress, `--download` fails; test with one small study first. |
+
+## One-time setup (paste this into a file, run it on a login node)
+
+See `tools/lawrencium-setup.sh` in the repo. It clones the code, creates the env, installs
+the package and `vsearch`, and prints a version so you know it worked.
+
+## Emit the batch
+
+```bash
+cd ~/amplicon/ampliconflow
+ampflow batch emit studies.txt \
+  --out ~/amplicon/batch \
+  --runs-root ~/amplicon/runs \
+  --releases-root ~/amplicon/releases \
+  --activate ~/miniconda3 \
+  --engine vsearch --threads 4 --jobs 4 \
+  --time 24:00:00
+# then, after reading the header:
+sbatch ~/amplicon/batch/submit.sh
+```
+
+`emit` writes:
+
+- `studies.txt` - one accession per line.
+- `worker.sh` - one array task per study: skip if a release exists, lock, `run --download`,
+  `publish`, then remove the run directory.
+- `submit.sh` - the `#SBATCH` header you adjust (partition, time, array concurrency).
+
+The worker's per-task resources are `--cpus-per-task = threads * jobs`.
+
+## Honest limits
+
+- One study per task; a study with many runs is one long task. Split it by raising `--jobs`.
+- The worker deletes the run directory after publishing, so the release is the only copy:
+  point `--releases-root` at durable NFS, not at scratch.
+- There is no retry in the worker. A failed task is visible in `logs/` and can be re-run by
+  resubmitting that array index (`sbatch --array=N submit.sh`).
