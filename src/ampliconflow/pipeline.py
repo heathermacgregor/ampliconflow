@@ -380,7 +380,7 @@ def run_pipeline(
     verdicts: dict[str, QcVerdict] = {}
     per_run: dict[str, str] = {}
     counts: dict[str, int] = {}
-    feature_reads: dict[str, Path] = {}
+    reads_by_run: dict[str, Path] = {}
 
     job_list = [
         _RunJob(
@@ -445,7 +445,7 @@ def run_pipeline(
 
         # The feature stages read the merged reads only when merging kept most of them;
         # otherwise the trimmed reads, so a low merge rate cannot starve the feature floor.
-        feature_reads[files.accession] = _feature_reads_for(
+        reads_by_run[files.accession] = _feature_reads_for(
             feature_reads_mode,
             merged_path,
             trimmed_path,
@@ -456,7 +456,7 @@ def run_pipeline(
     feature_run: features.FeatureRun | None = None
     if engine is not None:
         feature_run = features.run_feature_stages(
-            feature_reads,
+            reads_by_run,
             out_dir,
             engine=engine,
             taxonomy_ref=taxonomy_ref,
@@ -478,7 +478,7 @@ def run_pipeline(
         stages.append("merge")
     if feature_run is not None:
         stages.extend(feature_run.stages)
-        feature_run.read_source = _read_source_label(feature_reads)
+        feature_run.read_source = _read_source_label(reads_by_run)
     notes = list(evidence_lines(cohort)) if cohort.total_runs > 1 else []
     if feature_run is not None:
         notes.append(

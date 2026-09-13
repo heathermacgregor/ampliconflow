@@ -189,18 +189,18 @@ def merge_file(
             overlaps.append(merged.overlap)
             out.write(dnaio.SequenceRecord(merged.name, merged.sequence, merged.qualities))
 
-    merged = len(lengths)
+    merged_total = len(lengths)
     return MergeStats(
         source_r1=str(r1_path),
         source_r2=str(r2_path),
         destination=str(destination),
         pairs=pairs,
-        merged=merged,
-        unmerged=pairs - merged,
-        merged_rate=(merged / pairs) if pairs else 0.0,
+        merged=merged_total,
+        unmerged=pairs - merged_total,
+        merged_rate=(merged_total / pairs) if pairs else 0.0,
         length_min=min(lengths) if lengths else 0,
         length_median=_median(sorted(lengths)),
-        length_mean=(sum(lengths) / merged) if merged else 0.0,
+        length_mean=(sum(lengths) / merged_total) if merged_total else 0.0,
         length_max=max(lengths) if lengths else 0,
-        mean_overlap=(sum(overlaps) / merged) if merged else 0.0,
+        mean_overlap=(sum(overlaps) / merged_total) if merged_total else 0.0,
     )

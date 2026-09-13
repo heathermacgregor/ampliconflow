@@ -221,19 +221,23 @@ def validate_trimming(
 
     shift = pre_stats.length_mean - post_stats.length_mean
     residual = post_primers.anchored_rate
-    before = pre_primers.anchored_rate
+    before_rate = pre_primers.anchored_rate
     reads_kept = post_stats.reads_examined >= pre_stats.reads_examined * 0.9
-    nothing_to_trim = before == 0.0 and shift == 0.0
+    nothing_to_trim = before_rate == 0.0 and shift == 0.0
     passed = reads_kept and (
         nothing_to_trim
-        or (pre_primers.primer_state in ("present", "trimmed") and residual < before and shift > 0)
+        or (
+            pre_primers.primer_state in ("present", "trimmed")
+            and residual < before_rate
+            and shift > 0
+        )
     )
     evidence = [
         f"primer state {pre_primers.primer_state} -> {post_primers.primer_state}",
         f"mean length {pre_stats.length_mean:.1f} -> {post_stats.length_mean:.1f} "
         f"(shift {shift:.1f} bp; median {pre_stats.length_median:.0f} -> "
         f"{post_stats.length_median:.0f})",
-        f"anchored primer rate {before:.1%} -> {residual:.1%}",
+        f"anchored primer rate {before_rate:.1%} -> {residual:.1%}",
         f"reads {pre_stats.reads_examined} -> {post_stats.reads_examined}",
     ]
     if nothing_to_trim:

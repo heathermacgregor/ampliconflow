@@ -32,7 +32,7 @@ SETTINGS_ENV_PREFIX = "AMPLICONFLOW_"
 try:  # Python 3.11+
     import tomllib
 except ModuleNotFoundError:  # pragma: no cover - Python 3.10 only
-    import tomli as tomllib  # type: ignore[no-redef]
+    import tomli as tomllib  # type: ignore[import-not-found,no-redef]
 
 
 def _default_tmp_dir() -> Path | None:

@@ -121,20 +121,20 @@ def validate_release(release_dir: str | Path) -> list[str]:
             if key not in summary:
                 problems.append(f"summary.json: missing {key}")
         for item in summary.get("downloads") or []:
-            path = str(item.get("path", ""))
-            if path == "manifest.json":
+            download = str(item.get("path", ""))
+            if download == "manifest.json":
                 continue  # a real file; it cannot list its own hash
-            if path not in listed:
-                problems.append(f"summary.json: download {path} is not a release file")
+            if download not in listed:
+                problems.append(f"summary.json: download {download} is not a release file")
 
     for name, required in TABLE_COLUMNS.items():
         path = root / name
         if not path.exists():
             problems.append(f"{name} is missing")
             continue
-        columns = set(formats.read_table(path))
+        table_columns = set(formats.read_table(path))
         for column in required:
-            if column not in columns:
+            if column not in table_columns:
                 problems.append(f"{name}: no {column} column")
 
     dataset = str(manifest.get("dataset_id", ""))
@@ -142,9 +142,9 @@ def validate_release(release_dir: str | Path) -> list[str]:
     if not table_path.exists():
         problems.append(f"tables/{dataset}.parquet is missing")
     else:
-        columns = formats.read_table(table_path)
+        count_columns = formats.read_table(table_path)
         for column in COUNT_COLUMNS:
-            if column not in columns:
+            if column not in count_columns:
                 problems.append(f"tables/{dataset}.parquet: no {column} column")
 
     if (root / "samples.parquet").exists():

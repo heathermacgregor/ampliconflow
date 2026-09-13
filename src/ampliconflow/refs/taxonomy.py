@@ -325,7 +325,9 @@ def fetch(
     dest = path_for(name, root)
     if dest.is_file() and not force:
         current = identity(dest, clock=clock)
-        if ttl_days is None or clock() - current["identified_at"] <= ttl_days * 86_400:
+        if current is not None and (
+            ttl_days is None or clock() - current["identified_at"] <= ttl_days * 86_400
+        ):
             return current
 
     opener = opener or _download
@@ -334,18 +336,20 @@ def fetch(
     try:
         built = scratch / reference.filename
         if reference.layout == "tar":
+            archive_seqs = reference.archive_seqs
+            archive_taxa = reference.archive_taxa
+            if not archive_seqs or not archive_taxa:
+                raise ConfigError(f"{name}: the tar reference needs both a sequence and a tax file")
             archive = scratch / "reference.tar.gz"
             opener(reference.url, archive)
             with tarfile.open(archive) as tar:
                 members = {Path(m.name).name: m for m in tar.getmembers()}
-                for wanted in (reference.archive_seqs, reference.archive_taxa):
+                for wanted in (archive_seqs, archive_taxa):
                     stream = tar.extractfile(members[wanted])
                     if stream is None:  # pragma: no cover - a directory with the right name
                         raise ConfigError(f"{reference.url} has no file named {wanted}")
                     (scratch / wanted).write_bytes(stream.read())
-            count = build_sintax_fasta(
-                scratch / reference.archive_seqs, scratch / reference.archive_taxa, built
-            )
+            count = build_sintax_fasta(scratch / archive_seqs, scratch / archive_taxa, built)
         else:
             raw = scratch / "reference.fasta.gz"
             opener(reference.url, raw)
@@ -374,7 +378,7 @@ def fetch(
             # auto: the FASTA is canonical and the UDB only a speedup, so keep going
 
     primary = udb if udb.is_file() else dest
-    current = identity(primary, clock=clock)
+    current = identity(primary, clock=clock) or {}
     formats.write_json(
         dest.with_name(dest.name + ".provenance.json"),
         {

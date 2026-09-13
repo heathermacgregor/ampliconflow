@@ -416,11 +416,11 @@ class PublicationFinder:
         declared_pmids: list[str] = []
         center: str | None = None
         if accession:
-            for what, call in (
+            for what, lookup in (
                 ("ena study", lambda: self.ena_study(accession)),
                 ("ncbi bioproject", lambda: self.ncbi_bioproject(accession)),
             ):
-                pmids, org = self._try_value(what, call, ([], None))
+                pmids, org = self._try_value(what, lookup, ([], None))
                 for pmid in pmids:
                     if pmid not in declared_pmids:
                         declared_pmids.append(pmid)
@@ -590,7 +590,7 @@ class PublicationFinder:
 
         if self.raw is not None:
             record = self.raw.get(accession, level)
-            if record is not None and Path(record.path).exists():
+            if record is not None and record.path and Path(record.path).exists():
                 return Path(record.path).read_bytes()
         try:
             response = self.client.get(url)

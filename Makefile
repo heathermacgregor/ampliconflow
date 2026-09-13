@@ -18,9 +18,9 @@ format:
 typecheck:
 	mypy
 
-# mypy is not clean yet (see docs/code-map.md); it is not part of `check` so the gate
-# tells the truth. Run `make typecheck` when working on the types.
-check: lint test
+# mypy is clean (2026-09-13); the gate now runs the types as well. Keep it clean: a new
+# error means a real one, not a known one.
+check: lint typecheck test
 
 build:
 	python -m build

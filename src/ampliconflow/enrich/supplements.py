@@ -129,14 +129,14 @@ def _read_entry(name: str, payload: bytes, facts: SupplementFacts, *, depth: int
         kind = "table"
         _collect_tables(_delimited_tables(payload, name), facts, name)
     elif suffix in CONVERT_SUFFIXES:
-        tables = _convert_office_tables(payload, suffix, name)
-        if tables is None:
+        converted = _convert_office_tables(payload, suffix, name)
+        if converted is None:
             facts.unread.append(f"{name}: {suffix} needs LibreOffice, which is not installed")
             kind = "document"
         else:
-            kind = "table" if tables else "document"
-            if tables:
-                facts.tables.extend(tables)
+            kind = "table" if converted else "document"
+            if converted:
+                facts.tables.extend(converted)
     elif suffix in PACKED_SUFFIXES:
         entries = _unpack_binary(payload, suffix)
         if entries is None:

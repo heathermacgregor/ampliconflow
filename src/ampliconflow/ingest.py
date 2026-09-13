@@ -105,9 +105,9 @@ def ingest_study(
     # run row; the portal value wins where both carry a column (setdefault).
     experiments = _experiment_columns(source, run_table)
     for row in run_table.values():
-        columns = experiments.get(str(row.get("experiment_accession")))
-        if columns:
-            for key, value in columns.items():
+        experiment_columns = experiments.get(str(row.get("experiment_accession")))
+        if experiment_columns:
+            for key, value in experiment_columns.items():
                 row.setdefault(key, value)
 
     # Custom columns live in the sample XML, not the portal rows (Rue's call, 2026-09-10):
@@ -115,12 +115,12 @@ def ingest_study(
     # a column exists in both; the XML only fills the columns the portal does not carry.
     accessions = _sample_accessions(run_table) or list(sample_table)
     for accession, columns in _sample_custom_columns(source, accessions).items():
-        row = sample_table.get(accession)
-        if row is None:
+        sample_row = sample_table.get(accession)
+        if sample_row is None:
             sample_table[accession] = {"sample_accession": accession, **columns}
         else:
             for key, value in columns.items():
-                row.setdefault(key, value)
+                sample_row.setdefault(key, value)
 
     out_dir = Path(out) / INGEST_DIR
     out_dir.mkdir(parents=True, exist_ok=True)

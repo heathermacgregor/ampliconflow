@@ -545,18 +545,19 @@ def write_release(
         used = sorted(
             name for name in ("primers", "subfragment") if _published_value(enrichment, name)
         )
-        summary["enrichment"] = {
+        enrichment_block: dict[str, Any] = {
             "source": "publication",
             "coordinates": bool(published_point),
             "fields": used,
         }
         linked = sum(1 for sample in samples if sample in linked_samples)
         if linked:
-            summary["enrichment"]["samples_linked"] = linked
-            summary["enrichment"]["sample_fields"] = extra_names
-            summary["enrichment"]["sample_geo_source"] = sum(
+            enrichment_block["samples_linked"] = linked
+            enrichment_block["sample_fields"] = extra_names
+            enrichment_block["sample_geo_source"] = sum(
                 1 for value in sample_columns["geo_source"] if value == "publication"
             )
+        summary["enrichment"] = enrichment_block
     formats.write_json(out / "summary.json", summary)
 
     files = [

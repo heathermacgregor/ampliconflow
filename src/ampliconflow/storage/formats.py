@@ -91,8 +91,8 @@ def write_table(
     rather than at module import: `core` must work without it.
     """
     try:
-        import pyarrow as pa
-        import pyarrow.parquet as pq
+        import pyarrow as pa  # type: ignore[import-untyped]
+        import pyarrow.parquet as pq  # type: ignore[import-untyped]
     except ImportError as error:  # pragma: no cover - depends on the environment
         raise ConfigError(
             "parquet output needs pyarrow; install ampliconflow[publish] or pyarrow>=15"

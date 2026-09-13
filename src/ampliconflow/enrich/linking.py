@@ -130,16 +130,16 @@ def link_samples(
 
     linked: set[str] = set()
     for table in tables:
-        for index, row in enumerate(table.rows):
-            match = _match_row(
-                row, table, samples, by_accession_labels, by_label, linked, tolerance_km
+        for index, table_row in enumerate(table.rows):
+            hit = _match_row(
+                table_row, table, samples, by_accession_labels, by_label, linked, tolerance_km
             )
-            if match is None:
+            if hit is None:
                 result.unmatched_rows.append(f"{table.label}:{index + 1}")
                 continue
-            linked.add(match.sample_accession)
-            result.links.append(match)
-            result.strategies[match.strategy] = result.strategies.get(match.strategy, 0) + 1
+            linked.add(hit.sample_accession)
+            result.links.append(hit)
+            result.strategies[hit.strategy] = result.strategies.get(hit.strategy, 0) + 1
 
     result.unmatched_samples = sorted(set(samples) - linked)
     result.strategies = dict(sorted(result.strategies.items()))

@@ -51,7 +51,7 @@ def _with_pdftotext(data: bytes) -> str | None:
 def _with_pypdf(data: bytes) -> str | None:
     """Read with `pypdf` when it is installed, or None. Pure Python, no system package."""
     try:
-        import pypdf
+        import pypdf  # type: ignore[import-not-found]
     except ImportError:
         return None
     try:

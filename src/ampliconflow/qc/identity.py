@@ -184,7 +184,7 @@ def identity_call(
             call = "unknown"
         else:
             call = "16S" if rate >= min_rate else "not_16S"
-        evidence = (
+        evidence: tuple[str, ...] = (
             f"method=primer (state {primer_report.primer_state})",
             f"anchored primer rate {rate:.1%} vs minimum {min_rate:.0%}",
         )

@@ -147,7 +147,7 @@ class InstrumentReport:
 def _headers(path: str | Path, max_reads: int) -> list[str]:
     opener = gzip.open if str(path).endswith(".gz") else open
     headers: list[str] = []
-    with opener(str(path), "rt") as handle:  # type: ignore[operator]
+    with opener(str(path), "rt") as handle:
         while len(headers) < max_reads:
             line = handle.readline()
             if not line:

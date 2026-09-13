@@ -70,7 +70,10 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 def row_coordinates(row: dict) -> tuple[float, float] | None:
     """The (lat, lon) of a row: the numeric columns first, else the DMS `location` string."""
     try:
-        return (float(row.get("lat")), float(row.get("lon")))
+        lat, lon = row.get("lat"), row.get("lon")
+        if lat is None or lon is None:
+            raise ValueError("no numeric coordinates")
+        return (float(lat), float(lon))
     except (TypeError, ValueError):
         pass
     text = f"{row.get('location') or ''} {row.get('location_start') or ''}"

@@ -328,7 +328,7 @@ class ENASource:
         text, url = self._get(f"{self.xml_url}/{accession}")
         self._keep(accession, "sample", text, url)
         records = parse_sample_xml(text)
-        record = records[0] if records else {"accession": accession, "attributes": {}}
+        record: dict[str, Any] = records[0] if records else {"accession": accession, "attributes": {}}
         return Sample(
             accession=record["accession"] or accession,
             study_accession=study_accession or "",
