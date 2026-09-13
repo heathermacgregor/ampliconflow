@@ -156,9 +156,7 @@ def find(
     cache = (
         MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days) if cfg.cache_enabled else None
     )
-    # One archive, or both merged. ENA and SRA use different study accessions, so `all`
-    # unions the two sets rather than deduplicating across them; a study that both archives
-    # hold appears twice unless the same accession names it.
+    # One archive, or both merged and deduplicated by the BioProject the two share (`all`).
     if source == "sra":
         result = SRASource(cache=cache, raw=RawStore(cfg.path("raw"))).search(
             spec, limit=limit, whole=scan_all
@@ -1199,10 +1197,12 @@ def batch_emit(
 
 
 def _merge_selections(results):
-    """Union several selection sets: studies by accession, samples by accession.
+    """Merge several selection sets, deduplicated by the BioProject the archives share.
 
-    ENA and SRA name a study differently (PRJEB/PRJNA against SRP), so the union keeps both
-    unless an accession is literally shared; the caller is told that `all` is a union.
+    ENA names a study by its BioProject (PRJEB/PRJNA) and SRA by its own study (SRP/ERP),
+    so a union of accessions would double-count one study. The BioProject is the key both
+    carry, so a duplicate keeps its first entry (the caller passes ENA first, which is the
+    richer record) and the samples of the dropped duplicate are left out.
     """
     from .models import SelectionSet
 
@@ -1210,14 +1210,18 @@ def _merge_selections(results):
     samples: dict[str, object] = {}
     for result in results:
         for study in result.studies:
-            studies.setdefault(study.accession, study)
+            studies.setdefault((study.bioproject or study.accession).upper(), study)
         for sample in result.samples:
             samples.setdefault(sample.accession, sample)
+    kept = list(studies.values())
+    kept_accessions = {study.accession for study in kept}
     return SelectionSet(
         query=results[0].query,
         created_at=results[0].created_at,
-        studies=list(studies.values()),
-        samples=list(samples.values()),
+        studies=kept,
+        samples=[
+            sample for sample in samples.values() if sample.study_accession in kept_accessions
+        ],
     )
 
 

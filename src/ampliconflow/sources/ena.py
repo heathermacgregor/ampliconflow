@@ -628,6 +628,7 @@ class ENASource:
                 Study(
                     accession=accession,
                     source=DataSource.ENA,
+                    bioproject=accession,
                     title=entry["title"],
                     platform=", ".join(sorted(entry["platforms"])) or None,
                     sample_count=len(entry["samples"]),

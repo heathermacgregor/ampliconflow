@@ -45,3 +45,47 @@ def test_enrich_review_without_an_artifact_is_a_clean_error(tmp_path):
     result = CliRunner().invoke(main, ["--root", str(tmp_path), "enrich", "review", "PRJTEST"])
     assert result.exit_code != 0
     assert "enrich publications" in result.output
+
+
+def test_merge_selections_deduplicates_by_bioproject():
+    from datetime import date
+
+    from ampliconflow.cli import _merge_selections
+    from ampliconflow.models import DataSource, Sample, SelectionSet, Study
+
+    ena = SelectionSet(
+        query={},
+        created_at=date(2026, 9, 13),
+        studies=[Study(accession="PRJEB105316", source=DataSource.ENA, bioproject="PRJEB105316")],
+        samples=[Sample(accession="SAMEA1", study_accession="PRJEB105316", source=DataSource.ENA)],
+    )
+    sra = SelectionSet(
+        query={},
+        created_at=date(2026, 9, 13),
+        studies=[Study(accession="ERP186520", source=DataSource.SRA, bioproject="PRJEB105316")],
+        samples=[Sample(accession="ERS1", study_accession="ERP186520", source=DataSource.SRA)],
+    )
+
+    merged = _merge_selections([ena, sra])
+
+    # one study, the ENA one; the SRA duplicate and its sample are gone
+    assert [study.accession for study in merged.studies] == ["PRJEB105316"]
+    assert [sample.accession for sample in merged.samples] == ["SAMEA1"]
+
+
+def test_merge_selections_keeps_a_study_only_one_archive_has():
+    from datetime import date
+
+    from ampliconflow.cli import _merge_selections
+    from ampliconflow.models import DataSource, SelectionSet, Study
+
+    ena = SelectionSet(
+        query={}, created_at=date(2026, 9, 13),
+        studies=[Study(accession="PRJEB1", source=DataSource.ENA, bioproject="PRJEB1")],
+    )
+    sra = SelectionSet(
+        query={}, created_at=date(2026, 9, 13),
+        studies=[Study(accession="SRP2", source=DataSource.SRA, bioproject="PRJNA2")],
+    )
+    merged = _merge_selections([ena, sra])
+    assert {study.accession for study in merged.studies} == {"PRJEB1", "SRP2"}

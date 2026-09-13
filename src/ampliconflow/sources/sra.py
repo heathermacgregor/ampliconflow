@@ -112,11 +112,22 @@ def parse_experiment_packages(xml_text: str) -> list[dict[str, Any]]:
             ),
             None,
         )
+        # The BioProject is how the same study is named in ENA (PRJEB/PRJNA), so it is the
+        # key `find --source all` deduplicates on.
+        bioproject = next(
+            (
+                (node.text or "").strip()
+                for node in package.iter("EXTERNAL_ID")
+                if (node.get("namespace") or "").lower() == "bioproject" and node.text
+            ),
+            None,
+        )
         records.append(
             {
                 "study": study or "",
                 "sample": sample or "",
                 "platform": platform or "",
+                "bioproject": bioproject or "",
                 "title": _text(next(iter(package.iter("TITLE")), None)),
             }
         )
@@ -339,8 +350,16 @@ class SRASource:
                 if not accession:
                     continue
                 entry = studies.setdefault(
-                    accession, {"samples": set(), "platforms": set(), "title": record["title"]}
+                    accession,
+                    {
+                        "samples": set(),
+                        "platforms": set(),
+                        "title": record["title"],
+                        "bioproject": record["bioproject"],
+                    },
                 )
+                if not entry["bioproject"] and record["bioproject"]:
+                    entry["bioproject"] = record["bioproject"]
                 if record["sample"]:
                     entry["samples"].add(record["sample"])
                     samples.setdefault(
@@ -368,6 +387,7 @@ class SRASource:
                 Study(
                     accession=accession,
                     source=DataSource.SRA,
+                    bioproject=entry["bioproject"] or None,
                     title=entry["title"],
                     platform=", ".join(sorted(entry["platforms"])) or None,
                     sample_count=len(entry["samples"]),

@@ -53,6 +53,7 @@ class Run(BaseModel):
 class Study(BaseModel):
     accession: str
     source: DataSource
+    bioproject: str | None = None  # the shared key across archives (PRJEB/PRJNA)
     title: str | None = None
     platform: str | None = None
     publication_ids: list[str] = Field(default_factory=list)
