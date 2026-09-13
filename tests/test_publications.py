@@ -485,3 +485,50 @@ def test_openalex_supplies_a_confirmed_candidate(tmp_path):
     assert found[0].doi == "10.1/oa"
     assert found[0].organization_match is True
     assert found[0].match == "verified"
+
+
+@respx.mock
+def test_an_accession_in_the_text_finds_the_paper(tmp_path):
+    # The paper's title shares nothing with the study title; only the accession matches,
+    # the way a person would find it by pasting the accession into Google Scholar.
+    _ena_route()
+    _ncbi_route()
+    respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_EMPTY))
+    respx.get(CROSSREF).mock(return_value=httpx.Response(200, json={"message": {"items": []}}))
+
+    def openalex_handler(request):
+        if request.url.params.get("search") == "PRJTEST":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "id": "https://openalex.org/W9",
+                            "doi": "https://doi.org/10.1/acc",
+                            "title": "A different title about bioreactor communities",
+                            "publication_year": 2021,
+                            "authorships": [
+                                {"institutions": [{"display_name": "University of Rue"}]}
+                            ],
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(200, json={"results": []})
+
+    respx.get(OPENALEX).mock(side_effect=openalex_handler)
+    respx.get("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi").mock(
+        return_value=httpx.Response(200, json={"esearchresult": {"idlist": []}})
+    )
+    finder = _finder(tmp_path)
+
+    found = finder.find(
+        title="Simulated nitrogen deposition",
+        accession="PRJTEST",
+        full_text=False,
+        supplements=False,
+    )
+
+    assert [publication.doi for publication in found] == ["10.1/acc"]
+    assert found[0].match == "verified"  # the organization confirmed it despite the title
+    assert found[0].match_score < 0.55  # the title alone would never have kept it

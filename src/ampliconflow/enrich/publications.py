@@ -344,6 +344,7 @@ class PublicationFinder:
         accession: str | None = None,
         organization: str | None = None,
         limit: int = 5,
+        accessions: list[str] | None = None,
         full_text: bool = True,
         supplements: bool = True,
         candidates: bool = True,
@@ -356,6 +357,11 @@ class PublicationFinder:
         2. an exact title match (Europe PMC, PubMed as the fallback);
         3. a scored loose-title match, kept only when the submitting organization
            appears in the paper's author affiliations.
+
+        When nothing exact or declared is found, a wider pass also searches the accessions
+        themselves as free text (the study, its alternates, a sample), because a paper
+        usually names its data in the data-availability statement even when its title says
+        something else. `accessions` adds more to try; the study accession is always tried.
 
         The submitter's organization (`center_name`, or `organization`) is the confirming
         key: a paper whose affiliations never mention the submitters is a plausible hit,
@@ -432,28 +438,46 @@ class PublicationFinder:
                 publication.match = "verified"
                 publication.match_score = _title_similarity(clean, publication.title or "")[0]
             found.extend(exact)
-            if candidates and not exact and not declared_pmids:
-                # No exact hit and no declaration: cast wider across three indexes, then
-                # score every title. Europe PMC also returns preprints (bioRxiv, medRxiv);
-                # OpenAlex and Crossref add author institutions the confirmation can use.
+
+        if candidates and not exact and not declared_pmids:
+            # Nothing exact and nothing declared: cast wider. A title term is scored against
+            # the study title; an accession term is a lead on its own, since a paper that
+            # names the accession is about that data even when its title reads differently.
+            # Europe PMC also returns preprints (bioRxiv, medRxiv); OpenAlex and Crossref add
+            # the author institutions the organization check needs.
+            terms: list[tuple[str, str]] = []
+            if title:
+                terms.append((_clean_title(title), "title"))
+            for term in dict.fromkeys(accessions or ([accession] if accession else [])):
+                if term:
+                    terms.append((term, "accession"))
+            for term, kind in terms:
                 for what, call in (
                     (
-                        "europepmc loose",
-                        lambda: self.europepmc(clean, accession=key, limit=max(limit * 2, 10)),
+                        "europepmc",
+                        lambda term=term: self.europepmc(
+                            term, accession=key, limit=max(limit * 2, 10)
+                        ),
                     ),
                     (
                         "openalex",
-                        lambda: self.openalex(clean, accession=key, limit=max(limit * 2, 10)),
+                        lambda term=term: self.openalex(
+                            term, accession=key, limit=max(limit * 2, 10)
+                        ),
                     ),
                     (
                         "crossref",
-                        lambda: self.crossref(clean, accession=key, limit=max(limit * 2, 10)),
+                        lambda term=term: self.crossref(
+                            term, accession=key, limit=max(limit * 2, 10)
+                        ),
                     ),
                 ):
-                    for publication in search(what, call):
-                        score, shared = _title_similarity(clean, publication.title or "")
+                    for publication in search(f"{what} {kind}", call):
+                        score, shared = _title_similarity(
+                            _clean_title(title or ""), publication.title or ""
+                        )
                         publication.match_score = score
-                        if (
+                        if kind == "accession" or (
                             score >= TITLE_CANDIDATE_THRESHOLD
                             and shared >= TITLE_CANDIDATE_MIN_SHARED
                         ):
@@ -476,7 +500,7 @@ class PublicationFinder:
                 found.append(publication)
             else:
                 leads.append(publication)
-        self.candidates = leads
+        self.candidates = _dedupe(leads)
 
         found = _dedupe(found)
         if full_text:
