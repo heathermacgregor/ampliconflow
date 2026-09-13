@@ -10,10 +10,13 @@ ENV_NAME="${ENV_NAME:-ampliconflow}"
 
 echo "== 1/4 code =="
 mkdir -p "$WORK"
+# Name the key explicitly: a cluster ~/.ssh/config may offer another identity and never
+# offer this one. `core.sshCommand` keeps later pulls working the same way.
+SSH_CMD="ssh -i $HOME/.ssh/id_ed25519 -o IdentitiesOnly=yes"
 if [ -d "$WORK/ampliconflow/.git" ]; then
-  git -C "$WORK/ampliconflow" pull --ff-only
+  git -C "$WORK/ampliconflow" -c core.sshCommand="$SSH_CMD" pull --ff-only
 else
-  git clone "$REPO" "$WORK/ampliconflow" || {
+  GIT_SSH_COMMAND="$SSH_CMD" git clone "$REPO" "$WORK/ampliconflow" || {
     echo >&2
     echo "clone failed. The repo is private, so this machine's SSH key must be a deploy key." >&2
     echo "  1. run: bash lawrencium-github-key.sh" >&2
@@ -21,6 +24,7 @@ else
     echo "  3. re-run this script" >&2
     exit 1
   }
+  git -C "$WORK/ampliconflow" config core.sshCommand "$SSH_CMD"
 fi
 
 echo "== 2/4 conda =="
