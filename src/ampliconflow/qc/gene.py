@@ -162,20 +162,34 @@ def check_16s(
             f"{len(names) - len(pair_names)} primer name(s) matched in one window"
         )
     sub = None
+    sub_confidence: float | None = None
+    basis: str | None = None
     if len(pair_names) == 2:
-        sub = subfragment.identify_subfragment(pair_names, max_span=int(length * 1.5))
+        sub, sub_confidence = subfragment.identify_subfragment_scored(
+            pair_names, max_span=int(length * 1.5)
+        )
+        basis = "pair" if sub else None
     if sub is None and len(names) >= 2:
-        sub = subfragment.identify_subfragment(names, max_span=int(length * 1.5))
-    elif sub is None and len(names) == 1:
-        # A forward primer alone still bounds the region once the read length is known; a
-        # pair would be stronger, so the evidence records the weaker basis.
-        sub = subfragment.identify_subfragment(names, allow_single=True, read_length=int(length))
-        if sub:
-            evidence.append(
-                f"region {sub} inferred from one primer ({names[0]}) and read length {int(length)}"
-            )
+        sub, sub_confidence = subfragment.identify_subfragment_scored(
+            names, max_span=int(length * 1.5)
+        )
+        basis = "pair" if sub else None
+    if sub is None and len(names) == 1:
+        # A single forward or reverse primer still bounds the region once the read length is
+        # known and that length fits the region's expected amplicon. A pair would be
+        # stronger, so the call carries a lower confidence and the evidence states the basis.
+        sub, sub_confidence = subfragment.identify_subfragment_scored(
+            names, allow_single=True, read_length=int(length)
+        )
+        basis = "single" if sub else None
     if sub:
-        evidence.append(f"primer pair spans {sub}")
+        if basis == "pair":
+            evidence.append(f"primer pair spans {sub}")
+        else:
+            evidence.append(
+                f"region {sub} inferred from one primer ({names[0]}) and read length "
+                f"{int(length)} (confidence {sub_confidence:.2f})"
+            )
         expected = subfragment.expected_amplicon(sub)
         if expected is not None:
             fits = expected[0] <= length <= expected[1]
@@ -190,6 +204,7 @@ def check_16s(
         target_gene=TargetGene.RRNA_16S if passed else None,
         primers=names,
         subfragment=sub,
+        subfragment_confidence=sub_confidence,
         confidence=round(confidence, 2),
         passed=passed,
         evidence=evidence,
@@ -208,6 +223,7 @@ class GeneReport:
     max_length: int
     primers: tuple[str, ...]
     subfragment: str | None
+    subfragment_confidence: float | None
     expected_length: tuple[int, int] | None
     length_matches_region: bool | None
     likely_merged: bool
@@ -274,8 +290,15 @@ def check_fastq(
     rate = with_primer / reads if reads else 0.0
     mean_length = length_total / reads if reads else 0.0
     sub = None
+    sub_confidence: float | None = None
     if len(names) >= 2:
-        sub = subfragment.identify_subfragment(names, max_span=int(mean_length * 1.5))
+        sub, sub_confidence = subfragment.identify_subfragment_scored(
+            names, max_span=int(mean_length * 1.5)
+        )
+    if sub is None and len(names) == 1:
+        sub, sub_confidence = subfragment.identify_subfragment_scored(
+            names, allow_single=True, read_length=int(round(mean_length))
+        )
     expected = subfragment.expected_amplicon(sub) if sub else None
     return GeneReport(
         path=str(path),
@@ -286,6 +309,7 @@ def check_fastq(
         max_length=max_length,
         primers=tuple(names),
         subfragment=sub,
+        subfragment_confidence=sub_confidence,
         expected_length=expected,
         length_matches_region=(
             expected[0] <= round(mean_length) <= expected[1] if expected is not None else None
@@ -309,7 +333,12 @@ def verdict(report: GeneReport, *, run_accession: str | None = None) -> QcVerdic
         f"mean length={report.mean_length:.0f} max={report.max_length}",
     ]
     if report.subfragment:
-        evidence.append(f"primer pair spans {report.subfragment}")
+        basis = (
+            f" (confidence {report.subfragment_confidence:.2f})"
+            if report.subfragment_confidence is not None
+            else ""
+        )
+        evidence.append(f"primer pair spans {report.subfragment}{basis}")
     if report.expected_length is not None:
         verdict_text = "ok" if report.length_matches_region else "outside"
         evidence.append(
@@ -322,6 +351,7 @@ def verdict(report: GeneReport, *, run_accession: str | None = None) -> QcVerdic
         target_gene=TargetGene.RRNA_16S if report.passed else None,
         primers=list(report.primers),
         subfragment=report.subfragment,
+        subfragment_confidence=report.subfragment_confidence,
         confidence=round(min(1.0, report.rate), 2),
         passed=report.passed,
         evidence=evidence,

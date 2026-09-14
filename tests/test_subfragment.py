@@ -52,3 +52,41 @@ def test_region_for_positions_and_expected_lengths() -> None:
 def test_full_length_check() -> None:
     assert subfragment.is_full_length(1500) is True
     assert subfragment.is_full_length(300) is False
+
+
+def test_single_forward_primer_uses_a_known_direction() -> None:
+    # 515F alone, a 292 bp read, is bounded forward to V4 (direction from the fallback table).
+    label, confidence = subfragment.identify_subfragment_scored(
+        ["515F"], allow_single=True, read_length=292
+    )
+    assert label == "V4"
+    assert confidence == subfragment.SINGLE_PRIMER_CONFIDENCE
+
+
+def test_single_reverse_primer_uses_a_known_direction() -> None:
+    # 806R alone, a 292 bp read, is bounded backward to V4.
+    label, confidence = subfragment.identify_subfragment_scored(
+        ["806R"], allow_single=True, read_length=292
+    )
+    assert label == "V4"
+    assert confidence == subfragment.SINGLE_PRIMER_CONFIDENCE
+
+
+def test_single_primer_needs_the_length_to_fit() -> None:
+    # A 150 bp read is too short for V4's expected amplicon (250-350), so no call.
+    assert (
+        subfragment.identify_subfragment(["515F"], allow_single=True, read_length=150) is None
+    )
+
+
+def test_single_primer_needs_opt_in() -> None:
+    # Without allow_single, one primer is never enough, however the length fits.
+    assert subfragment.identify_subfragment(["515F"], read_length=292) is None
+    assert subfragment.identify_subfragment_scored(["515F"], read_length=292) == (None, 0.0)
+
+
+def test_pair_confidence_is_higher_than_single() -> None:
+    label, confidence = subfragment.identify_subfragment_scored(["515F", "806R"])
+    assert label == "V4"
+    assert confidence == subfragment.PAIR_CONFIDENCE
+    assert confidence > subfragment.SINGLE_PRIMER_CONFIDENCE

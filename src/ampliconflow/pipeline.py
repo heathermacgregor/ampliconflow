@@ -164,6 +164,7 @@ def _payload(
         target_gene=TargetGene.RRNA_16S if call.call == "16S" else None,
         primers=list(gene_report.primers),
         subfragment=gene_report.subfragment,
+        subfragment_confidence=gene_report.subfragment_confidence,
         confidence=round(call.rate, 2),
         passed=result.passed,
         evidence=list(call.evidence),

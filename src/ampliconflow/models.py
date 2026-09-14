@@ -66,6 +66,7 @@ class QcVerdict(BaseModel):
     target_gene: TargetGene | None = None
     primers: list[str] = Field(default_factory=list)
     subfragment: str | None = None
+    subfragment_confidence: float | None = None
     platform: str | None = None
     confidence: float = 0.0
     passed: bool = False
