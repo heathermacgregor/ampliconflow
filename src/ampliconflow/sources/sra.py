@@ -10,8 +10,9 @@ same runs under the same accession, so `download_study` needs no change. That is
 rather than hidden: `--source sra` is an NCBI view of the metadata and an ENA download of
 the data.
 
-Origin: the `sources/sra.py` stub (`SRA ingest lands in P3`). Search/discovery over SRA is
-not ported yet and says so, rather than returning a guess.
+Origin: the `sources/sra.py` stub (`SRA ingest lands in P3`). Discovery is a capped
+`esearch` over `AMPLICON[Strategy]` plus the gene, platform and year terms; it refuses
+geography and the archive walk rather than guessing at them.
 """
 
 from __future__ import annotations
