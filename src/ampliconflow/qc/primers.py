@@ -54,6 +54,9 @@ DEFAULT_ERROR_RATE = 0.10
 DEFAULT_ANCHOR_TOLERANCE = 5
 DEFAULT_MAX_READS = 10_000
 DEFAULT_ANCHOR_MIN = 6
+# Shortest exact run accepted as a fallback anchor. Weaker than DEFAULT_ANCHOR_MIN on
+# purpose, so that primers whose clean blocks are short or degenerate still get anchors.
+FALLBACK_ANCHOR_MIN = 4
 
 ENDS = ("5prime", "3prime")
 
@@ -118,6 +121,46 @@ def _anchor(block: Sequence[frozenset[str]], min_length: int) -> str | None:
     return "".join(bases)
 
 
+def _longest_exact_run(block: Sequence[frozenset[str]], start: int) -> tuple[str, int] | None:
+    """Longest run of unambiguous bases in a block, as (run, offset inside the primer)."""
+    best: tuple[str, int] | None = None
+    run_start: int | None = None
+    for i in range(len(block) + 1):
+        single = i < len(block) and len(block[i]) == 1
+        if single:
+            if run_start is None:
+                run_start = i
+        elif run_start is not None:
+            length = i - run_start
+            if best is None or length > len(best[0]):
+                best = ("".join(next(iter(a)) for a in block[run_start:i]), start + run_start)
+            run_start = None
+    return best
+
+
+def _fallback_anchors(allowed: tuple[frozenset[str], ...], budget: int) -> list[tuple[str, int]]:
+    """Anchors for a pattern whose clean blocks are too short or degenerate.
+
+    The primer is split into `budget + 1` blocks; at most `budget` can hold a
+    substitution, so one block is always matched exactly. Take each block's longest
+    exact run as an anchor, and accept the set only when every block yields one of at
+    least `FALLBACK_ANCHOR_MIN`. Then the substitution-free block's run is present in
+    any within-budget read, so no true hit is missed. If any block has no usable run
+    the anchors cannot be guaranteed, and the pattern keeps the full scan.
+    """
+    size = max(1, -(-len(allowed) // (budget + 1)))
+    blocks = [(start, allowed[start : start + size]) for start in range(0, len(allowed), size)]
+    if len(blocks) < budget + 1:
+        return []
+    runs: list[tuple[str, int]] = []
+    for start, block in blocks:
+        run = _longest_exact_run(block, start)
+        if run is None or len(run[0]) < FALLBACK_ANCHOR_MIN:
+            return []
+        runs.append(run)
+    return runs
+
+
 @dataclass(frozen=True)
 class _Pattern:
     name: str
@@ -126,6 +169,7 @@ class _Pattern:
     allowed: tuple[frozenset[str], ...]
     anchors: tuple[tuple[str, int], ...]  # (anchor, offset inside the primer)
     budget: int
+    ordered: bool = False  # fallback anchors: score candidates in ascending offset
 
 
 def _patterns(
@@ -150,6 +194,10 @@ def _patterns(
                 anchor = _anchor(allowed[start : start + size], DEFAULT_ANCHOR_MIN)
                 if anchor:
                     anchors.append((anchor, start))
+            ordered = False
+            if not anchors:
+                anchors = _fallback_anchors(allowed, budget)
+                ordered = bool(anchors)
             patterns.append(
                 _Pattern(
                     name=members[0].name,
@@ -158,6 +206,7 @@ def _patterns(
                     allowed=allowed,
                     anchors=tuple(anchors),
                     budget=budget,
+                    ordered=ordered,
                 )
             )
     return tuple(patterns)
@@ -176,13 +225,14 @@ class PatternIndex:
         self._by_prefix: dict[str, list[tuple[str, _Pattern]]] = {}
         self._unanchored: list[_Pattern] = []
         for pattern in patterns:
-            if pattern.anchors:
-                for anchor, _ in pattern.anchors:
-                    if len(anchor) < k:
-                        continue
-                    self._by_prefix.setdefault(anchor[:k], []).append((anchor, pattern))
-            else:
+            if not pattern.anchors or any(len(anchor) < k for anchor, _ in pattern.anchors):
+                # No anchor, or an anchor too short to index: a hit reachable only
+                # through the short anchor would be missed by the prefix lookup, so
+                # the pattern must stay a candidate for every window.
                 self._unanchored.append(pattern)
+                continue
+            for anchor, _ in pattern.anchors:
+                self._by_prefix.setdefault(anchor[:k], []).append((anchor, pattern))
 
     def candidates(self, window: str) -> list[_Pattern]:
         seen: set[int] = set()
@@ -219,7 +269,23 @@ def match(pattern: _Pattern, text: str) -> tuple[int, int] | None:
     best: tuple[int, int] | None = None
     tried: set[int] = set()
 
-    if pattern.anchors:
+    if pattern.anchors and pattern.ordered:
+        starts: set[int] = set()
+        for anchor, offset in pattern.anchors:
+            position = text.find(anchor)
+            while position != -1:
+                start = position - offset
+                if 0 <= start <= limit:
+                    starts.add(start)
+                position = text.find(anchor, position + 1)
+        for start in sorted(starts):
+            score = _score(pattern, text, start)
+            if score is not None:
+                if score == 0:
+                    return (start, 0)
+                if best is None or score < best[1]:
+                    best = (start, score)
+    elif pattern.anchors:
         for anchor, offset in pattern.anchors:
             position = text.find(anchor)
             while position != -1:
