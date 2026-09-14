@@ -36,13 +36,15 @@ class MethodKey:
     target_gene: str
     subfragment: str | None
     platform: str | None = None
+    chemistry: str | None = None
 
     @property
     def label(self) -> str:
         gene = self.target_gene or "unknown"
         region = self.subfragment or "region unknown"
         platform = f" on {self.platform}" if self.platform else ""
-        return f"{gene} {region}{platform}"
+        chemistry = f" [{self.chemistry}]" if self.chemistry else ""
+        return f"{gene} {region}{platform}{chemistry}"
 
 
 def method_key(verdict: QcVerdict) -> MethodKey:
@@ -59,6 +61,7 @@ def method_key(verdict: QcVerdict) -> MethodKey:
         target_gene=gene,
         subfragment=verdict.subfragment,
         platform=verdict.platform,
+        chemistry=verdict.chemistry,
     )
 
 
@@ -82,6 +85,15 @@ class CohortReport:
     @property
     def mixed(self) -> bool:
         return len(self.groups) > 1
+
+    @property
+    def region_coverage(self) -> float:
+        """Share of runs whose region is known. Unknown-region runs are never aggregated
+        across a known region, so a low coverage is a comparability limit worth reporting."""
+        if not self.total_runs:
+            return 0.0
+        known = sum(len(runs) for key, runs in self.groups.items() if key.subfragment)
+        return known / self.total_runs
 
     @property
     def dominant(self) -> MethodKey | None:
@@ -131,6 +143,11 @@ def evidence_lines(
     ]
     for label, share in sorted(report.shares().items(), key=lambda item: -item[1]):
         lines.append(f"{share:.0%} {label}")
+    if report.total_runs and report.region_coverage < 1.0:
+        lines.append(
+            f"region known for {report.region_coverage:.0%} of runs; unknown-region runs are "
+            "never aggregated across a known region"
+        )
     uncomparable = report.uncomparable_runs(min_share=min_share)
     if uncomparable:
         lines.append(

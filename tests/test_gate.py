@@ -92,3 +92,34 @@ def test_low_read_count_and_quality_warn(tmp_path: Path) -> None:
     assert _checks(result)["reads sampled"].status == gate.WARN
     assert _checks(result)["base quality"].status == gate.PASS
     assert result.passed is True
+
+
+def test_gate_warns_when_the_length_contradicts_the_region() -> None:
+    from types import SimpleNamespace
+
+    report = SimpleNamespace(
+        subfragment="V4",
+        expected_length=(250, 350),
+        length_matches_region=False,
+        mean_length=900.0,
+    )
+    call = identity.IdentityCall(method="primer", call="16S", rate=1.0, evidence=())
+    result = gate.evaluate(identity=call, gene_report=report)
+
+    assert _checks(result)["amplicon length"].status == gate.WARN
+    assert result.passed is True
+
+
+def test_gate_passes_a_length_that_matches_the_region() -> None:
+    from types import SimpleNamespace
+
+    report = SimpleNamespace(
+        subfragment="V4",
+        expected_length=(250, 350),
+        length_matches_region=True,
+        mean_length=300.0,
+    )
+    call = identity.IdentityCall(method="primer", call="16S", rate=1.0, evidence=())
+    result = gate.evaluate(identity=call, gene_report=report)
+
+    assert _checks(result)["amplicon length"].status == gate.PASS

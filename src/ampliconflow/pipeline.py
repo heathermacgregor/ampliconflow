@@ -56,6 +56,9 @@ from .sources.local import LocalBundle, RunFiles, discover
 from .storage import formats
 
 MANIFEST_NAME = "manifest.json"
+# The per-run QC document is a contract too: consumers parse `qc/<run>.json` against a
+# stated schema, so its shape is versioned like the release contract (QC-8).
+QC_SCHEMA_VERSION = "0.1"
 QC_DIR = "qc"
 TRIM_DIR = "trimmed"
 MERGED_DIR = "merged"
@@ -157,7 +160,11 @@ def _payload(
         min_rate=thresholds.min_16s_rate,
     )
     result = gate_module.evaluate(
-        identity=call, primer_report=primer_report, read_stats=stats, thresholds=thresholds
+        identity=call,
+        primer_report=primer_report,
+        read_stats=stats,
+        thresholds=thresholds,
+        gene_report=gene_report,
     )
     verdict = QcVerdict(
         run_accession=files.accession,
@@ -170,6 +177,7 @@ def _payload(
         evidence=list(call.evidence),
     )
     payload: dict[str, Any] = {
+        "qc_schema_version": QC_SCHEMA_VERSION,
         "run_accession": files.accession,
         "files": [str(path) for path in files.files],
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -214,6 +222,9 @@ def _payload(
     platform = run_metadata.value("platform")
     if platform:
         payload["verdict"]["platform"] = platform
+    chemistry = run_metadata.value("chemistry")
+    if chemistry:
+        payload["verdict"]["chemistry"] = chemistry
     return payload
 
 
@@ -559,6 +570,7 @@ def run_pipeline(
         "min_feature_size": source_run.min_feature_size if source_run else None,
         "reference": source_run.reference if source_run else None,
         "reference_sha256": source_run.reference_sha256 if source_run else None,
+        "chimera_rate": source_run.chimera_rate if source_run else None,
         "read_source": source_run.read_source if source_run else None,
         "thresholds": {
             "min_16s_rate": limits.min_16s_rate,

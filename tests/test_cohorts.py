@@ -60,3 +60,27 @@ def test_verdicts_without_a_call_group_together() -> None:
     assert report.total_runs == 2
     assert report.mixed is False
     assert "unknown" in report.dominant.label  # type: ignore[union-attr]
+
+
+def test_platform_and_chemistry_split_the_key() -> None:
+    a = verdict("A1", "V4", ("806R", "U515F"))
+    a.platform = "Illumina MiSeq"
+    a.chemistry = "4-channel SBS"
+    b = verdict("B1", "V4", ("806R", "U515F"))
+    b.platform = "Illumina NextSeq 500"
+    b.chemistry = "2-channel SBS"
+
+    report = cohorts.cohort_report([a, b])
+
+    assert report.mixed is True
+    assert len(report.groups) == 2  # same region, different instrument chemistry
+
+
+def test_region_coverage_reports_unknown_region_runs() -> None:
+    known = verdict("K1", "V4", ("806R", "U515F"))
+    unknown = verdict("U1", None, ())
+
+    report = cohorts.cohort_report([known, unknown])
+
+    assert report.region_coverage == 0.5
+    assert any("region known for 50%" in line for line in cohorts.evidence_lines(report))

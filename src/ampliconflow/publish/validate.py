@@ -73,6 +73,7 @@ def quality_checks(
     processing: Mapping[str, Any] | None = None,
     min_reads_per_sample: int = 1000,
     min_qc_pass_rate: float = 0.9,
+    max_chimera_rate: float = 0.10,
 ) -> dict[str, Any]:
     """The release-level quality verdict: a pass/fail a consumer can trust at a glance.
 
@@ -126,6 +127,16 @@ def quality_checks(
         f"reference={reference}, sha256={'yes' if reference_hash else 'no'}",
     )
 
+    # Chimera removal is a quality lever: a high rate means inflated richness (QC-1). Only
+    # checked when the processing block recorded it (a run from an engine that reported it).
+    chimera_rate = processing.get("chimera_rate")
+    if chimera_rate is not None:
+        add(
+            "chimera_rate",
+            chimera_rate <= max_chimera_rate,
+            f"{chimera_rate:.3f} (max {max_chimera_rate})",
+        )
+
     return {"passed": all(check["passed"] for check in checks), "checks": checks}
 
 
@@ -136,6 +147,7 @@ def quality_gate(
     processing: Mapping[str, Any],
     min_reads_per_sample: int = 1000,
     min_qc_pass_rate: float = 0.9,
+    max_chimera_rate: float = 0.10,
 ) -> dict[str, Any]:
     """`quality_checks` reading the release's own summary and runs table."""
     root = Path(root)
@@ -150,6 +162,7 @@ def quality_gate(
         processing=processing,
         min_reads_per_sample=min_reads_per_sample,
         min_qc_pass_rate=min_qc_pass_rate,
+        max_chimera_rate=max_chimera_rate,
     )
 
 

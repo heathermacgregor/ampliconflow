@@ -56,6 +56,8 @@ class FeatureRun:
     features: int = 0
     samples: int = 0
     reads_mapped: int = 0
+    chimeras: int | None = None
+    chimera_rate: float | None = None
     artifacts: dict[str, str] = field(default_factory=dict)
 
     def to_json(self) -> dict:
@@ -72,6 +74,8 @@ class FeatureRun:
             "features": self.features,
             "samples": self.samples,
             "reads_mapped": self.reads_mapped,
+            "chimeras": self.chimeras,
+            "chimera_rate": self.chimera_rate,
             "artifacts": self.artifacts,
         }
 
@@ -103,6 +107,25 @@ def _concat(paths: list[Path], dest: Path) -> None:
 def _cleanup(paths: list[Path]) -> None:
     for path in paths:
         Path(path).unlink(missing_ok=True)
+
+
+def _count_fasta(path: Path) -> int:
+    """Records in a FASTA file, or 0 when it does not exist (a resume, an empty result)."""
+    if not path.exists():
+        return 0
+    try:
+        return len(table.read_features(path))
+    except Exception:
+        return 0
+
+
+def _chimera_stats(run: FeatureRun, cluster_dir: Path) -> None:
+    """Read the chimera and non-chimera counts from files, for a resumed run."""
+    chimeras = _count_fasta(cluster_dir / "features.chimeras.fa")
+    kept = _count_fasta(cluster_dir / "features.nonchimera.fa")
+    total = chimeras + kept
+    run.chimeras = chimeras if total else None
+    run.chimera_rate = (chimeras / total) if total else None
 
 
 def _params(mode: str, identity: float, min_feature_size: int, reference: str | None) -> dict:
@@ -200,6 +223,7 @@ def run_feature_stages(
         if state is not None:
             feature_table = table.read_count_table(counts_path)
             run.stages = list(state.get("stages", STAGES))
+            _chimera_stats(run, cluster_dir)
             _summarise(run, feature_table, features_path, counts_path, taxonomy_path, reference)
             return run
 
@@ -217,7 +241,9 @@ def run_feature_stages(
             backend.dereplicate(fasta_path, dest)
     run.stages.append("denoise")
 
-    # 2. cluster: pool the uniques and cluster to features (UNOISE3 or identity).
+    # 2. cluster: pool the uniques and cluster to features (UNOISE3 or identity), then
+    # remove chimeras. Chimeras are PCR artifacts that inflate richness, so every feature
+    # set is filtered before it is mapped or labelled (QC-1); the rate is recorded.
     if force or not features_path.exists():
         cluster_dir.mkdir(parents=True, exist_ok=True)
         pooled = cluster_dir / "pooled.uniques.fa"
@@ -226,6 +252,15 @@ def run_feature_stages(
             backend.unoise(pooled, features_path, min_size=min_feature_size)
         else:
             backend.cluster(pooled, features_path, identity=identity)
+    nonchimera_path = cluster_dir / "features.nonchimera.fa"
+    chimera_path = cluster_dir / "features.chimeras.fa"
+    if force or not nonchimera_path.exists():
+        if mode == "otu" and reference is not None:
+            backend.uchime_ref(features_path, Path(reference), nonchimera_path, chimera_path)
+        else:
+            backend.uchime_denovo(features_path, nonchimera_path, chimera_path)
+    features_path = nonchimera_path
+    _chimera_stats(run, cluster_dir)
     run.stages.append("cluster")
     features = table.read_features(features_path)
 

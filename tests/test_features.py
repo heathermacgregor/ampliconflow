@@ -14,6 +14,8 @@ from ampliconflow.storage import formats
 _OUTPUTS = {
     "--output": ">u1;size=3\nACGTACGT\n>u2;size=1\nACGTACGA\n",
     "--centroids": ">f1;size=30\nACGTACGT\n>f2;size=12\nACGTACGA\n",
+    "--nonchimeras": ">f1;size=30\nACGTACGT\n>f2;size=12\nACGTACGA\n",
+    "--chimeras": ">c1;size=2\nACGTACGG\n",
     # The real vsearch layout: query in column 9, target in column 10.
     "--uc": (
         "S\t0\t8\t*\t*\t*\t*\t*\t*\t*\n"
@@ -280,3 +282,29 @@ def test_reads_are_converted_to_fasta_for_the_engine(tmp_path: Path) -> None:
     assert derep[2].endswith(".fasta")  # argv[0] is the binary, argv[1] the flag
     assert mapped[2].endswith(".fasta")
     assert (tmp_path / "out" / "denoise" / "S1.fasta").exists()
+
+
+def test_chimera_removal_is_recorded(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    run = features.run_feature_stages(
+        build_samples(tmp_path), tmp_path / "out", runner=make_runner(calls), finder=finder
+    )
+    flags = {flag for argv in calls for flag in argv if flag.startswith("--")}
+    assert "--uchime3_denovo" in flags  # ASV path filters chimeras
+    assert run.chimeras == 1
+    assert run.chimera_rate is not None and 0 < run.chimera_rate < 1
+
+
+def test_otu_mode_uses_reference_chimera_filtering(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    features.run_feature_stages(
+        build_samples(tmp_path),
+        tmp_path / "out",
+        mode="otu",
+        taxonomy_ref=tmp_path / "ref.udb",
+        runner=make_runner(calls),
+        finder=finder,
+    )
+    flags = {flag for argv in calls for flag in argv if flag.startswith("--")}
+    assert "--uchime_ref" in flags
+    assert "--uchime3_denovo" not in flags

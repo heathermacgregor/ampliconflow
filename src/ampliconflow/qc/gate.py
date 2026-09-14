@@ -62,6 +62,7 @@ def evaluate(
     primer_report: PrimerReport | None = None,
     read_stats: ReadStats | None = None,
     thresholds: Thresholds | None = None,
+    gene_report: object | None = None,
 ) -> GateResult:
     """Run every check and collect the outcome."""
     limits = thresholds or Thresholds()
@@ -146,5 +147,21 @@ def evaluate(
                     f"{worst_name} {worst_rate:.1%} (warn above {limits.adapter_warn:.0%})",
                 )
             )
+
+    # A subfragment label the mean read length contradicts is a wrong-region claim or a
+    # bad merge, so it is a warn (QC-4). The gene report carries both numbers.
+    subfragment = getattr(gene_report, "subfragment", None)
+    if gene_report is not None and subfragment:
+        matches = getattr(gene_report, "length_matches_region", None)
+        expected = getattr(gene_report, "expected_length", None)
+        span = f"{expected[0]}-{expected[1]}" if expected else "unknown"
+        mean = getattr(gene_report, "mean_length", 0.0)
+        checks.append(
+            Check(
+                "amplicon length",
+                PASS if matches else WARN,
+                f"{subfragment}: mean {mean:.0f} bp vs expected {span}",
+            )
+        )
 
     return GateResult(checks=tuple(checks))

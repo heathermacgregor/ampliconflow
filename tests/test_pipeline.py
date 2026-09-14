@@ -55,6 +55,7 @@ def test_end_to_end_writes_reports_and_manifest(tmp_path: Path) -> None:
 
     report = json.loads(Path(outcome.report_path).read_text())
     for key in (
+        "qc_schema_version",
         "reads",
         "primers",
         "identity",
@@ -181,6 +182,8 @@ def _fake_vsearch(calls: list[list[str]]):
     outputs = {
         "--output": ">u1;size=3\nACGTACGT\n",
         "--centroids": ">f1;size=3\nACGTACGT\n",
+        "--nonchimeras": ">f1;size=3\nACGTACGT\n",
+        "--chimeras": ">c1;size=1\nACGTACGA\n",
         "--uc": "H\tread1\tf1\t*\t*\t99.0\t8\t0\t0\t.\n",
         "--tabbedout": "f1\td:Bacteria,p:Pseudomonadota\n",
     }

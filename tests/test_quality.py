@@ -61,3 +61,15 @@ def test_qc_pass_rate_floor() -> None:
     verdict = quality_checks(**_calls(runs={"identity": ["16S"] * 10, "qc_passed": [True] * 8 + [False] * 2}))
     assert verdict["passed"] is False
     assert any(c["check"] == "qc_pass_rate" and not c["passed"] for c in verdict["checks"])
+
+
+def test_a_high_chimera_rate_fails() -> None:
+    verdict = quality_checks(**_calls(processing={**_calls()["processing"], "chimera_rate": 0.5}))
+    assert verdict["passed"] is False
+    assert any(c["check"] == "chimera_rate" and not c["passed"] for c in verdict["checks"])
+
+
+def test_a_low_chimera_rate_passes() -> None:
+    verdict = quality_checks(**_calls(processing={**_calls()["processing"], "chimera_rate": 0.02}))
+    assert verdict["passed"] is True
+    assert any(c["check"] == "chimera_rate" and c["passed"] for c in verdict["checks"])

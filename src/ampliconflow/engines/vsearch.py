@@ -116,6 +116,45 @@ class Vsearch:
             str(self.threads),
         ]
 
+    def uchime_denovo_argv(
+        self,
+        features: str | PathLike[str],
+        nonchimeras: str | PathLike[str],
+        chimeras: str | PathLike[str],
+    ) -> list[str]:
+        return [
+            "--uchime3_denovo",
+            str(features),
+            "--nonchimeras",
+            str(nonchimeras),
+            "--chimeras",
+            str(chimeras),
+            "--threads",
+            str(self.threads),
+        ]
+
+    def uchime_ref_argv(
+        self,
+        features: str | PathLike[str],
+        reference: str | PathLike[str],
+        nonchimeras: str | PathLike[str],
+        chimeras: str | PathLike[str],
+    ) -> list[str]:
+        return [
+            "--uchime_ref",
+            str(features),
+            "--db",
+            str(reference),
+            "--nonchimeras",
+            str(nonchimeras),
+            "--chimeras",
+            str(chimeras),
+            "--strand",
+            "plus",
+            "--threads",
+            str(self.threads),
+        ]
+
     # -- run wrappers ------------------------------------------------------------
 
     def dereplicate(self, reads: str | PathLike[str], out: str | PathLike[str]) -> None:
@@ -150,3 +189,20 @@ class Vsearch:
         cutoff: float = 0.8,
     ) -> None:
         self._run(self.sintax_argv(features, reference, out, cutoff=cutoff))
+
+    def uchime_denovo(
+        self,
+        features: str | PathLike[str],
+        nonchimeras: str | PathLike[str],
+        chimeras: str | PathLike[str],
+    ) -> None:
+        self._run(self.uchime_denovo_argv(features, nonchimeras, chimeras))
+
+    def uchime_ref(
+        self,
+        features: str | PathLike[str],
+        reference: str | PathLike[str],
+        nonchimeras: str | PathLike[str],
+        chimeras: str | PathLike[str],
+    ) -> None:
+        self._run(self.uchime_ref_argv(features, reference, nonchimeras, chimeras))

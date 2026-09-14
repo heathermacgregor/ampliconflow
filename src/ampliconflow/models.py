@@ -68,6 +68,7 @@ class QcVerdict(BaseModel):
     subfragment: str | None = None
     subfragment_confidence: float | None = None
     platform: str | None = None
+    chemistry: str | None = None
     confidence: float = 0.0
     passed: bool = False
     evidence: list[str] = Field(default_factory=list)
@@ -88,6 +89,8 @@ class FeatureTable(BaseModel):
     features: int = 0
     samples: int = 0
     reads_mapped: int = 0
+    chimeras: int | None = None
+    chimera_rate: float | None = None
     artifacts: dict[str, str] = Field(default_factory=dict)
 
 
