@@ -40,6 +40,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import dnaio
@@ -243,6 +244,27 @@ def match(pattern: _Pattern, text: str) -> tuple[int, int] | None:
     return best
 
 
+def _primer_key(primer_set: Iterable[Primer]) -> tuple[tuple[str, str], ...]:
+    """Hashable identity for a primer set: name and sequence, in order."""
+    return tuple((primer.name, primer.seq.upper()) for primer in primer_set)
+
+
+@lru_cache(maxsize=8)
+def _compiled_index(
+    key: tuple[tuple[str, str], ...],
+    max_mismatches: int,
+    error_rate: float,
+) -> PatternIndex:
+    """Compiled pattern index, reused across reads.
+
+    Compiling the patterns is not read-dependent, so doing it per read costs time
+    proportional to reads times primers. The key is the primer content, so a changed
+    set compiles afresh. The returned index is read-only and shared safely.
+    """
+    primers = [Primer(name=name, seq=sequence) for name, sequence in key]
+    return PatternIndex(_patterns(primers, max_mismatches, error_rate))
+
+
 @dataclass(frozen=True)
 class PrimerHit:
     """One primer occurrence in one read."""
@@ -407,7 +429,7 @@ def check_fastq(
 ) -> PrimerReport:
     """Scan a FASTQ file (plain or gzipped) and report primer detection rates."""
     chosen = tuple(primer_set) if primer_set is not None else snapshot_primers()
-    index = PatternIndex(_patterns(chosen, max_mismatches, error_rate))
+    index = _compiled_index(_primer_key(chosen), max_mismatches, error_rate)
     directions = {primer.name.upper(): (primer.direction or "unknown") for primer in chosen}
 
     reads = 0
@@ -485,7 +507,7 @@ def find_motifs(
     read is the evidence of interest.
     """
     motif_set = [Primer(name=label, seq=text) for label, text in motifs]
-    index = PatternIndex(_patterns(motif_set, max_mismatches, error_rate))
+    index = _compiled_index(_primer_key(motif_set), max_mismatches, error_rate)
     labels: list[str] = []
     for hit in scan_read(sequence, index, ends=("any",)):
         for variant in hit.variants:
@@ -506,7 +528,7 @@ def scan_sequence(
 ) -> list[PrimerHit]:
     """Scan one sequence with a primer set, building the index internally."""
     chosen = tuple(primer_set) if primer_set is not None else snapshot_primers()
-    index = PatternIndex(_patterns(chosen, max_mismatches, error_rate))
+    index = _compiled_index(_primer_key(chosen), max_mismatches, error_rate)
     return scan_read(sequence, index, window=window, anchor_tolerance=anchor_tolerance, ends=ends)
 
 
