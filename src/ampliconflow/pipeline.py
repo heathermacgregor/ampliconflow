@@ -112,6 +112,8 @@ def _payload(
     *,
     max_reads: int,
     method: str,
+    identity_ref: Path | None = None,
+    threads: int = 1,
     thresholds: gate_module.Thresholds,
     qc_window: int,
     qc_mismatches: int,
@@ -143,9 +145,13 @@ def _payload(
     )
     stats = read_stats(primary, max_reads=max_reads)
     signature = identity.signature_report(primary, max_reads=min(max_reads, 1000))
+    alignment = None
+    if identity_ref is not None:
+        alignment = identity.alignment_report(primary, udb=identity_ref, threads=threads)
     call = identity.identity_call(
         primer_report=primer_report,
         signature=signature,
+        alignment=alignment,
         method=method,
         min_rate=thresholds.min_16s_rate,
     )
@@ -171,6 +177,7 @@ def _payload(
         "primer_state": primer_report.primer_state,
         "contamination": primer_report.contamination,
         "identity": asdict(call),
+        "alignment": None if alignment is None else asdict(alignment),
         "signature": asdict(signature),
         "instrument": asdict(infer_instrument(primary, max_reads=min(max_reads, 500))),
         "fingerprint": asdict(read_fingerprint(primary, max_reads=min(max_reads, 1000))),
@@ -220,6 +227,8 @@ class _RunJob:
     do_merge: bool
     force: bool
     method: str
+    identity_ref: Path | None
+    threads: int
     thresholds: gate_module.Thresholds
     qc_window: int
     qc_mismatches: int
@@ -273,6 +282,8 @@ def _process_run(job: _RunJob) -> dict[str, Any]:
             files,
             max_reads=job.max_reads,
             method=job.method,
+            identity_ref=job.identity_ref,
+            threads=job.threads,
             thresholds=job.thresholds,
             qc_window=job.qc_window,
             qc_mismatches=job.qc_mismatches,
@@ -342,6 +353,7 @@ def run_pipeline(
     do_merge: bool = True,
     force: bool = False,
     method: str = "auto",
+    identity_ref: str | Path | None = None,
     thresholds: gate_module.Thresholds | None = None,
     feature_reads_mode: str = "auto",
     qc_window: int = 100,
@@ -393,6 +405,8 @@ def run_pipeline(
             do_merge=do_merge,
             force=force,
             method=method,
+            identity_ref=Path(identity_ref) if identity_ref else None,
+            threads=threads,
             thresholds=limits,
             qc_window=qc_window,
             qc_mismatches=qc_mismatches,

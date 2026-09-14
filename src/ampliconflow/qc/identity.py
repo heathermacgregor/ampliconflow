@@ -136,6 +136,77 @@ def signature_report(
 
 
 @dataclass(frozen=True)
+class AlignmentReport:
+    """How many reads align to a reference, at or above an identity floor."""
+
+    reference: str
+    reads_examined: int
+    hits: int
+    rate: float
+    min_identity: float
+
+
+def alignment_report(
+    reads: str | Path,
+    *,
+    udb: str | Path,
+    min_identity: float = 0.8,
+    threads: int = 1,
+    runner: object | None = None,
+    binary: str = "vsearch",
+) -> AlignmentReport:
+    """Align the reads to a reference UDB and measure the hit rate.
+
+    A read is a hit when a global alignment meets `min_identity`; a read with no hit counts
+    against the rate, and a missing or failing binary raises rather than guessing. The
+    reference is whatever UDB is handed over: a **full-length** 16S reference detects a read
+    anywhere in the gene, which is why it is the right one for this check.
+    """
+    import tempfile
+
+    from ..engines import subprocess_runner
+    from ..errors import EngineError
+
+    run = runner or subprocess_runner
+    with tempfile.TemporaryDirectory() as folder:
+        hits_path = Path(folder) / "alignment.uc"
+        argv = [
+            binary,
+            "--usearch_global",
+            str(reads),
+            "--db",
+            str(udb),
+            "--id",
+            f"{min_identity:.2f}",
+            "--uc",
+            str(hits_path),
+            "--strand",
+            "plus",
+            "--threads",
+            str(threads),
+            "--quiet",
+        ]
+        code, out, err = run(argv)  # type: ignore[operator]
+        if code != 0:
+            raise EngineError(f"vsearch alignment failed ({code}): {(err or out).strip()[:200]}")
+        hits = misses = 0
+        for line in hits_path.read_text().splitlines():
+            record = line.split("\t", 1)[0]
+            if record == "H":
+                hits += 1
+            elif record == "N":
+                misses += 1
+    examined = hits + misses
+    return AlignmentReport(
+        reference=str(udb),
+        reads_examined=examined,
+        hits=hits,
+        rate=(hits / examined) if examined else 0.0,
+        min_identity=min_identity,
+    )
+
+
+@dataclass(frozen=True)
 class IdentityCall:
     """The 16S call, the method that produced it, and the reasons."""
 
@@ -149,32 +220,53 @@ def identity_call(
     *,
     primer_report: primer_qc.PrimerReport | None = None,
     signature: SignatureReport | None = None,
+    alignment: AlignmentReport | None = None,
     method: str = "auto",
     min_rate: float = 0.5,
 ) -> IdentityCall:
-    """Decide whether the material is 16S, using the requested method."""
+    """Decide whether the material is 16S, using the requested method.
+
+    `auto` prefers the strongest evidence available: primers, then an alignment to a
+    reference (the most robust for primer-less or trimmed libraries), then the conserved
+    motif signature, which is a heuristic and is kept as the last resort.
+    """
     if method not in METHODS:
         raise ValueError(f"unknown method {method!r}; expected one of {', '.join(METHODS)}")
     fallback: str | None = None
-    if method == "alignment":
-        raise NotImplementedError(
-            "alignment-based 16S confirmation is not implemented yet: it needs a "
-            "versioned 16S reference (UDB) and a vsearch run per file (seconds to "
-            "minutes). Use 'signature' or 'auto' for now."
-        )
+    evidence: tuple[str, ...]
 
     if method == "auto":
         primer_rate = primer_report.anchored_rate if primer_report is not None else 0.0
         if primer_report is not None and primer_rate >= min_rate:
             method = "primer"
-        elif signature is not None:
-            method = "signature"
+        elif alignment is not None:
+            method = "alignment"
             fallback = (
-                f"auto chose the signature: anchored primer rate {primer_rate:.1%} "
+                f"auto chose the alignment: anchored primer rate {primer_rate:.1%} "
                 f"is below the {min_rate:.0%} threshold"
             )
+        elif signature is not None:
+            method = "signature"
+            fallback = "auto chose the signature: no primer evidence and no reference to align to"
         else:
             method = "primer"
+
+    if method == "alignment":
+        if alignment is None:
+            raise ValueError("alignment method needs an alignment report")
+        rate = alignment.rate
+        if alignment.reads_examined == 0:
+            call = "unknown"
+        else:
+            call = "16S" if rate >= min_rate else "not_16S"
+        evidence = (
+            f"method=alignment against {alignment.reference}",
+            f"aligned at >={alignment.min_identity:.0%} identity: "
+            f"{alignment.hits}/{alignment.reads_examined} reads ({rate:.1%})",
+        )
+        if fallback is not None:
+            evidence += (fallback,)
+        return IdentityCall(method="alignment", call=call, rate=rate, evidence=evidence)
 
     if method == "primer":
         if primer_report is None:
@@ -184,7 +276,7 @@ def identity_call(
             call = "unknown"
         else:
             call = "16S" if rate >= min_rate else "not_16S"
-        evidence: tuple[str, ...] = (
+        evidence = (
             f"method=primer (state {primer_report.primer_state})",
             f"anchored primer rate {rate:.1%} vs minimum {min_rate:.0%}",
         )

@@ -103,8 +103,56 @@ def test_random_reads_are_not_called_16s(tmp_path: Path) -> None:
     assert signature.call == "not_16S"
 
 
-def test_alignment_method_states_its_cost() -> None:
-    with pytest.raises(NotImplementedError, match="reference"):
+def test_alignment_report_counts_hits(tmp_path: Path) -> None:
+    reads = write_fastq(tmp_path / "reads.fastq", [CORE])
+    udb = tmp_path / "ref.udb"
+    udb.write_text("placeholder")
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        out = Path(argv[argv.index("--uc") + 1])
+        out.write_text("H\t1\t*\t*\t*\t*\t*\t*\tref\nN\t2\t*\t*\t*\t*\t*\t*\t*\n")
+        return 0, "", ""
+
+    report = identity.alignment_report(reads, udb=udb, runner=runner)
+
+    assert report.reads_examined == 2
+    assert report.hits == 1
+    assert report.rate == pytest.approx(0.5)
+    assert report.reference == str(udb)
+
+
+def test_auto_prefers_the_alignment_over_the_signature(tmp_path: Path) -> None:
+    # A trimmed library: no anchored primers, but the reads align to the reference.
+    read = "T" * 30 + concrete("U515F") + "A" * 40
+    path = write_fastq(tmp_path / "trimmed.fastq", [read] * 5)
+
+    primer_report = primer_qc.check_fastq(path)
+    signature = identity.signature_report(path, min_motifs=1)
+    alignment = identity.AlignmentReport(
+        reference="silva.udb", reads_examined=100, hits=95, rate=0.95, min_identity=0.8
+    )
+    call = identity.identity_call(
+        primer_report=primer_report,
+        signature=signature,
+        alignment=alignment,
+        method="auto",
+    )
+
+    assert call.method == "alignment"
+    assert call.call == "16S"
+    assert any("alignment against silva.udb" in line for line in call.evidence)
+
+
+def test_alignment_flags_a_low_hit_rate_as_not_16s(tmp_path: Path) -> None:
+    alignment = identity.AlignmentReport(
+        reference="silva.udb", reads_examined=100, hits=3, rate=0.03, min_identity=0.8
+    )
+    call = identity.identity_call(alignment=alignment, method="alignment")
+    assert call.call == "not_16S"
+
+
+def test_alignment_method_needs_a_report() -> None:
+    with pytest.raises(ValueError, match="alignment report"):
         identity.identity_call(method="alignment")
 
 

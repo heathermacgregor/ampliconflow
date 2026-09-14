@@ -277,6 +277,13 @@ def find(
     help="Run the feature stages (denoise -> table) with this engine",
 )
 @click.option("--taxonomy-ref", type=click.Path(path_type=str), default=None)
+@click.option(
+    "--identity-ref",
+    "identity_ref",
+    type=click.Path(path_type=str),
+    default=None,
+    help="Full-length 16S reference (name or UDB path) for the alignment identity check",
+)
 @click.option("--table-mode", type=click.Choice(["asv", "otu"]), default="asv", show_default=True)
 @click.option("--cluster-identity", type=float, default=0.97, show_default=True)
 @click.option("--min-feature-size", type=int, default=8, show_default=True)
@@ -349,6 +356,7 @@ def run(
     merge_error_rate,
     engine,
     taxonomy_ref,
+    identity_ref,
     table_mode,
     cluster_identity,
     min_feature_size,
@@ -533,9 +541,12 @@ def run(
         raise click.ClickException(f"{len(warnings)} quality warning(s); refusing under --strict")
 
     taxonomy_ref_value = settings.taxonomy_ref
+    identity_ref_value = None
     try:
         if taxonomy_ref_value:
             taxonomy_ref_value = str(taxonomy_refs.resolve(taxonomy_ref_value, cfg.root))
+        if identity_ref is not None:
+            identity_ref_value = str(taxonomy_refs.resolve(identity_ref, cfg.root))
         result = run_pipeline(
             source_arg,
             Path(out_dir),
@@ -547,6 +558,7 @@ def run(
             do_merge=settings.do_merge,
             force=force,
             method=settings.method,
+            identity_ref=identity_ref_value,
             thresholds=Thresholds(
                 min_16s_rate=settings.min_16s_rate,
                 min_reads=settings.min_reads,
