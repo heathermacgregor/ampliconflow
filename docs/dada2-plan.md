@@ -21,6 +21,13 @@ So the engine, not the loop, must own denoise -> table for the ASV path.
 
 ## Design
 
+**As implemented (2026-09-14, `bb012d3`):** the vsearch stage loop is left byte-identical
+and `run_feature_stages` dispatches `--engine dada2` to a parallel `_run_dada2` path that
+shares the shell (resume, manifest fields, footprint, `--keep-intermediates`, taxonomy via
+vsearch sintax). That is smaller and safer than relocating the working vsearch code; the
+full `FeaturePlan` split below stays the target if a third engine arrives.
+
+
 Split `run_feature_stages` into an engine "plan". The shared shell (reference resolution,
 the manifest fields, the footprint, resume-from-count-table, `--keep-intermediates`) stays;
 the four stage bodies move behind a thin interface:
