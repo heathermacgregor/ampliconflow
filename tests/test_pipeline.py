@@ -230,6 +230,10 @@ def test_run_pipeline_with_engine_wires_the_feature_stages(tmp_path: Path) -> No
     assert feature.reference == str(tmp_path / "ref.udb")
     assert (out / "table" / "counts.parquet").exists()
     assert (out / "footprint.json").exists()
+    # RF-1: the comparability reference is recorded (as None here, no --identity-ref) and
+    # the sintax cutoff travels with the run.
+    assert "comparability_reference" in result.manifest.processing
+    assert result.manifest.processing["sintax_cutoff"] == 0.80
 
 
 def test_run_pipeline_without_engine_stays_engine_free(tmp_path: Path) -> None:

@@ -30,6 +30,7 @@ class Thresholds:
     adapter_warn: float = 0.05
     q30_warn: float = 0.70
     n_rate_warn: float = 0.01
+    poly_g_warn: float = 0.10
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,7 @@ def evaluate(
     read_stats: ReadStats | None = None,
     thresholds: Thresholds | None = None,
     gene_report: object | None = None,
+    fingerprint: object | None = None,
 ) -> GateResult:
     """Run every check and collect the outcome."""
     limits = thresholds or Thresholds()
@@ -147,6 +149,19 @@ def evaluate(
                     f"{worst_name} {worst_rate:.1%} (warn above {limits.adapter_warn:.0%})",
                 )
             )
+
+    # A poly-G signature is two-channel SBS chemistry (NextSeq/NovaSeq/MiniSeq) showing
+    # through the reads; it is a chemistry observation, not an error, so it warns (QC-7).
+    poly_g = getattr(fingerprint, "poly_g_rate", None)
+    if poly_g is not None:
+        checks.append(
+            Check(
+                "poly-G signature",
+                WARN if poly_g > limits.poly_g_warn else PASS,
+                f"{poly_g:.1%} reads end in a G-run "
+                f"(two-channel SBS hint, warn above {limits.poly_g_warn:.0%})",
+            )
+        )
 
     # A subfragment label the mean read length contradicts is a wrong-region claim or a
     # bad merge, so it is a warn (QC-4). The gene report carries both numbers.

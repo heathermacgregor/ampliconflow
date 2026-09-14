@@ -73,3 +73,28 @@ def test_a_low_chimera_rate_passes() -> None:
     verdict = quality_checks(**_calls(processing={**_calls()["processing"], "chimera_rate": 0.02}))
     assert verdict["passed"] is True
     assert any(c["check"] == "chimera_rate" and c["passed"] for c in verdict["checks"])
+
+
+def test_a_missing_comparability_reference_fails_when_recorded() -> None:
+    processing = {**_calls()["processing"], "comparability_reference": None}
+    verdict = quality_checks(**_calls(processing=processing))
+    assert verdict["passed"] is False
+    assert any(
+        c["check"] == "comparability_reference" and not c["passed"] for c in verdict["checks"]
+    )
+
+
+def test_a_present_comparability_reference_passes() -> None:
+    processing = {
+        **_calls()["processing"],
+        "comparability_reference": "silva.udb",
+        "comparability_reference_sha256": "abc",
+    }
+    verdict = quality_checks(**_calls(processing=processing))
+    assert verdict["passed"] is True
+
+
+def test_comparability_is_not_checked_when_absent() -> None:
+    # An older run does not carry the field, so it is not judged on it.
+    verdict = quality_checks(**_calls())
+    assert not any(c["check"] == "comparability_reference" for c in verdict["checks"])

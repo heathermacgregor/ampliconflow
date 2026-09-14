@@ -159,12 +159,14 @@ def _payload(
         method=method,
         min_rate=thresholds.min_16s_rate,
     )
+    fingerprint = read_fingerprint(primary, max_reads=min(max_reads, 1000))
     result = gate_module.evaluate(
         identity=call,
         primer_report=primer_report,
         read_stats=stats,
         thresholds=thresholds,
         gene_report=gene_report,
+        fingerprint=fingerprint,
     )
     verdict = QcVerdict(
         run_accession=files.accession,
@@ -190,7 +192,7 @@ def _payload(
         "alignment": None if alignment is None else asdict(alignment),
         "signature": asdict(signature),
         "instrument": asdict(infer_instrument(primary, max_reads=min(max_reads, 500))),
-        "fingerprint": asdict(read_fingerprint(primary, max_reads=min(max_reads, 1000))),
+        "fingerprint": asdict(fingerprint),
         "structure": asdict(structure_report(primary, max_reads=min(max_reads, 1000))),
         "orientation": asdict(orientation_report(primary, max_reads=min(max_reads, 1000))),
         "gate": {
@@ -560,6 +562,15 @@ def run_pipeline(
             )
     # Batch effects: everything that could make two runs differ for a technical reason.
     source_run = feature_run or next(iter(group_runs.values()), None)
+    # The reference policy (RF-1): a comparability reference (full length, used for the
+    # alignment identity check) is recorded separately from the region/taxonomy reference,
+    # each with its hash, so a release states what it can be compared against.
+    comparability_ref = Path(identity_ref) if identity_ref else None
+    comparability_sha = (
+        formats.sha256_file(comparability_ref)
+        if comparability_ref is not None and comparability_ref.is_file()
+        else None
+    )
     processing: dict[str, Any] = {
         "pipeline_version": __version__,
         "tool_versions": _tool_versions(),
@@ -570,6 +581,9 @@ def run_pipeline(
         "min_feature_size": source_run.min_feature_size if source_run else None,
         "reference": source_run.reference if source_run else None,
         "reference_sha256": source_run.reference_sha256 if source_run else None,
+        "comparability_reference": str(comparability_ref) if comparability_ref else None,
+        "comparability_reference_sha256": comparability_sha,
+        "sintax_cutoff": source_run.sintax_cutoff if source_run else None,
         "chimera_rate": source_run.chimera_rate if source_run else None,
         "read_source": source_run.read_source if source_run else None,
         "thresholds": {

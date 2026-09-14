@@ -127,6 +127,18 @@ def quality_checks(
         f"reference={reference}, sha256={'yes' if reference_hash else 'no'}",
     )
 
+    # RF-1: a release that claims comparability names a full-length comparability reference
+    # separately from the region/taxonomy reference, each with a hash. Checked only when the
+    # processing block carries the field (a pipeline run always does).
+    if "comparability_reference" in processing:
+        comparability = processing.get("comparability_reference")
+        comparability_hash = processing.get("comparability_reference_sha256")
+        add(
+            "comparability_reference",
+            bool(comparability) and bool(comparability_hash),
+            f"comparability={comparability}, sha256={'yes' if comparability_hash else 'no'}",
+        )
+
     # Chimera removal is a quality lever: a high rate means inflated richness (QC-1). Only
     # checked when the processing block recorded it (a run from an engine that reported it).
     chimera_rate = processing.get("chimera_rate")

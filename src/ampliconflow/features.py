@@ -52,6 +52,7 @@ class FeatureRun:
     reference_sha256: str | None = None
     reference_size_bytes: int | None = None
     read_source: str | None = None
+    sintax_cutoff: float = 0.80
     stages: list[str] = field(default_factory=list)
     features: int = 0
     samples: int = 0
@@ -71,6 +72,7 @@ class FeatureRun:
             "reference_sha256": self.reference_sha256,
             "reference_size_bytes": self.reference_size_bytes,
             "read_source": self.read_source,
+            "sintax_cutoff": self.sintax_cutoff,
             "features": self.features,
             "samples": self.samples,
             "reads_mapped": self.reads_mapped,
@@ -206,6 +208,7 @@ def run_feature_stages(
         min_feature_size=min_feature_size,
         engine_version=version,
         reference=reference,
+        sintax_cutoff=sintax_cutoff,
     )
     params = _params(mode, identity, min_feature_size, reference)
 
@@ -345,6 +348,7 @@ def _run_dada2(
         min_feature_size=min_feature_size,
         engine_version=backend.version(),
         reference=reference,
+        sintax_cutoff=sintax_cutoff,
     )
     params = _params(mode, identity, min_feature_size, reference)
 

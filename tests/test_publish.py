@@ -440,3 +440,44 @@ def test_a_mixed_study_ships_one_table_per_method_group(tmp_path):
     assert len(set(runs["method_group"])) == 2
     listed = {entry["path"] for entry in manifest["files"]}
     assert all(f"tables/{name}" in listed for name in names)
+
+
+def test_summary_reports_taxonomy_and_the_depth_floor(tmp_path):
+    run_dir = _run_dir(
+        tmp_path,
+        matrix=[[5, 0, 3], [0, 7, 0]],
+        runs=["SRR1_1", "SRR1_2"],
+        samples={"SRR1_1": "ERS1", "SRR1_2": "ERS1"},
+    )
+    out = tmp_path / "release"
+    write_release(run_dir, out, dataset_id="PRJTEST", publication_min_reads=5)
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["depth_floor"] == 5
+    assert summary["excluded_samples"] == []
+    # every feature has a domain, so nothing went unclassified at that rank
+    assert summary["taxonomy"]["unclassified"]["domain"]["features"] == 0
+    assert summary["taxonomy"]["flagged"] is False
+    assert set(summary["taxonomy"]["unclassified"]) == {
+        "domain",
+        "phylum",
+        "class",
+        "order",
+        "family",
+        "genus",
+        "species",
+    }
+
+
+def test_samples_below_the_publication_floor_are_named(tmp_path):
+    run_dir = _run_dir(
+        tmp_path,
+        matrix=[[5, 0, 3], [0, 7, 0]],
+        runs=["SRR1_1", "SRR1_2"],
+        samples={"SRR1_1": "ERS1", "SRR1_2": "ERS1"},
+    )
+    out = tmp_path / "release"
+    write_release(run_dir, out, dataset_id="PRJTEST", publication_min_reads=1000)
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["excluded_samples"] == [{"sample_accession": "ERS1", "reads": 15}]

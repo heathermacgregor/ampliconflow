@@ -310,6 +310,7 @@ def write_release(
     pipeline_version: str | None = None,
     raw_root: Path | None = None,
     top_taxa: int = 20,
+    publication_min_reads: int = 1000,
 ) -> dict[str, Any]:
     """Convert one pipeline run directory into the contract layout. Returns the manifest."""
     run_dir = Path(run_dir)
@@ -693,6 +694,40 @@ def write_release(
             {"label": "Manifest", "path": "manifest.json"},
         ],
     }
+    # QC-5: how much went unclassified per rank, and the cutoff that decided it, so a
+    # consumer can judge the labels rather than trust them.
+    taxonomy_block: dict[str, Any] = {}
+    if feature_ids:
+        unclassified: dict[str, Any] = {}
+        for rank in RANKS:
+            missing_features = sum(1 for fid in feature_ids if not taxonomy[fid][rank])
+            missing_reads = sum(
+                int(value)
+                for fid, value in zip(feature_ids, totals, strict=True)
+                if not taxonomy[fid][rank]
+            )
+            unclassified[rank] = {
+                "features": missing_features,
+                "features_share": round(missing_features / len(feature_ids), 4),
+                "reads": missing_reads,
+                "reads_share": round(missing_reads / reads, 4) if reads else 0.0,
+            }
+        taxonomy_block = {
+            "sintax_cutoff": (run_manifest.processing or {}).get("sintax_cutoff"),
+            "unclassified": unclassified,
+            "flagged": unclassified["domain"]["features_share"] > 0.5,
+        }
+    summary["taxonomy"] = taxonomy_block
+
+    # QC-6: a publication depth floor, separate from the QC floor, with the samples below
+    # it named, so a consumer can drop shallow samples by a rule instead of a guess.
+    summary["depth_floor"] = publication_min_reads
+    summary["excluded_samples"] = [
+        {"sample_accession": sample, "reads": total}
+        for sample, total in zip(samples, sample_totals, strict=True)
+        if total < publication_min_reads
+    ]
+
     if run_manifest.producer:
         summary["producer"] = run_manifest.producer
     published = enrichment.get("publications") or []
@@ -744,7 +779,10 @@ def write_release(
     quality: dict[str, Any] | None = None
     if (run_manifest.processing or {}).get("engine"):
         quality = quality_gate(
-            out, counts=summary["counts"], processing=run_manifest.processing
+            out,
+            counts=summary["counts"],
+            processing=run_manifest.processing,
+            min_reads_per_sample=publication_min_reads,
         )
         if not quality["passed"]:
             failed = "; ".join(

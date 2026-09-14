@@ -123,3 +123,22 @@ def test_gate_passes_a_length_that_matches_the_region() -> None:
     result = gate.evaluate(identity=call, gene_report=report)
 
     assert _checks(result)["amplicon length"].status == gate.PASS
+
+
+def test_gate_warns_on_a_poly_g_signature() -> None:
+    from types import SimpleNamespace
+
+    call = identity.IdentityCall(method="primer", call="16S", rate=1.0, evidence=())
+    result = gate.evaluate(identity=call, fingerprint=SimpleNamespace(poly_g_rate=0.30))
+
+    assert _checks(result)["poly-G signature"].status == gate.WARN
+    assert result.passed is True  # a chemistry hint, not a failure
+
+
+def test_gate_passes_a_low_poly_g_rate() -> None:
+    from types import SimpleNamespace
+
+    call = identity.IdentityCall(method="primer", call="16S", rate=1.0, evidence=())
+    result = gate.evaluate(identity=call, fingerprint=SimpleNamespace(poly_g_rate=0.0))
+
+    assert _checks(result)["poly-G signature"].status == gate.PASS

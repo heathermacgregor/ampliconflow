@@ -86,6 +86,7 @@ class FeatureTable(BaseModel):
     reference_sha256: str | None = None
     reference_size_bytes: int | None = None
     read_source: str | None = None
+    sintax_cutoff: float | None = None
     features: int = 0
     samples: int = 0
     reads_mapped: int = 0
