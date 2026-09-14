@@ -1087,6 +1087,7 @@ def publish(cfg, run_dir, dataset_id, out_dir, title, description, license_id, c
         description=description,
         license_id=license_id,
         citation=citation,
+        raw_root=cfg.path("raw"),
     )
     counts = manifest["counts"]
     click.echo(
@@ -1320,6 +1321,16 @@ def enrich_publications(
     review = merge_review(load_review(review_file), accept=list(accept), reject=list(reject))
     if review.accept or review.reject:
         save_review(review_file, review)
+
+    # A batch cannot pass --title; the run's metadata already carries the study title ENA
+    # gave, so use it when the caller did not.
+    if not title and run_dir:
+        runs_path = Path(run_dir) / "metadata" / f"{accession}.runs.json"
+        if runs_path.exists():
+            rows = formats.read_json(runs_path)
+            first = next(iter(rows.values()), {}) if isinstance(rows, dict) else {}
+            if isinstance(first, dict):
+                title = first.get("study_title") or first.get("title")
 
     cache = (
         MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days) if cfg.cache_enabled else None

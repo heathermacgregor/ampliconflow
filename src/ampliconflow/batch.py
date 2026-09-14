@@ -29,6 +29,8 @@ fi
 export TMPDIR="${{SLURM_TMPDIR:-${{TMPDIR:-/tmp}}}}"
 {activate}echo "$ACC: {ampflow} run -> {runs_root}/$ACC"
 {ampflow} run --source ena "$ACC" --download --engine {engine} --out "$RUNDIR" {run_flags}
+echo "$ACC: enrich publications"
+{ampflow} enrich publications "$ACC" --run-dir "$RUNDIR" || echo "$ACC: enrich failed (continuing)"
 echo "$ACC: publish"
 RELEASE={releases_root}/"$ACC"-$(date +%Y%m%d)
 {ampflow} publish "$RUNDIR" --out "$RELEASE" {publish_flags}

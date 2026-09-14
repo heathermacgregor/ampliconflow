@@ -298,6 +298,7 @@ def write_release(
     citation: str = "",
     schema_version: str = "0.1",
     pipeline_version: str | None = None,
+    raw_root: Path | None = None,
     top_taxa: int = 20,
 ) -> dict[str, Any]:
     """Convert one pipeline run directory into the contract layout. Returns the manifest."""
@@ -391,6 +392,12 @@ def write_release(
         "primer_state": [],
         "qc_passed": [],
     }
+    # Every column the ingest mapping kept (its drop list already removed the fields we
+    # decided were not useful), especially the custom ones. Nothing else is discarded.
+    run_metadata_names = sorted(
+        {name for row in run_rows.values() for name in row} - set(run_columns)
+    )
+    run_metadata_values: dict[str, list[Any]] = {name: [] for name in run_metadata_names}
     for run in runs:
         row = run_rows.get(run, {})
         verdict = verdicts.get(run)
@@ -414,7 +421,9 @@ def write_release(
         run_columns["identity_method"].append(_text(identity.get("method")))
         run_columns["primer_state"].append(_text(report.get("primer_state")))
         run_columns["qc_passed"].append((report.get("gate") or {}).get("passed"))
-    _write_parquet(out / "runs.parquet", run_columns)
+        for name in run_metadata_names:
+            run_metadata_values[name].append(_text(row.get(name)))
+    _write_parquet(out / "runs.parquet", {**run_columns, **run_metadata_values})
 
     # samples.parquet: one row per sample. Coordinates come from the ingest table only.
     sample_columns: dict[str, list[Any]] = {
@@ -429,6 +438,10 @@ def write_release(
     }
     # Columns the paper adds per sample (depth, altitude, its own location string...), unioned
     # over the linked rows so every sample gets the same shape.
+    sample_metadata_names = sorted(
+        {name for row in sample_rows.values() for name in row} - set(sample_columns)
+    )
+    sample_metadata_values: dict[str, list[Any]] = {name: [] for name in sample_metadata_names}
     paper_columns = {sample: _paper_columns(linked_samples.get(sample, {})) for sample in samples}
     extra_names = sorted({name for columns in paper_columns.values() for name in columns})
     extra_values: dict[str, list[Any]] = {name: [] for name in extra_names}
@@ -457,7 +470,12 @@ def write_release(
         )
         for name in extra_names:
             extra_values[name].append(paper_columns[sample].get(name))
-    _write_parquet(out / "samples.parquet", {**sample_columns, **extra_values})
+        for name in sample_metadata_names:
+            sample_metadata_values[name].append(_text(row.get(name)))
+    _write_parquet(
+        out / "samples.parquet",
+        {**sample_columns, **extra_values, **sample_metadata_values},
+    )
 
     # Keep the evidence with the release: the raw ingest tables and the per-run QC reports.
     # Copied before the file list is built, so the manifest lists and hashes them, and a
@@ -469,6 +487,21 @@ def write_release(
             target_dir.mkdir(parents=True, exist_ok=True)
             for item in sorted(source_dir.glob("*.json")):
                 shutil.copy2(item, target_dir / item.name)
+
+    # The raw records (every level as fetched), so the release is self-contained and the
+    # original is recoverable where the pipeline no longer exists.
+    if raw_root is not None and raw_root.is_dir():
+        if (raw_root / "index.json").is_file():
+            shutil.copy2(raw_root / "index.json", out / "metadata" / "raw-index.json")
+        for accession in [study_accession, *runs]:
+            source_dir = raw_root / accession
+            if not source_dir.is_dir():
+                continue
+            target_dir = out / "metadata" / "raw" / accession
+            target_dir.mkdir(parents=True, exist_ok=True)
+            for item in sorted(source_dir.iterdir()):
+                if item.is_file():
+                    shutil.copy2(item, target_dir / item.name)
 
     _write_parquet(
         out / "studies.parquet",
