@@ -25,6 +25,7 @@ from typing import Any
 from .. import __version__
 from ..errors import ConfigError
 from ..models import QcVerdict, RunManifest
+from ..qc import cohorts
 from ..storage import formats
 from ..table import FeatureTable, read_count_table, split_taxonomy
 from .validate import require_valid_release
@@ -344,6 +345,11 @@ def write_release(
 
     runs = sorted(feature_table.samples)
     verdicts = run_manifest.verdicts
+    # Method cohorts: a study may mix primer sets and regions, and averaging across them
+    # compares unlike things. One table is still written (splitting would fragment a study),
+    # but every run carries its method group and the summary states the mixture.
+    cohort = cohorts.cohort_report(verdicts.values())
+    method_group_of = {run: key.label for key, runs_ in cohort.groups.items() for run in runs_}
     qc_reports: dict[str, dict[str, Any]] = {}
     qc_dir = run_dir / "qc"
     if qc_dir.is_dir():
@@ -391,6 +397,7 @@ def write_release(
         "identity_method": [],
         "primer_state": [],
         "qc_passed": [],
+        "method_group": [],
     }
     # Every column the ingest mapping kept (its drop list already removed the fields we
     # decided were not useful), especially the custom ones. Nothing else is discarded.
@@ -421,6 +428,7 @@ def write_release(
         run_columns["identity_method"].append(_text(identity.get("method")))
         run_columns["primer_state"].append(_text(report.get("primer_state")))
         run_columns["qc_passed"].append((report.get("gate") or {}).get("passed"))
+        run_columns["method_group"].append(method_group_of.get(run))
         for name in run_metadata_names:
             run_metadata_values[name].append(_text(row.get(name)))
     _write_parquet(out / "runs.parquet", {**run_columns, **run_metadata_values})
@@ -623,6 +631,20 @@ def write_release(
                 1 for value in sample_columns["geo_source"] if value == "publication"
             )
         summary["enrichment"] = enrichment_block
+    summary["cohorts"] = {
+        "mixed": cohort.mixed,
+        "groups": [
+            {
+                "label": key.label,
+                "runs": len(group_runs),
+                "share": round(len(group_runs) / cohort.total_runs, 4)
+                if cohort.total_runs
+                else 0.0,
+            }
+            for key, group_runs in cohort.groups.items()
+        ],
+        "uncomparable_runs": list(cohort.uncomparable_runs()),
+    }
     formats.write_json(out / "summary.json", summary)
 
     files = [
