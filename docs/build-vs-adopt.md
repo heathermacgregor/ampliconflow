@@ -14,7 +14,7 @@ for browsing, and it is not a new denoiser. The differentiators are **harmonizat
 
 | Component | Decision | Tool | Why |
 |---|---|---|---|
-| 16S processing core (QC, trim, merge, ASV, taxonomy) | **keep**, re-evaluate | ampliseq (Nextflow), QIIME 2 + DADA2 | ampliseq is the standard and more rigorous, but it is a multi-GB conda/container stack per run; ours is one binary (vsearch) and already runs at cluster scale. Adopt only if DADA2-grade rigour or containerised reproducibility becomes a requirement. |
+| 16S denoising (ASVs) | **adopt** | DADA2, run from a container (its own image, or the QIIME 2 one) | quality first: DADA2's error-model denoising is the field standard for ASVs, and a collection meant for meta-analysis has to clear that bar. The bloat is one image, not a dependency tree, and it replaces only our denoise/cluster step. |
 | Orchestration (Slurm array) | **keep** | Nextflow, Snakemake | both add a runtime for retries/resumption/provenance we have not needed yet. Revisit the day resumption matters. |
 | Paper and supplement text | **adopt (optional extra)** | GROBID; keep pypdf/pdfminer as fallback | GROBID is the standard for PDF to structured text and beats our header heuristic by a wide margin. One offline container is acceptable bloat, and it stays optional. |
 | Publication linkage | **keep** | Europe PMC, OpenAlex, Unpaywall, Crossref, NCBI elink, DataCite | every source is existing; only the accession-text search and the organization confirmation are ours. |
@@ -25,6 +25,33 @@ for browsing, and it is not a new denoiser. The differentiators are **harmonizat
 | Browsing portal | **do not rebuild** | MGnify (EBI), MicrobeAtlas | MGnify already browses processed amplicon data. We add the curated, paper-linked, harmonized layer on top. |
 | Citable versioning | **adopt** | Zenodo (DOI), HF Datasets, PyPI | free, standard, no code. |
 | Auth, analytics, hosting | **adopt** | Cloudflare Pages + Access + Web Analytics | free, no cookie banner, and Access gives the "who". |
+
+## Quality first
+
+Harmonization over poor numbers is worse than useless: it produces confident cross-study
+conclusions from data that should not have been combined. Quality is the constraint, so the
+adopt test is **"materially better in quality, and the bloat is tolerable"**, not merely
+"better and light".
+
+What that changes, concretely:
+
+- **Denoising biases every feature.** DADA2's error-model denoising is the ASV standard and
+  the method a reviewer will ask for; `vsearch --unoise3` is defensible but not it. Adopt
+  DADA2 from a container, and keep our thin layers (ingest, coverage, linkage, contract)
+  around it. `vsearch` stays for the steps it is good at (clustering for OTU mode, taxonomy
+  assignment, the alignment identity check).
+- **The reference is a quality decision, not a convenience.** One versioned SILVA/GTDB build,
+  recorded with its hash, beats a per-region reference that changes the labels between
+  releases. A subregion reference (GSR) is fine for a targeted call, but a release that
+  claims comparability needs one common reference.
+- **A release has to clear a stated bar**, not merely run: per-run 16S identity confirmed,
+  a minimum merged/kept rate, a minimum reads-per-sample, no PhiX/adapter contamination
+  over threshold, a non-empty table, and the denoiser, reference and parameters recorded.
+  Most of that already exists (`qc_passed`, `identity`, `processing`); what is missing is a
+  single **release-level** pass/fail that a consumer can trust at a glance.
+- **Depth matters.** The 2,000-read cap is for QC, and the table is built from full reads
+  (`--table-reads full`); keep it that way, and report reads per sample so a consumer can
+  drop shallow samples with a rule rather than a guess.
 
 ## The two user-facing surfaces
 
