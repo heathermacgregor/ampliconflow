@@ -10,6 +10,7 @@ readable strings, never a silent pass.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, Mapping
 
 from ..errors import ConfigError
 from ..storage import formats
@@ -56,6 +57,100 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
     "features.parquet": ("feature_id", "sequence_hash", "target_gene", "region"),
 }
 COUNT_COLUMNS = ("sample_index", "feature_index", "count")
+
+
+QUALITY_DEFAULTS: dict[str, Any] = {
+    "min_reads_per_sample": 1000,
+    "min_qc_pass_rate": 0.9,
+}
+
+
+def quality_checks(
+    *,
+    counts: Mapping[str, Any],
+    summary: Mapping[str, Any],
+    runs: Mapping[str, list],
+    processing: Mapping[str, Any] | None = None,
+    min_reads_per_sample: int = 1000,
+    min_qc_pass_rate: float = 0.9,
+) -> dict[str, Any]:
+    """The release-level quality verdict: a pass/fail a consumer can trust at a glance.
+
+    Pure, so the publisher can compute it before the manifest is written and a test can
+    call it directly. `passed` is the AND of every check; `checks` carries the number
+    behind each one.
+    """
+    checks: list[dict[str, Any]] = []
+
+    def add(name: str, passed: bool, detail: str) -> None:
+        checks.append({"check": name, "passed": bool(passed), "detail": detail})
+
+    features = counts.get("features") or 0
+    reads = counts.get("reads") or 0
+    add("non_empty", features > 0 and reads > 0, f"features={features}, reads={reads}")
+
+    depth = summary.get("reads_per_sample") or {}
+    floor_min = depth.get("min")
+    add(
+        "min_reads_per_sample",
+        floor_min is not None and floor_min >= min_reads_per_sample,
+        f"min={floor_min}, floor={min_reads_per_sample}",
+    )
+
+    identities = [str(value) for value in (runs.get("identity") or [])]
+    not_16s = sum(1 for value in identities if value == "not_16S")
+    add(
+        "identity_confirmed",
+        bool(identities) and not_16s == 0,
+        f"{len(identities)} runs, {not_16s} not_16S",
+    )
+
+    qc = [bool(value) for value in (runs.get("qc_passed") or [])]
+    rate = (sum(qc) / len(qc)) if qc else 0.0
+    add(
+        "qc_pass_rate",
+        bool(qc) and rate >= min_qc_pass_rate,
+        f"{sum(qc)}/{len(qc)} passed ({rate:.2f}), floor={min_qc_pass_rate}",
+    )
+
+    processing = processing or {}
+    engine = processing.get("engine")
+    version = processing.get("engine_version")
+    add("engine_recorded", bool(engine) and bool(version), f"engine={engine}, version={version}")
+
+    reference = processing.get("reference")
+    reference_hash = processing.get("reference_sha256")
+    add(
+        "reference_recorded",
+        bool(reference) and bool(reference_hash),
+        f"reference={reference}, sha256={'yes' if reference_hash else 'no'}",
+    )
+
+    return {"passed": all(check["passed"] for check in checks), "checks": checks}
+
+
+def quality_gate(
+    root: str | Path,
+    *,
+    counts: Mapping[str, Any],
+    processing: Mapping[str, Any],
+    min_reads_per_sample: int = 1000,
+    min_qc_pass_rate: float = 0.9,
+) -> dict[str, Any]:
+    """`quality_checks` reading the release's own summary and runs table."""
+    root = Path(root)
+    summary_path = root / "summary.json"
+    summary = formats.read_json(summary_path) if summary_path.exists() else {}
+    runs_path = root / "runs.parquet"
+    runs = formats.read_table(runs_path) if runs_path.exists() else {}
+    return quality_checks(
+        counts=counts,
+        summary=summary,
+        runs=runs,
+        processing=processing,
+        min_reads_per_sample=min_reads_per_sample,
+        min_qc_pass_rate=min_qc_pass_rate,
+    )
 
 
 def validate_release(release_dir: str | Path) -> list[str]:
@@ -189,6 +284,18 @@ def validate_release(release_dir: str | Path) -> list[str]:
                 f"counts.runs {counts['runs']} != runs.parquet rows "
                 f"{len(runs.get('run_accession', []))}"
             )
+
+    quality = manifest.get("quality")
+    if quality is not None:
+        if not isinstance(quality, dict) or not isinstance(quality.get("checks"), list):
+            problems.append("manifest.json: quality must be {passed: bool, checks: [...]}")
+        elif not quality.get("passed"):
+            failed = "; ".join(
+                f"{check.get('check')} ({check.get('detail')})"
+                for check in quality["checks"]
+                if not check.get("passed")
+            )
+            problems.append(f"manifest.json: quality.passed is false: {failed}")
     return problems
 
 

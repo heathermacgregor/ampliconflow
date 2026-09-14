@@ -29,7 +29,7 @@ from ..models import QcVerdict, RunManifest
 from ..qc import cohorts
 from ..storage import formats
 from ..table import FeatureTable, read_count_table, split_taxonomy
-from .validate import require_valid_release
+from .validate import quality_gate, require_valid_release
 
 RANKS = ("domain", "phylum", "class", "order", "family", "genus", "species")
 MATE_SUFFIX = re.compile(r"_[12]$")
@@ -739,6 +739,21 @@ def write_release(
     }
     formats.write_json(out / "summary.json", summary)
 
+    # The release-level quality verdict (QG-0). Computed only for a run our pipeline
+    # produced; an imported legacy study has no `processing` block and is not judged.
+    quality: dict[str, Any] | None = None
+    if (run_manifest.processing or {}).get("engine"):
+        quality = quality_gate(
+            out, counts=summary["counts"], processing=run_manifest.processing
+        )
+        if not quality["passed"]:
+            failed = "; ".join(
+                f"{check['check']} ({check['detail']})"
+                for check in quality["checks"]
+                if not check["passed"]
+            )
+            raise ConfigError(f"release fails the quality gate: {failed}")
+
     files = [
         {
             "path": str(item.relative_to(out)),
@@ -772,6 +787,8 @@ def write_release(
         "citation": citation,
         "files": files,
     }
+    if quality is not None:
+        manifest["quality"] = quality
     formats.write_json(out / "manifest.json", manifest)
 
     checksum_lines = [f"{entry['sha256']}  {entry['path']}" for entry in files]
