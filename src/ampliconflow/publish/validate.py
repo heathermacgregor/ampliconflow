@@ -74,6 +74,8 @@ def quality_checks(
     min_reads_per_sample: int = 1000,
     min_qc_pass_rate: float = 0.9,
     max_chimera_rate: float = 0.10,
+    max_unclassified_features: float = 1.0,
+    fail_on_warning_checks: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """The release-level quality verdict: a pass/fail a consumer can trust at a glance.
 
@@ -149,6 +151,29 @@ def quality_checks(
             f"{chimera_rate:.3f} (max {max_chimera_rate})",
         )
 
+    # QC-5 enforced: a release that claims taxonomy cannot be mostly unclassified. Off by
+    # default (max 1.0); a publication release passes a real bound.
+    domain = ((summary.get("taxonomy") or {}).get("unclassified") or {}).get("domain") or {}
+    unclassified_share = domain.get("features_share")
+    if unclassified_share is not None:
+        add(
+            "taxonomy_classified",
+            unclassified_share <= max_unclassified_features,
+            f"domain unclassified {unclassified_share:.2%} "
+            f"(max {max_unclassified_features:.0%})",
+        )
+
+    # QC-4 / adapter read-through enforced: some warnings are correctness, not chemistry.
+    # Only the named checks block; the rest stay reported in summary.qc_warnings.
+    if fail_on_warning_checks:
+        warned = (summary.get("qc_warnings") or {}).get("checks") or {}
+        tripped = sorted(name for name in fail_on_warning_checks if name in warned)
+        add(
+            "gate_warnings",
+            not tripped,
+            f"blocking warnings: {tripped}" if tripped else "no blocking warnings",
+        )
+
     return {"passed": all(check["passed"] for check in checks), "checks": checks}
 
 
@@ -160,6 +185,8 @@ def quality_gate(
     min_reads_per_sample: int = 1000,
     min_qc_pass_rate: float = 0.9,
     max_chimera_rate: float = 0.10,
+    max_unclassified_features: float = 1.0,
+    fail_on_warning_checks: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """`quality_checks` reading the release's own summary and runs table."""
     root = Path(root)
@@ -175,6 +202,8 @@ def quality_gate(
         min_reads_per_sample=min_reads_per_sample,
         min_qc_pass_rate=min_qc_pass_rate,
         max_chimera_rate=max_chimera_rate,
+        max_unclassified_features=max_unclassified_features,
+        fail_on_warning_checks=fail_on_warning_checks,
     )
 
 

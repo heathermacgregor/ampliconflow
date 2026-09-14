@@ -117,6 +117,7 @@ def _payload(
     max_reads: int,
     method: str,
     identity_ref: Path | None = None,
+    identity_min: float = 0.8,
     threads: int = 1,
     thresholds: gate_module.Thresholds,
     qc_window: int,
@@ -151,7 +152,9 @@ def _payload(
     signature = identity.signature_report(primary, max_reads=min(max_reads, 1000))
     alignment = None
     if identity_ref is not None:
-        alignment = identity.alignment_report(primary, udb=identity_ref, threads=threads)
+        alignment = identity.alignment_report(
+            primary, udb=identity_ref, min_identity=identity_min, threads=threads
+        )
     call = identity.identity_call(
         primer_report=primer_report,
         signature=signature,
@@ -243,6 +246,7 @@ class _RunJob:
     force: bool
     method: str
     identity_ref: Path | None
+    identity_min: float
     threads: int
     thresholds: gate_module.Thresholds
     qc_window: int
@@ -302,6 +306,7 @@ def _process_run(job: _RunJob) -> dict[str, Any]:
             max_reads=job.max_reads,
             method=job.method,
             identity_ref=job.identity_ref,
+            identity_min=job.identity_min,
             threads=job.threads,
             thresholds=job.thresholds,
             qc_window=job.qc_window,
@@ -381,6 +386,7 @@ def run_pipeline(
     force: bool = False,
     method: str = "auto",
     identity_ref: str | Path | None = None,
+    identity_min: float = 0.8,
     thresholds: gate_module.Thresholds | None = None,
     feature_reads_mode: str = "auto",
     qc_window: int = 100,
@@ -435,6 +441,7 @@ def run_pipeline(
             force=force,
             method=method,
             identity_ref=Path(identity_ref) if identity_ref else None,
+            identity_min=identity_min,
             threads=threads,
             thresholds=limits,
             qc_window=qc_window,

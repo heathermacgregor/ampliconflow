@@ -98,3 +98,42 @@ def test_comparability_is_not_checked_when_absent() -> None:
     # An older run does not carry the field, so it is not judged on it.
     verdict = quality_checks(**_calls())
     assert not any(c["check"] == "comparability_reference" for c in verdict["checks"])
+
+
+def test_unclassified_taxonomy_can_fail_the_release() -> None:
+    summary = {
+        "reads_per_sample": {"min": 2000},
+        "taxonomy": {"unclassified": {"domain": {"features_share": 0.9}}},
+    }
+    verdict = quality_checks(**_calls(summary=summary, max_unclassified_features=0.5))
+    assert verdict["passed"] is False
+    assert any(
+        c["check"] == "taxonomy_classified" and not c["passed"] for c in verdict["checks"]
+    )
+
+
+def test_unclassified_taxonomy_is_off_by_default() -> None:
+    summary = {
+        "reads_per_sample": {"min": 2000},
+        "taxonomy": {"unclassified": {"domain": {"features_share": 0.99}}},
+    }
+    assert quality_checks(**_calls(summary=summary))["passed"] is True
+
+
+def test_blocking_warnings_can_fail_the_release() -> None:
+    summary = {
+        "reads_per_sample": {"min": 2000},
+        "qc_warnings": {"checks": {"amplicon length": 2}},
+    }
+    verdict = quality_checks(**_calls(summary=summary, fail_on_warning_checks=("amplicon length",)))
+    assert verdict["passed"] is False
+    assert any(c["check"] == "gate_warnings" and not c["passed"] for c in verdict["checks"])
+
+
+def test_non_blocking_warnings_pass() -> None:
+    summary = {
+        "reads_per_sample": {"min": 2000},
+        "qc_warnings": {"checks": {"base quality": 1}},
+    }
+    verdict = quality_checks(**_calls(summary=summary, fail_on_warning_checks=("amplicon length",)))
+    assert verdict["passed"] is True

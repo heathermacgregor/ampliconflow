@@ -296,6 +296,13 @@ def find(
     default=None,
     help="Full-length 16S reference (name or UDB path) for the alignment identity check",
 )
+@click.option(
+    "--identity-min",
+    type=float,
+    default=0.8,
+    show_default=True,
+    help="Alignment identity floor for the 16S detection check (publication: 0.9)",
+)
 @click.option("--table-mode", type=click.Choice(["asv", "otu"]), default="asv", show_default=True)
 @click.option("--cluster-identity", type=float, default=0.97, show_default=True)
 @click.option("--min-feature-size", type=int, default=8, show_default=True)
@@ -371,6 +378,7 @@ def run(
     engine,
     taxonomy_ref,
     identity_ref,
+    identity_min,
     table_mode,
     cluster_identity,
     min_feature_size,
@@ -575,6 +583,7 @@ def run(
             force=force,
             method=settings.method,
             identity_ref=identity_ref_value,
+            identity_min=identity_min,
             thresholds=Thresholds(
                 min_16s_rate=settings.min_16s_rate,
                 min_reads=settings.min_reads,
@@ -1090,6 +1099,26 @@ def merge(cfg, r1, r2, destination, min_overlap, mismatches, error_rate, max_rea
 @click.option("--license", "license_id", default="CC-BY-4.0", show_default=True)
 @click.option("--citation", default="")
 @click.option(
+    "--min-qc-pass-rate",
+    type=float,
+    default=0.9,
+    show_default=True,
+    help="Share of runs that must pass QC for the release quality gate",
+)
+@click.option(
+    "--max-unclassified",
+    type=float,
+    default=1.0,
+    show_default=True,
+    help="Fail when this share of features is unclassified at domain (1.0 = off)",
+)
+@click.option(
+    "--strict-release",
+    is_flag=True,
+    default=False,
+    help="Fail on the correctness warnings (amplicon length, adapter read-through)",
+)
+@click.option(
     "--site",
     "site_dir",
     default=None,
@@ -1097,7 +1126,20 @@ def merge(cfg, r1, r2, destination, min_overlap, mismatches, error_rate, max_rea
     help="Copy the site-consumed manifest+summary into this web repo (src/data/releases/)",
 )
 @click.pass_obj
-def publish(cfg, run_dir, dataset_id, out_dir, title, description, license_id, citation, site_dir):
+def publish(
+    cfg,
+    run_dir,
+    dataset_id,
+    out_dir,
+    title,
+    description,
+    license_id,
+    citation,
+    min_qc_pass_rate,
+    max_unclassified,
+    strict_release,
+    site_dir,
+):
     """Convert a pipeline run directory into the web release layout (contract v0.1)."""
     from .pipeline import read_manifest
     from .publish import write_release
@@ -1118,6 +1160,9 @@ def publish(cfg, run_dir, dataset_id, out_dir, title, description, license_id, c
         license_id=license_id,
         citation=citation,
         raw_root=cfg.path("raw"),
+        min_qc_pass_rate=min_qc_pass_rate,
+        max_unclassified=max_unclassified,
+        fail_on_warnings=("amplicon length", "adapter read-through") if strict_release else (),
     )
     counts = manifest["counts"]
     click.echo(

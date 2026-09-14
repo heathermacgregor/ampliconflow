@@ -329,6 +329,9 @@ def write_release(
     raw_root: Path | None = None,
     top_taxa: int = 20,
     publication_min_reads: int = 1000,
+    min_qc_pass_rate: float = 0.9,
+    max_unclassified: float = 1.0,
+    fail_on_warnings: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Convert one pipeline run directory into the contract layout. Returns the manifest."""
     run_dir = Path(run_dir)
@@ -864,6 +867,9 @@ def write_release(
             counts=summary["counts"],
             processing=run_manifest.processing,
             min_reads_per_sample=publication_min_reads,
+            min_qc_pass_rate=min_qc_pass_rate,
+            max_unclassified_features=max_unclassified,
+            fail_on_warning_checks=fail_on_warnings,
         )
         if not quality["passed"]:
             failed = "; ".join(
