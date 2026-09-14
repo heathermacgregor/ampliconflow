@@ -230,8 +230,13 @@ def discover(
     *,
     pattern: str = DEFAULT_PATTERN,
     read_cap: int = DEFAULT_READ_CAP,
+    study_accession: str | None = None,
 ) -> LocalBundle:
-    """Find runs under a directory, or read a samplesheet when given a file."""
+    """Find runs under a directory, or read a samplesheet when given a file.
+
+    `study_accession` names the study when the directory does not (a downloaded reads dir
+    is `reads/`, not the accession); without it the directory name is used.
+    """
     root = Path(path)
     if root.is_file() and root.suffix.lower() in SAMPLESHEET_SUFFIXES:
         return read_samplesheet(root, read_cap=read_cap)
@@ -248,7 +253,7 @@ def discover(
         accession, _ = _split_mate(_run_stem(candidate))
         grouped.setdefault(accession, []).append(candidate)
 
-    study_accession = directory.name
+    study_accession = study_accession or directory.name
     samples: list[Sample] = []
     runs: list[Run] = []
     files: dict[str, tuple[Path, ...]] = {}

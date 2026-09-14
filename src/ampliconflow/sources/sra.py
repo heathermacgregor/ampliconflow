@@ -104,12 +104,7 @@ def parse_experiment_packages(xml_text: str) -> list[dict[str, Any]]:
             None,
         )
         platform = next(
-            (
-                _local(child.tag)
-                for node in package.iter("PLATFORM")
-                for child in node
-                if child.tag
-            ),
+            (_local(child.tag) for node in package.iter("PLATFORM") for child in node if child.tag),
             None,
         )
         # The BioProject is how the same study is named in ENA (PRJEB/PRJNA), so it is the

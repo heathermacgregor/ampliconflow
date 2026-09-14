@@ -30,7 +30,8 @@ export TMPDIR="${{SLURM_TMPDIR:-${{TMPDIR:-/tmp}}}}"
 {activate}echo "$ACC: {ampflow} run -> {runs_root}/$ACC"
 {ampflow} run --source ena "$ACC" --download --engine {engine} --out "$RUNDIR" {run_flags}
 echo "$ACC: publish"
-{ampflow} publish "$RUNDIR" {publish_flags}
+RELEASE={releases_root}/"$ACC"-$(date +%Y%m%d)
+{ampflow} publish "$RUNDIR" --out "$RELEASE" {publish_flags}
 rm -rf "$RUNDIR"
 echo "$ACC: done"
 """

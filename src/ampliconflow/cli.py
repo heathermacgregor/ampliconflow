@@ -539,6 +539,9 @@ def run(
         result = run_pipeline(
             source_arg,
             Path(out_dir),
+            # A pipeline run names its study; a downloaded reads dir would otherwise be
+            # called after the dir (`reads`), losing the accession. Use the one we fetched.
+            study_accession=target if source in ("ena", "sra") else None,
             max_reads=settings.max_reads,
             do_trim=settings.do_trim,
             do_merge=settings.do_merge,

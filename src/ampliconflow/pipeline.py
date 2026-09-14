@@ -335,6 +335,7 @@ def run_pipeline(
     source: str | Path,
     out: str | Path,
     *,
+    study_accession: str | None = None,
     max_reads: int = 2_000,
     table_max_reads: int | None = None,
     do_trim: bool = True,
@@ -374,7 +375,7 @@ def run_pipeline(
     limits = thresholds or gate_module.Thresholds()
     out_dir = Path(out)
     (out_dir / QC_DIR).mkdir(parents=True, exist_ok=True)
-    bundle = discover(source)
+    bundle = discover(source, study_accession=study_accession)
 
     outcomes: list[RunOutcome] = []
     verdicts: dict[str, QcVerdict] = {}
