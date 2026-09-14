@@ -59,6 +59,7 @@ class FeatureRun:
     reads_mapped: int = 0
     chimeras: int | None = None
     chimera_rate: float | None = None
+    chimera_method: str | None = None
     artifacts: dict[str, str] = field(default_factory=dict)
 
     def to_json(self) -> dict:
@@ -78,6 +79,7 @@ class FeatureRun:
             "reads_mapped": self.reads_mapped,
             "chimeras": self.chimeras,
             "chimera_rate": self.chimera_rate,
+            "chimera_method": self.chimera_method,
             "artifacts": self.artifacts,
         }
 
@@ -260,8 +262,10 @@ def run_feature_stages(
     if force or not nonchimera_path.exists():
         if mode == "otu" and reference is not None:
             backend.uchime_ref(features_path, Path(reference), nonchimera_path, chimera_path)
+            run.chimera_method = "uchime_ref"
         else:
             backend.uchime_denovo(features_path, nonchimera_path, chimera_path)
+            run.chimera_method = "uchime3_denovo"
     features_path = nonchimera_path
     _chimera_stats(run, cluster_dir)
     run.stages.append("cluster")
@@ -387,6 +391,9 @@ def _run_dada2(
         taxonomy = table.parse_sintax(tax_path)
         run.stages.append("taxonomy")
 
+    # DADA2 removes chimeras inside the engine (removeBimeraDenovo), so there is no
+    # separate rate; record that it happened so the step is never silently absent.
+    run.chimera_method = "removeBimeraDenovo"
     per_sample = table.read_dada2_seqtab(seqtab_path)
     feature_table = table.build_table(features, per_sample, taxonomy)
     if force or not counts_path.exists():

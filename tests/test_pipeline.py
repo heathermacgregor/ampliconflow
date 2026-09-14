@@ -234,6 +234,8 @@ def test_run_pipeline_with_engine_wires_the_feature_stages(tmp_path: Path) -> No
     # the sintax cutoff travels with the run.
     assert "comparability_reference" in result.manifest.processing
     assert result.manifest.processing["sintax_cutoff"] == 0.80
+    assert result.manifest.processing["thresholds"]["poly_g_warn"] == 0.10
+    assert result.manifest.processing["chimera_method"] == "uchime3_denovo"
 
 
 def test_run_pipeline_without_engine_stays_engine_free(tmp_path: Path) -> None:

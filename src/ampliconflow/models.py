@@ -92,6 +92,7 @@ class FeatureTable(BaseModel):
     reads_mapped: int = 0
     chimeras: int | None = None
     chimera_rate: float | None = None
+    chimera_method: str | None = None
     artifacts: dict[str, str] = Field(default_factory=dict)
 
 

@@ -540,3 +540,56 @@ def test_a_blank_control_is_labelled_and_excluded(tmp_path):
 
     table = pq.read_table(out / "tables" / "PRJTEST.parquet").to_pydict()
     assert set(table["sample_index"]) == {1}  # only S1 (index 1) is in the table
+
+
+def test_release_surfaces_gate_warnings(tmp_path):
+    run_dir = tmp_path / "run"
+    (run_dir / "table").mkdir(parents=True)
+    (run_dir / "metadata").mkdir()
+    (run_dir / "qc").mkdir()
+    formats.write_table(
+        run_dir / "table" / "counts.parquet",
+        {"feature_id": FEATURES, "sequence": SEQUENCES,
+         "taxonomy": [TAXONOMY[fid] for fid in FEATURES], "R1": [5, 0, 0]},
+    )
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "study_accession": "PRJTEST",
+                "created_at": "2026-09-12T00:00:00+00:00",
+                "tool_versions": {"ampliconflow": "0.1.0"},
+                "feature_table": {"engine": "vsearch", "artifacts": {"counts": "table/counts.parquet"}},
+            }
+        )
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.runs.json",
+        {"R1": {"run_accession": "R1", "sample_accession": "S1"}},
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.samples.json", {"S1": {"sample_accession": "S1"}}
+    )
+    # A report that barely passed: one warn, one pass, no fail.
+    formats.write_json(
+        run_dir / "qc" / "R1.json",
+        {
+            "gate": {
+                "passed": True,
+                "checks": [
+                    {"name": "base quality", "status": "warn", "detail": "Q30 low"},
+                    {"name": "PhiX", "status": "pass", "detail": "0%"},
+                ],
+            }
+        },
+    )
+    out = tmp_path / "release"
+
+    write_release(run_dir, out, dataset_id="PRJTEST")
+
+    runs = pq.read_table(out / "runs.parquet").to_pydict()
+    assert runs["qc_warned"] == [1]
+    assert runs["qc_failed"] == [0]
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["qc_warnings"]["runs"] == 1
+    assert summary["qc_warnings"]["checks"] == {"base quality": 1}

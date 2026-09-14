@@ -488,6 +488,8 @@ def write_release(
         "identity_method": [],
         "primer_state": [],
         "qc_passed": [],
+        "qc_warned": [],
+        "qc_failed": [],
         "method_group": [],
     }
     # Every column the ingest mapping kept (its drop list already removed the fields we
@@ -518,7 +520,15 @@ def write_release(
         run_columns["identity"].append(_text(identity.get("call")))
         run_columns["identity_method"].append(_text(identity.get("method")))
         run_columns["primer_state"].append(_text(report.get("primer_state")))
+        gate_checks = (report.get("gate") or {}).get("checks") or []
         run_columns["qc_passed"].append((report.get("gate") or {}).get("passed"))
+        # Warnings do not fail a run, but a consumer has to be able to see them.
+        run_columns["qc_warned"].append(
+            sum(1 for check in gate_checks if check.get("status") == "warn")
+        )
+        run_columns["qc_failed"].append(
+            sum(1 for check in gate_checks if check.get("status") == "fail")
+        )
         run_columns["method_group"].append(method_group_of.get(run))
         for name in run_metadata_names:
             run_metadata_values[name].append(_text(row.get(name)))
@@ -810,6 +820,25 @@ def write_release(
                 1 for value in sample_columns["geo_source"] if value == "publication"
             )
         summary["enrichment"] = enrichment_block
+    # Per-run gate warnings, so a release cannot hide a run that barely passed: how many
+    # runs warned and which checks warned, across the study.
+    warned_runs: list[str] = []
+    warned_checks: dict[str, int] = {}
+    for run in runs:
+        checks = (qc_reports.get(run, {}).get("gate") or {}).get("checks") or []
+        # The per-run QC gate writes checks as {name, status, detail}; the release-level
+        # quality checks use a different shape, so read this one by its own key.
+        names = [check.get("name") for check in checks if check.get("status") == "warn"]
+        if names:
+            warned_runs.append(run)
+            for name in names:
+                warned_checks[name] = warned_checks.get(name, 0) + 1
+    summary["qc_warnings"] = {
+        "runs": len(warned_runs),
+        "share": round(len(warned_runs) / len(runs), 4) if runs else 0.0,
+        "checks": warned_checks,
+    }
+
     summary["cohorts"] = {
         "mixed": cohort.mixed,
         "groups": [

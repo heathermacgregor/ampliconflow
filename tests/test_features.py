@@ -291,6 +291,7 @@ def test_chimera_removal_is_recorded(tmp_path: Path) -> None:
     )
     flags = {flag for argv in calls for flag in argv if flag.startswith("--")}
     assert "--uchime3_denovo" in flags  # ASV path filters chimeras
+    assert run.chimera_method == "uchime3_denovo"
     assert run.chimeras == 1
     assert run.chimera_rate is not None and 0 < run.chimera_rate < 1
 

@@ -17,13 +17,17 @@ End-to-end amplicon processing with a built-in study discovery layer.
 - `ampflow cache [--clear]` - inspect or clear the metadata response cache
 - `ampflow download <study|run> --out DIR` - fetch a study's reads from ENA (md5-checked)
 
-Status: P0-P1 done. The QC checkers, layout classification, trimming, merging and the
-local end-to-end path (discover -> qc -> trim -> merge -> manifest) work today, and
-`ampflow run --source ena` ingests a study's metadata raw-first. Next: P1.5 (the
-engines and the ASV/OTU table), P1.6 (QC completion), P1.7 (metadata completion).
-`find`, SRA ingest, enrichment and downstream are not built. See [DESIGN.md](DESIGN.md) for the architecture and
-milestones, [docs/qc-controls.md](docs/qc-controls.md) for the controls behind the QC
-thresholds, and [docs/metadata-plan.md](docs/metadata-plan.md) for the metadata workstream.
+Status: end to end, built. The QC checkers, layout classification, trimming (including
+opt-in quality trimming) and merging work; `ampflow run` goes discover -> qc -> trim ->
+merge -> feature table, with the ASV/OTU table from `vsearch` (UNOISE3/identity) or from
+DADA2 (`--engine dada2`). `find` searches ENA/SRA, ingestion is raw-first, `enrich
+publications` links papers and reads their methods, and `publish` writes the web release
+contract behind a release-level quality gate that refuses a release below the bar.
+Downstream analysis (`ampflow analyze`) is partial. See [DESIGN.md](DESIGN.md) for the
+architecture and milestones, [docs/pipeline-quality-review.md](docs/pipeline-quality-review.md)
+for the quality tickets and their status, [docs/lawrencium.md](docs/lawrencium.md) for a
+cluster run, and [docs/qc-controls.md](docs/qc-controls.md) for the controls behind the QC
+thresholds.
 
 ## Configuration and presets
 

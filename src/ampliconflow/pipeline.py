@@ -593,11 +593,16 @@ def run_pipeline(
         "comparability_reference_sha256": comparability_sha,
         "sintax_cutoff": source_run.sintax_cutoff if source_run else None,
         "chimera_rate": source_run.chimera_rate if source_run else None,
+        "chimera_method": source_run.chimera_method if source_run else None,
         "read_source": source_run.read_source if source_run else None,
         "thresholds": {
             "min_16s_rate": limits.min_16s_rate,
             "min_reads": limits.min_reads,
             "phix_fail": limits.phix_fail,
+            "adapter_warn": limits.adapter_warn,
+            "q30_warn": limits.q30_warn,
+            "n_rate_warn": limits.n_rate_warn,
+            "poly_g_warn": limits.poly_g_warn,
         },
         "method_groups": [key.label for key in cohort.groups],
     }
