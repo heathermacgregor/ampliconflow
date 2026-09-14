@@ -52,11 +52,36 @@ pip install -e "${WORK}/ampliconflow[publish]"
 # vsearch into the same env, so the worker finds it without a module load
 conda install -y -c bioconda -c conda-forge vsearch
 
-echo "== 4/4 check =="
+echo "== 4/5 dada2 (optional, for --engine dada2) =="
+CONDA_BASE="$(conda info --base)"
+DADA2_ENV="${DADA2_ENV:-dada2}"
+if [ "${SKIP_DADA2:-0}" = "1" ]; then
+  echo "  skipped (SKIP_DADA2=1)"
+elif conda env list | awk '{print $1}' | grep -qx "$DADA2_ENV"; then
+  echo "  env $DADA2_ENV present"
+else
+  echo "  creating $DADA2_ENV (bioconductor-dada2; slow, one time)"
+  if command -v mamba >/dev/null 2>&1; then
+    mamba create -y -n "$DADA2_ENV" -c conda-forge -c bioconda bioconductor-dada2 ||
+      echo "  WARNING: dada2 env creation failed; --engine dada2 will not work" >&2
+  else
+    conda create -y -n "$DADA2_ENV" -c conda-forge -c bioconda bioconductor-dada2 ||
+      echo "  WARNING: dada2 env creation failed; --engine dada2 will not work" >&2
+  fi
+fi
+DADA2_RSCRIPT="$CONDA_BASE/envs/$DADA2_ENV/bin/Rscript"
+
+echo "== 5/5 check =="
 ampflow --version
 vsearch --version | head -1
 python -c "import pyarrow; print('pyarrow', pyarrow.__version__)"
+if [ -x "$DADA2_RSCRIPT" ]; then
+  printf 'dada2: '
+  "$DADA2_RSCRIPT" -e "cat(as.character(packageVersion('dada2')), '\n')" || true
+else
+  echo "dada2: not installed (--engine dada2 unavailable)"
+fi
 echo
-CONDA_BASE="$(conda info --base)"
 echo "conda prefix for --activate: $CONDA_BASE"
+echo "dada2 Rscript for a publication run: $DADA2_RSCRIPT"
 echo "emit a batch with:  bash $WORK/ampliconflow/tools/lawrencium-run-batch.sh"

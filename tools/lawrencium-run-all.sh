@@ -23,6 +23,7 @@ WALLTIME="${WALLTIME:-24:00:00}"
 CONCURRENCY="${CONCURRENCY:-24}"
 TAXONOMY_REF="${TAXONOMY_REF:-gsr-v4}"   # assignment: subregion
 IDENTITY_REF="${IDENTITY_REF:-silva}"    # detection: full length
+ENGINE="${ENGINE:-vsearch}"              # vsearch (fast) or dada2 (publication-grade ASV)
 
 cd "$REPO"
 git pull --ff-only || true
@@ -42,6 +43,11 @@ source "$CONDA_BASE/etc/profile.d/conda.sh"
 conda activate ampliconflow
 ampflow --version
 
+# A dada2 Rscript lets --engine dada2 run; auto-detect one under the active conda base.
+DADA2_ENV="${DADA2_ENV:-dada2}"
+DADA2_RSCRIPT="${DADA2_RSCRIPT:-$CONDA_BASE/envs/$DADA2_ENV/bin/Rscript}"
+[ -x "$DADA2_RSCRIPT" ] || DADA2_RSCRIPT=""
+
 echo "== references =="
 status="$(ampflow refs taxonomy status || true)"
 for ref in "$TAXONOMY_REF" "$IDENTITY_REF"; do
@@ -56,6 +62,9 @@ done
 echo "== emit =="
 count=$(grep -cvE '^[[:space:]]*(#|$)' "$LIST")
 echo "list: $LIST ($count studies)"
+dada2_arg=()
+[ -n "$DADA2_RSCRIPT" ] && dada2_arg=(--dada2-rscript "$DADA2_RSCRIPT")
+echo "engine: $ENGINE  dada2 Rscript: ${DADA2_RSCRIPT:-<none>}"
 ampflow batch emit "$LIST" \
   --out "$WORK/batch" \
   --runs-root "$WORK/runs" \
@@ -66,7 +75,8 @@ ampflow batch emit "$LIST" \
   --qos "$QOS" \
   --mem "$MEM" \
   --concurrency "$CONCURRENCY" \
-  --engine vsearch \
+  --engine "$ENGINE" \
+  "${dada2_arg[@]+"${dada2_arg[@]}"}" \
   --threads "$THREADS" --jobs "$JOBS" \
   --time "$WALLTIME" \
   --taxonomy-ref "$TAXONOMY_REF" \

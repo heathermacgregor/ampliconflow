@@ -45,13 +45,22 @@ fi
 echo "list: $STUDIES ($(grep -cvE '^[[:space:]]*(#|$)' "$STUDIES") accession(s))"
 
 echo "== emit =="
+# Engine: vsearch by default; ENGINE=dada2 for a publication-grade ASV run, which needs a
+# dada2 Rscript. Auto-detect one under the active conda base unless DADA2_RSCRIPT is set.
+DADA2_ENV="${DADA2_ENV:-dada2}"
+DADA2_RSCRIPT="${DADA2_RSCRIPT:-$CONDA_BASE/envs/$DADA2_ENV/bin/Rscript}"
+[ -x "$DADA2_RSCRIPT" ] || DADA2_RSCRIPT=""
+
 emit() {
+  local dada2=()
+  [ -n "$DADA2_RSCRIPT" ] && dada2=(--dada2-rscript "$DADA2_RSCRIPT")
   ampflow batch emit "$STUDIES" \
     --out "$WORK/batch" \
     --runs-root "$WORK/runs" \
     --releases-root "$WORK/releases" \
     --activate "$CONDA_BASE" \
-    --engine vsearch \
+    --engine "${ENGINE:-vsearch}" \
+    "${dada2[@]+"${dada2[@]}"}" \
     --threads "${THREADS:-4}" --jobs "${JOBS:-4}" \
     --time "${WALLTIME:-24:00:00}" \
     "$@"
@@ -68,6 +77,7 @@ args=()
 # reference stays independent (detection full-length, assignment subregion).
 [ -n "${IDENTITY_REF:-}" ] && args+=(--run-flags "--identity-ref $IDENTITY_REF")
 emit "${args[@]+"${args[@]}"}"
+echo "engine: ${ENGINE:-vsearch}  dada2 Rscript: ${DADA2_RSCRIPT:-<none>}"
 echo "partition: ${PARTITION:-<slurm default>}  account: ${ACCOUNT:-<none>}  qos: ${QOS:-<none>}  mem: ${MEM:-<cluster default>}  taxonomy: ${TAXONOMY_REF:-<none>}  identity: ${IDENTITY_REF:-<none>}  time: ${WALLTIME:-24:00:00}"
 
 echo

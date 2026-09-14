@@ -1169,6 +1169,12 @@ def batch():
     help="Conda prefix whose ampliconflow env the worker activates (e.g. ~/miniconda3)",
 )
 @click.option("--engine", default="vsearch", show_default=True)
+@click.option(
+    "--dada2-rscript",
+    default=None,
+    help="Path to an Rscript with dada2 installed, for --engine dada2 (sets "
+    "AMPFLOW_DADA2_RSCRIPT in the worker)",
+)
 @click.option("--threads", type=int, default=4, show_default=True)
 @click.option("--jobs", type=int, default=4, show_default=True, help="Runs per task")
 @click.option("--concurrency", type=int, default=None, help="Array concurrency (%%N)")
@@ -1192,6 +1198,7 @@ def batch_emit(
     ampflow,
     activate,
     engine,
+    dada2_rscript,
     threads,
     jobs,
     concurrency,
@@ -1227,6 +1234,7 @@ def batch_emit(
         ampflow=ampflow,
         activate=activate,
         engine=engine,
+        dada2_rscript=dada2_rscript,
         run_flags=run_flags,
         threads=threads,
         jobs=jobs,

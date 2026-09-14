@@ -60,3 +60,30 @@ The worker's per-task resources are `--cpus-per-task = threads * jobs`.
   point `--releases-root` at durable NFS, not at scratch.
 - There is no retry in the worker. A failed task is visible in `logs/` and can be re-run by
   resubmitting that array index (`sbatch --array=N submit.sh`).
+
+## A publication-grade ASV run (DADA2)
+
+`docs/build-vs-adopt.md` makes DADA2 the ASV standard, and the default engine is vsearch
+(UNOISE3), which is defensible but not the bar a meta-analysis collection has to clear.
+DADA2 is R; the pipeline runs it through `AMPFLOW_DADA2_RSCRIPT`, a path to an `Rscript`
+with `dada2` installed (the container path needs a working runtime, which thar does not
+have).
+
+`lawrencium-setup.sh` builds a `dada2` conda env (`bioconductor-dada2`) and prints the
+Rscript path. Skip it with `SKIP_DADA2=1`; give it another name with `DADA2_ENV`.
+
+The batch carries the path into each array task, so the worker finds the engine without a
+module load:
+
+```bash
+ENGINE=dada2 bash tools/lawrencium-run-all.sh          # emits with --engine dada2
+```
+
+`lawrencium-run-batch.sh` auto-detects `$CONDA_BASE/envs/dada2/bin/Rscript`; set
+`DADA2_RSCRIPT` to override. For a custom env: `DADA2_ENV=dada2-r43`.
+
+Notes:
+- One DADA2 task is heavier than the vsearch path; raise `--mem` and `--time` if a study
+  is large.
+- If no Rscript is found, the emitter omits the export and a `--engine dada2` task fails
+  with an actionable `EngineNotAvailable`, not a silent vsearch fallback.

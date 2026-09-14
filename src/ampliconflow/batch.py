@@ -43,7 +43,7 @@ if ls {releases_root}/"$ACC"-*/manifest.json >/dev/null 2>&1; then
   echo "$ACC already released; skip"; exit 0
 fi
 export TMPDIR="${{SLURM_TMPDIR:-${{TMPDIR:-/tmp}}}}"
-{activate}echo "$ACC: {ampflow} run -> {runs_root}/$ACC"
+{dada2_env}{activate}echo "$ACC: {ampflow} run -> {runs_root}/$ACC"
 {ampflow} run --source ena "$ACC" --download --engine {engine} --out "$RUNDIR" {run_flags}
 echo "$ACC: enrich publications"
 {ampflow} enrich publications "$ACC" --run-dir "$RUNDIR" || echo "$ACC: enrich failed (continuing)"
@@ -94,6 +94,7 @@ def emit(
     ampflow: str = "ampflow",
     activate: str | None = None,
     engine: str = "vsearch",
+    dada2_rscript: str | None = None,
     run_flags: str = "",
     publish_flags: str = "",
     threads: int = 4,
@@ -126,6 +127,13 @@ def emit(
             activate=(
                 f"source {activate}/etc/profile.d/conda.sh && conda activate ampliconflow\n"
                 if activate
+                else ""
+            ),
+            # The DADA2 backend runs an Rscript when the env var points at one; carry the
+            # path into the worker so a headless array task finds it (docs/lawrencium.md).
+            dada2_env=(
+                f"export AMPFLOW_DADA2_RSCRIPT={shlex.quote(dada2_rscript)}\n"
+                if dada2_rscript
                 else ""
             ),
             engine=shlex.quote(engine),

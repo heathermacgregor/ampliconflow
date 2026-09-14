@@ -65,3 +65,24 @@ def test_trim_table_depth_is_separate_from_sampling(tmp_path):
 
     assert stats.reads == 4
     assert out.read_text().count("@") == 4
+
+
+def test_emit_carries_the_dada2_rscript_into_the_worker(tmp_path):
+    paths = emit(
+        ["PRJEB1"],
+        tmp_path / "batch",
+        runs_root=tmp_path / "runs",
+        releases_root=tmp_path / "releases",
+        engine="dada2",
+        dada2_rscript="/opt/envs/dada2/bin/Rscript",
+    )
+    worker = paths["worker"].read_text()
+    assert "export AMPFLOW_DADA2_RSCRIPT=/opt/envs/dada2/bin/Rscript" in worker
+    assert "--engine dada2" in worker
+
+
+def test_emit_without_dada2_has_no_export(tmp_path):
+    paths = emit(
+        ["PRJEB1"], tmp_path / "batch", runs_root=tmp_path / "runs", releases_root=tmp_path / "rel"
+    )
+    assert "AMPFLOW_DADA2_RSCRIPT" not in paths["worker"].read_text()
