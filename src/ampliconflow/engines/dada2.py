@@ -37,7 +37,11 @@ RSCRIPT_ENV = "AMPFLOW_DADA2_RSCRIPT"
 SCRIPT = r"""
 suppressMessages(library(dada2))
 a <- commandArgs(trailingOnly=TRUE)
+a <- a[a != "--args"]
+if (length(a) < 3) stop("usage: <manifest> <out_dir> <threads>")
 manifest <- a[[1]]; out_dir <- a[[2]]; threads <- as.integer(a[[3]])
+if (is.na(threads)) stop("threads must be an integer")
+if (!file.exists(manifest)) stop(paste("manifest not found:", manifest))
 m <- read.delim(manifest, header=FALSE, stringsAsFactors=FALSE)
 samples <- m[[1]]; fq <- m[[2]]
 filt <- file.path(out_dir, paste0(samples, ".filt.fastq.gz"))
