@@ -7,6 +7,7 @@ it is not. Every engine can report its version, which the run manifest keeps.
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from typing import Protocol
@@ -43,6 +44,31 @@ def available(*, finder=which) -> dict[str, bool]:
     return {name: finder(binary) is not None for name, (binary, _) in KNOWN.items()}
 
 
+# A version token: 2.28.1, 4.6, 1.2. The optional `v` makes `v2.28.1` match.
+_VERSION = re.compile(r"v?(\d+\.\d+(?:\.\d+)*)")
+
+
+def _parse_version(binary: str, out: str | None, err: str | None) -> str | None:
+    """The version token, from both streams.
+
+    vsearch writes its version banner to stderr and its citation to stdout, so a
+    reader that looks only at stdout returns the citation. Prefer a line that names
+    the binary, then the first line carrying a version token.
+    """
+    text = "\n".join(part for part in (out, err) if part)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for line in lines:
+        if binary.lower() in line.lower():
+            match = _VERSION.search(line)
+            if match:
+                return match.group(1)
+    for line in lines:
+        match = _VERSION.search(line)
+        if match:
+            return match.group(1)
+    return None
+
+
 def version(name: str, *, runner: Runner | None = None, finder=which) -> str | None:
     """The installed engine's version string, or None when it is not installed."""
     if name not in KNOWN:
@@ -53,8 +79,7 @@ def version(name: str, *, runner: Runner | None = None, finder=which) -> str | N
     code, out, err = (runner or subprocess_runner)([binary, *flag])
     if code != 0:
         return None
-    lines = (out or err).strip().splitlines()
-    return lines[0].strip() if lines else None
+    return _parse_version(binary, out, err)
 
 
 def require(name: str, *, finder=which) -> None:

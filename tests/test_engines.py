@@ -20,7 +20,7 @@ def test_available_uses_the_finder() -> None:
     }
 
 
-def test_version_reads_the_first_line() -> None:
+def test_version_returns_the_token() -> None:
     calls: list[list[str]] = []
 
     def runner(argv: list[str]) -> tuple[int, str, str]:
@@ -28,8 +28,33 @@ def test_version_reads_the_first_line() -> None:
         return 0, "vsearch v2.28.1_linux_x86_64\n", ""
 
     found = engines.version("vsearch", runner=runner, finder=lambda name: "/usr/bin/vsearch")
-    assert found == "vsearch v2.28.1_linux_x86_64"
+    assert found == "2.28.1"
     assert calls == [["vsearch", "--version"]]
+
+
+def test_version_ignores_the_citation_in_stdout() -> None:
+    """The real vsearch case: the banner is on stderr, the citation on stdout."""
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        return (
+            0,
+            "Rognes T, Flouri T, Nichols B, Quince C, Mahe F (2016)\n"
+            "VSEARCH: a versatile open source tool for metagenomics\n",
+            "vsearch v2.28.1_linux_x86_64, 995.4GB RAM, 64 cores\n"
+            "https://github.com/torognes/vsearch\n",
+        )
+
+    found = engines.version("vsearch", runner=runner, finder=lambda name: "/usr/bin/vsearch")
+    assert found == "2.28.1"
+
+
+def test_version_reads_a_bare_version() -> None:
+    """cutadapt prints the number alone; the fallback still finds it."""
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        return 0, "4.6\n", ""
+
+    assert engines.version("cutadapt", runner=runner, finder=lambda name: "/usr/bin/cutadapt") == "4.6"
 
 
 def test_version_is_none_when_missing() -> None:

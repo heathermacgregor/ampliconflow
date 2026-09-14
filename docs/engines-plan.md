@@ -119,9 +119,14 @@ outstanding - it needs P1.4's taxonomy reference and a real run, not the CI mock
   on an existing fixture, writing into the configured tmp dir and deleted afterwards.
 - **niya:** never; this is heavy compute (HOST POLICY).
 
-## Decisions (confirmed 2026-09-10)
+## Decisions
 
-1. ASV is the default (UNOISE3); the OTU table is available at a chosen identity.
+Superseded 2026-09-14 by `docs/build-vs-adopt.md` ("Quality first"), which is the
+authority on the engine. Restated here so the two docs agree.
+
+1. ASV denoising is **DADA2**, run from a container. vsearch keeps the steps it is
+   good at: the OTU path (identity clustering), `.uc` mapping, sintax taxonomy and
+   the alignment identity check.
 2. Taxonomy reference: chosen per run and recorded with the table (SILVA / GTDB / GSR);
    the version is pinned in the run manifest.
-3. vsearch is the engine; standalone DADA2 is optional; QIIME 2 is dropped.
+3. QIIME 2 is dropped. DADA2 is not optional when the run claims `--mode asv`.
