@@ -26,6 +26,20 @@ for browsing, and it is not a new denoiser. The differentiators are **harmonizat
 | Citable versioning | **adopt** | Zenodo (DOI), HF Datasets, PyPI | free, standard, no code. |
 | Auth, analytics, hosting | **adopt** | Cloudflare Pages + Access + Web Analytics | free, no cookie banner, and Access gives the "who". |
 
+## The two user-facing surfaces
+
+"Better and not bloated" is not only about the cluster. Two things are products in their own
+right, and both have to stay pleasant to use:
+
+- **The Python package is a first-class deliverable.** `pip install ampliconflow`, a small
+  dependency set, a clear CLI, honest errors, and docs a newcomer can follow. This is the
+  reason to prefer a single binary over a multi-GB stack, and the reason to keep the core
+  (vsearch, dnaio) rather than absorb QIIME 2's dependency tree.
+- **The site is a browser that visualizes well, and it hosts the releases.** Browsing and
+  charts are the entry point; the download of a full, complete release is the point. So the
+  visualization layer (Datasette/DuckDB for querying, plus the site's own charts) and the
+  data store (HF, later a citable snapshot) are one product, not two.
+
 ## Harmonization: the reason to exist
 
 A pile of processed 16S runs is not a dataset collection. To be combinable it needs:
