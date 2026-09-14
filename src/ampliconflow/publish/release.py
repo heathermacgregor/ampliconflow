@@ -421,6 +421,19 @@ def write_release(
     feature_columns["assignment"] = [_text(feature_table.taxonomy.get(fid)) for fid in feature_ids]
     feature_columns["target_gene"] = [gene] * len(feature_ids)
     feature_columns["region"] = [region] * len(feature_ids)
+    # Attribute every feature to its method group (its primer set and region), because the
+    # primer set is a batch effect: features from different groups are not comparable.
+    if grouped:
+        feature_columns["method_group"] = [
+            next(
+                (label for label in grouped if fid.startswith(group_prefix[label])),
+                None,
+            )
+            for fid in feature_ids
+        ]
+    else:
+        single = cohort.dominant.label if cohort.dominant else None
+        feature_columns["method_group"] = [single] * len(feature_ids)
     _write_parquet(out / "features.parquet", feature_columns)
 
     # runs.parquet: one row per run. read_count is the mapped reads the table carries.
@@ -754,6 +767,7 @@ def write_release(
         "created_at": summary["created_at"],
         "schema_version": schema_version,
         "counts": summary["counts"],
+        "processing": run_manifest.processing,
         "license": {"id": license_id, "url": license_url},
         "citation": citation,
         "files": files,

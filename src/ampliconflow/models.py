@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from enum import Enum
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -116,3 +117,7 @@ class RunManifest(BaseModel):
     # When a study mixes methods, one feature table per method group (label -> the counts
     # path), because runs in different groups must not share ASVs. Empty when not mixed.
     group_tables: dict[str, str] = Field(default_factory=dict)
+    # Every processing variable is a batch effect (primers, engine, reference, thresholds,
+    # read source). This block records them once, so a downstream meta-analysis can attribute
+    # a difference to the pipeline rather than to biology.
+    processing: dict[str, Any] = Field(default_factory=dict)

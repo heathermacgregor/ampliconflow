@@ -546,8 +546,29 @@ def run_pipeline(
             notes.append(
                 "feature table is empty (0 features); check --min-feature-size and the read count"
             )
+    # Batch effects: everything that could make two runs differ for a technical reason.
+    source_run = feature_run or next(iter(group_runs.values()), None)
+    processing: dict[str, Any] = {
+        "pipeline_version": __version__,
+        "tool_versions": _tool_versions(),
+        "engine": source_run.engine if source_run else None,
+        "engine_version": source_run.engine_version if source_run else None,
+        "mode": source_run.mode if source_run else None,
+        "identity": source_run.identity if source_run else None,
+        "min_feature_size": source_run.min_feature_size if source_run else None,
+        "reference": source_run.reference if source_run else None,
+        "reference_sha256": source_run.reference_sha256 if source_run else None,
+        "read_source": source_run.read_source if source_run else None,
+        "thresholds": {
+            "min_16s_rate": limits.min_16s_rate,
+            "min_reads": limits.min_reads,
+            "phix_fail": limits.phix_fail,
+        },
+        "method_groups": [key.label for key in cohort.groups],
+    }
     manifest = RunManifest(
         study_accession=bundle.study.accession,
+        processing=processing,
         stages=stages,
         artifacts={accession: path for accession, path in per_run.items()},
         tool_versions=_tool_versions(),
