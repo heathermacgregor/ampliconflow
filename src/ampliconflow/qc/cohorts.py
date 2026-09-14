@@ -35,25 +35,29 @@ class MethodKey:
 
     target_gene: str
     subfragment: str | None
-    primers: tuple[str, ...]
     platform: str | None = None
 
     @property
     def label(self) -> str:
         gene = self.target_gene or "unknown"
         region = self.subfragment or "region unknown"
-        primer_text = ", ".join(self.primers) if self.primers else "no primers detected"
         platform = f" on {self.platform}" if self.platform else ""
-        return f"{gene} {region}{platform} [{primer_text}]"
+        return f"{gene} {region}{platform}"
 
 
 def method_key(verdict: QcVerdict) -> MethodKey:
-    """Method signature for one run verdict."""
+    """The method signature of one run verdict: the region, not the primer spelling.
+
+    Grouping by the primer *names* fragmented one real method into several: the snapshot
+    carries many aliases for the same physical primer (517F, 518F, U515F, ...) and each run
+    detects a different subset, so a V4 study looked like six methods. The region is the
+    property that actually decides comparability, so it is the key. The run's own primer list
+    stays on the run (`runs.parquet.primers`) and in its QC report.
+    """
     gene = verdict.target_gene.value if verdict.target_gene else "unknown"
     return MethodKey(
         target_gene=gene,
         subfragment=verdict.subfragment,
-        primers=tuple(sorted(verdict.primers)),
         platform=verdict.platform,
     )
 

@@ -122,6 +122,14 @@ def check_16s(
     sub = None
     if len(names) >= 2:
         sub = subfragment.identify_subfragment(names, max_span=int(length * 1.5))
+    elif len(names) == 1:
+        # A forward primer alone still bounds the region once the read length is known; a
+        # pair would be stronger, so the evidence records the weaker basis.
+        sub = subfragment.identify_subfragment(names, allow_single=True, read_length=int(length))
+        if sub:
+            evidence.append(
+                f"region {sub} inferred from one primer ({names[0]}) and read length {int(length)}"
+            )
     if sub:
         evidence.append(f"primer pair spans {sub}")
         expected = subfragment.expected_amplicon(sub)

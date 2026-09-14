@@ -98,11 +98,50 @@ def region_for_positions(start: int, end: int, *, tolerance: int = 0) -> tuple[s
     )
 
 
+def primer_direction(names: Sequence[str]) -> str | None:
+    """The shared direction of a primer set, when the snapshot states one for all of them.
+
+    'forward', 'reverse', or None when the set is mixed or the direction is not recorded. A
+    forward primer extends into the read ahead of it, a reverse one behind it, so the direction
+    turns a single anchored end into a bounded region instead of an ambiguous guess.
+    """
+    directions: set[str] = set()
+    for name in names:
+        primer = get_primer(name)
+        text = str(getattr(primer, "direction", "") or "").lower() if primer is not None else ""
+        if text.startswith("forward"):
+            directions.add("forward")
+        elif text.startswith("reverse"):
+            directions.add("reverse")
+    return directions.pop() if len(directions) == 1 else None
+
+
+def _single_primer_region(bounds: tuple[int, int], span: int, tolerance: int) -> str | None:
+    """The region one end plus a read of `span` bases implies, when the direction is clear.
+
+    A primer's orientation is not known from its position alone, so both directions are tried
+    and the answer is taken only when exactly one direction yields exactly one region (or both
+    agree on one). Anything ambiguous returns None, rather than a confident guess.
+    """
+    low, high = bounds
+    forward = region_for_positions(low, low + span, tolerance=tolerance)
+    reverse = region_for_positions(high - span, high, tolerance=tolerance)
+    if len(forward) == 1 and not reverse:
+        return forward[0]
+    if len(reverse) == 1 and not forward:
+        return reverse[0]
+    if len(forward) == 1 and forward == reverse:
+        return forward[0]
+    return None
+
+
 def identify_subfragment(
     primers: Sequence[str],
     *,
     tolerance: int = DEFAULT_TOLERANCE,
     max_span: int | None = None,
+    allow_single: bool = False,
+    read_length: int | None = None,
 ) -> str | None:
     """V-region label implied by a primer pair, for example 'V4' or 'V3-V4'.
 
@@ -113,6 +152,10 @@ def identify_subfragment(
     """
     resolved = [bounds for bounds in (primer_position(name) for name in primers) if bounds]
     if len(resolved) < 2:
+        # One anchored primer and a read length still bound the amplicon, more weakly than a
+        # pair. Used only when the caller opts in, and the evidence says so.
+        if allow_single and len(resolved) == 1 and read_length:
+            return _single_primer_region(resolved[0], int(read_length), tolerance)
         return None
 
     # Vote over every primer pair that fits inside the fragment, rather than taking min..max
@@ -136,9 +179,25 @@ def identify_subfragment(
             label = regions[0] if len(regions) == 1 else f"{regions[0]}-{regions[-1]}"
             votes[label] = votes.get(label, 0) + 1
             spans[label] = min(spans.get(label, span), span)
-    if not votes:
-        return None
-    return max(votes, key=lambda label: (votes[label], -spans[label], label))
+    if votes:
+        return max(votes, key=lambda label: (votes[label], -spans[label], label))
+    # No pair fits, but a cluster of primers at one end (or a single one) plus the read length
+    # still bounds the region. Used only when the caller opted in.
+    if allow_single and read_length and resolved:
+        low = min(bounds[0] for bounds in resolved)
+        high = max(bounds[1] for bounds in resolved)
+        span = int(read_length)
+        direction = primer_direction(primers)
+        if direction == "forward":
+            regions = region_for_positions(low, low + span, tolerance=tolerance)
+        elif direction == "reverse":
+            regions = region_for_positions(high - span, high, tolerance=tolerance)
+        else:
+            return _single_primer_region((low, high), span, tolerance)
+        if len(regions) == 1:
+            return regions[0]
+        return f"{regions[0]}-{regions[-1]}" if regions else None
+    return None
 
 
 def expected_amplicon(region: str) -> tuple[int, int] | None:
