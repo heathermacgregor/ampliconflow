@@ -132,6 +132,15 @@ verification and widen QC.
   manifest like the other artifacts.
 - Acceptance: a consumer can parse `qc/<run>.json` against a stated schema.
 
+### PERF-1 The pre-feature stage is slow
+- Why: the DADA2 acceptance fixture (2 samples x 2,000 reads) spent nearly all of its
+  ~10 minutes in the Python QC/trim stage; the DADA2 step itself took ~2-3 minutes. The
+  published PRJEB69514 pilot took ~10 h in trim/merge for 14 samples. Same stage as the
+  2026-09-13 suite slowdown, which was only partly fixed (the primer index is cached).
+- Change: profile the per-read QC/trim path on a fixed 2,000-read fixture (cProfile), find
+  the remaining hot loop, set a budget (e.g. 5,000 reads/s/core). A bug, not a feature.
+- Acceptance: the 2-sample fixture finishes in well under a minute on one core.
+
 ### RF-1 Reference policy
 - Why: the pilot published against GSR v4, a subregion reference. Fine for a
   targeted call, but cross-release comparability needs one common reference.
