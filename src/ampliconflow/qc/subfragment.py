@@ -114,17 +114,31 @@ def identify_subfragment(
     resolved = [bounds for bounds in (primer_position(name) for name in primers) if bounds]
     if len(resolved) < 2:
         return None
-    start = min(bounds[0] for bounds in resolved)
-    end = max(bounds[1] for bounds in resolved)
-    if max_span is not None and (end - start) > max_span:
+
+    # Vote over every primer pair that fits inside the fragment, rather than taking min..max
+    # over all of them. A run usually carries a few incidental primer hits far from the real
+    # pair, and a global min..max span is then rejected by `max_span`, so the region came back
+    # unknown even though the real pair was right there. The region a majority of plausible
+    # pairs agree on wins; a tie goes to the narrower span, then the label.
+    votes: dict[str, int] = {}
+    spans: dict[str, int] = {}
+    for index, first in enumerate(resolved):
+        for second in resolved[index + 1 :]:
+            low = min(first[0], second[0])
+            high = max(first[1], second[1])
+            span = high - low
+            if max_span is not None and span > max_span:
+                continue
+            regions = region_for_positions(low, high, tolerance=tolerance)
+            if not regions:
+                continue
+            # Collapse a contiguous span to the conventional label (for example V3-V4).
+            label = regions[0] if len(regions) == 1 else f"{regions[0]}-{regions[-1]}"
+            votes[label] = votes.get(label, 0) + 1
+            spans[label] = min(spans.get(label, span), span)
+    if not votes:
         return None
-    regions = region_for_positions(start, end, tolerance=tolerance)
-    if not regions:
-        return None
-    if len(regions) == 1:
-        return regions[0]
-    # Collapse a contiguous span to the conventional label (for example V3-V4).
-    return f"{regions[0]}-{regions[-1]}"
+    return max(votes, key=lambda label: (votes[label], -spans[label], label))
 
 
 def expected_amplicon(region: str) -> tuple[int, int] | None:
