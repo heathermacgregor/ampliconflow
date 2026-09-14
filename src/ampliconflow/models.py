@@ -113,3 +113,6 @@ class RunManifest(BaseModel):
     cohorts: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
     feature_table: FeatureTable | None = None
+    # When a study mixes methods, one feature table per method group (label -> the counts
+    # path), because runs in different groups must not share ASVs. Empty when not mixed.
+    group_tables: dict[str, str] = Field(default_factory=dict)

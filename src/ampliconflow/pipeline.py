@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import multiprocessing
 import platform
+import re
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -317,6 +318,14 @@ def _feature_reads_for(mode, merged, trimmed, original, merge_rate):
     return original
 
 
+_SLUG = re.compile(r"[^a-z0-9]+")
+
+
+def _slug(text: str) -> str:
+    """A filesystem-safe slug for a method-group label (used as a directory name)."""
+    return _SLUG.sub("-", text.lower()).strip("-")[:80] or "group"
+
+
 def _read_source_label(feature_reads) -> str:
     names = {str(path) for path in feature_reads.values()}
     if names and all(name.endswith(".merged.fastq.gz") for name in names):
@@ -468,12 +477,15 @@ def run_pipeline(
             merge_stats_payload.get("merged_rate"),
         )
 
-    feature_run: features.FeatureRun | None = None
-    if engine is not None:
-        feature_run = features.run_feature_stages(
-            reads_by_run,
-            out_dir,
-            engine=engine,
+    cohort = cohort_report(list(verdicts.values()))
+
+    def _feature_stages(
+        engine_name: str, subset: dict[str, Path], target: Path
+    ) -> features.FeatureRun:
+        return features.run_feature_stages(
+            subset,
+            target,
+            engine=engine_name,
             taxonomy_ref=taxonomy_ref,
             mode=table_mode,
             identity=cluster_identity,
@@ -487,14 +499,43 @@ def run_pipeline(
             threads=threads,
         )
 
-    cohort = cohort_report(list(verdicts.values()))
+    # A study that mixes methods gets one feature run per method group, under `groups/`, so
+    # runs that are not comparable never share an ASV. A single-method study is unchanged.
+    feature_run: features.FeatureRun | None = None
+    group_runs: dict[str, features.FeatureRun] = {}
+    group_tables: dict[str, str] = {}
+    if engine is not None:
+        if cohort.mixed:
+            for key, accessions_in_group in cohort.groups.items():
+                subset = {
+                    accession: reads_by_run[accession]
+                    for accession in accessions_in_group
+                    if accession in reads_by_run
+                }
+                if not subset:
+                    continue
+                group_runs[key.label] = _feature_stages(
+                    engine, subset, out_dir / "groups" / _slug(key.label)
+                )
+                recorded = group_runs[key.label].artifacts.get("counts")
+                if recorded:
+                    group_tables[key.label] = recorded
+        else:
+            feature_run = _feature_stages(engine, reads_by_run, out_dir)
     stages = ["discover", "qc"] + (["trim"] if do_trim else [])
     if do_merge and any(len(files.files) >= 2 for files in bundle.run_files):
         stages.append("merge")
     if feature_run is not None:
         stages.extend(feature_run.stages)
         feature_run.read_source = _read_source_label(reads_by_run)
+    for group_run in group_runs.values():
+        group_run.read_source = _read_source_label(reads_by_run)
     notes = list(evidence_lines(cohort)) if cohort.total_runs > 1 else []
+    if group_runs:
+        notes.append(
+            f"{len(group_runs)} method group(s): one feature table each under groups/"
+            " (runs in different groups never share an ASV)"
+        )
     if feature_run is not None:
         notes.append(
             f"feature table: {feature_run.features} features x {feature_run.samples} "
@@ -521,6 +562,7 @@ def run_pipeline(
             "adapter_warn": limits.adapter_warn,
         },
         cohorts=[key.label for key in cohort.groups],
+        group_tables=group_tables,
         notes=notes,
         feature_table=None
         if feature_run is None

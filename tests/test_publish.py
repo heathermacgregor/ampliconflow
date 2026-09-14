@@ -385,3 +385,58 @@ def test_per_sample_paper_values_reach_the_release(tmp_path):
     assert summary["enrichment"]["samples_linked"] == 1
     assert "depth" in summary["enrichment"]["sample_fields"]
     assert "depth" in manifest["enrichment"]["sample_fields"]
+
+
+def test_a_mixed_study_ships_one_table_per_method_group(tmp_path):
+    run_dir = tmp_path / "run"
+    (run_dir / "metadata").mkdir(parents=True)
+    formats.write_table(
+        run_dir / "groups" / "v4" / "counts.parquet",
+        {"feature_id": ["F1"], "sequence": ["ACGT"], "taxonomy": ["d:Bacteria,p:A"], "R1": [10]},
+    )
+    formats.write_table(
+        run_dir / "groups" / "v3v4" / "counts.parquet",
+        {"feature_id": ["F1"], "sequence": ["TTTT"], "taxonomy": ["d:Bacteria,p:B"], "R2": [7]},
+    )
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "study_accession": "PRJTEST",
+                "created_at": "2026-09-12T00:00:00+00:00",
+                "tool_versions": {"ampliconflow": "0.1.0"},
+                "counts": {"R1": 10, "R2": 7},
+                "group_tables": {
+                    "16S V4 [515F, 806R]": "groups/v4/counts.parquet",
+                    "16S V3-V4 [341F, 806R]": "groups/v3v4/counts.parquet",
+                },
+                "verdicts": {
+                    "R1": {"run_accession": "R1", "target_gene": "16S", "subfragment": "V4"},
+                    "R2": {"run_accession": "R2", "target_gene": "16S", "subfragment": "V3-V4"},
+                },
+            }
+        )
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.runs.json",
+        {
+            "R1": {"run_accession": "R1", "sample_accession": "S1", "library_layout": "PAIRED"},
+            "R2": {"run_accession": "R2", "sample_accession": "S2", "library_layout": "PAIRED"},
+        },
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.samples.json",
+        {"S1": {"sample_accession": "S1"}, "S2": {"sample_accession": "S2"}},
+    )
+    out = tmp_path / "release"
+
+    manifest = write_release(run_dir, out, dataset_id="PRJTEST")
+
+    # one table per group, keyed by the group slug, so unlike runs never share a feature
+    names = sorted(path.name for path in (out / "tables").iterdir())
+    assert len(names) == 2
+    assert all(name.startswith("PRJTEST.") for name in names)
+    runs = pq.read_table(out / "runs.parquet").to_pydict()
+    assert "method_group" in runs
+    assert len(set(runs["method_group"])) == 2
+    listed = {entry["path"] for entry in manifest["files"]}
+    assert all(f"tables/{name}" in listed for name in names)

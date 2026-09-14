@@ -18,6 +18,7 @@ import hashlib
 import re
 import shutil
 import statistics
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -80,6 +81,14 @@ def _environment(row: dict[str, Any]) -> str | None:
         if value is not None:
             return value
     return None
+
+
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _slug(text: str) -> str:
+    """A filesystem-safe slug for a method-group label (used in file names)."""
+    return _SLUG_RE.sub("-", text.lower()).strip("-")[:80] or "group"
 
 
 def _counts_path(run_dir: Path, manifest: RunManifest) -> Path:
@@ -318,7 +327,39 @@ def write_release(
     study_accession = run_manifest.study_accession or dataset
     release_title = title or dataset
 
-    feature_table = read_count_table(_counts_path(run_dir, run_manifest))
+    # A mixed-method study produced one table per method group (`group_tables`); there is no
+    # combined table on disk. Read the groups and merge them for the sample and run views,
+    # keeping each count matrix its own table with group-prefixed feature ids.
+    grouped: dict[str, FeatureTable] = {}
+    group_prefix: dict[str, str] = {}
+    for label, recorded in run_manifest.group_tables.items():
+        path = Path(recorded)
+        if not path.is_absolute():
+            path = run_dir / path
+        if path.exists():
+            grouped[label] = read_count_table(path)
+            group_prefix[label] = f"{_slug(label)}:"
+    if grouped:
+        merged_features = []
+        merged_taxonomy: dict[str, str] = {}
+        merged_counts: dict[str, dict[str, int]] = {}
+        for label, table in grouped.items():
+            prefix = group_prefix[label]
+            for feature in table.features:
+                fid = prefix + feature.id
+                merged_features.append(replace(feature, id=fid))
+                if feature.id in table.taxonomy:
+                    merged_taxonomy[fid] = table.taxonomy[feature.id]
+            for sample, counts in table.counts.items():
+                merged_counts[sample] = {prefix + fid: value for fid, value in counts.items()}
+        feature_table = FeatureTable(
+            features=merged_features,
+            samples=sorted(merged_counts),
+            counts=merged_counts,
+            taxonomy=merged_taxonomy,
+        )
+    else:
+        feature_table = read_count_table(_counts_path(run_dir, run_manifest))
     run_rows, sample_rows = _metadata_rows(run_dir, run_manifest.study_accession)
     enrichment = _enrichment(run_dir, run_manifest.study_accession)
     published_point = _published_point(enrichment)
@@ -535,20 +576,48 @@ def write_release(
             rows_index.append(sample_position)
             cols_index.append(position[fid])
             values.append(int(value))
-    _write_parquet(
-        out / "tables" / f"{dataset}.parquet",
-        {"sample_index": rows_index, "feature_index": cols_index, "count": values},
-    )
+    table_paths: list[str] = []
+    if grouped:
+        # One table per method group, over the same sample index as samples.parquet.
+        for label, table in grouped.items():
+            prefix = group_prefix[label]
+            group_rows: list[int] = []
+            group_cols: list[int] = []
+            group_values: list[int] = []
+            for sample_position, sample in enumerate(feature_table.samples):
+                for fid, value in table.counts.get(sample, {}).items():
+                    if not value:
+                        continue
+                    group_rows.append(sample_position)
+                    group_cols.append(position[prefix + fid])
+                    group_values.append(int(value))
+            relative = f"tables/{dataset}.{_slug(label)}.parquet"
+            _write_parquet(
+                out / relative,
+                {"sample_index": group_rows, "feature_index": group_cols, "count": group_values},
+            )
+            table_paths.append(relative)
+    else:
+        _write_parquet(
+            out / "tables" / f"{dataset}.parquet",
+            {"sample_index": rows_index, "feature_index": cols_index, "count": values},
+        )
+        table_paths.append(f"tables/{dataset}.parquet")
 
     # sequences/<study>.fasta.gz: the representative sequences, one feature per record.
-    sequences_path = out / "sequences" / f"{dataset}.fasta.gz"
     sequences_written = any(feature.sequence for feature in feature_table.features)
+    sequence_paths: list[str] = []
     if sequences_written:
-        sequences_path.parent.mkdir(parents=True, exist_ok=True)
-        with gzip.open(sequences_path, "wt", encoding="utf-8") as handle:
-            for feature in feature_table.features:
-                if feature.sequence:
-                    handle.write(f">{feature.id}\n{feature.sequence}\n")
+        (out / "sequences").mkdir(parents=True, exist_ok=True)
+        for label, table in (grouped if grouped else {"": feature_table}).items():
+            name = f"{dataset}.{_slug(label)}.fasta.gz" if label else f"{dataset}.fasta.gz"
+            path = out / "sequences" / name
+            prefix = group_prefix.get(label, "")
+            with gzip.open(path, "wt", encoding="utf-8") as handle:
+                for feature in table.features:
+                    if feature.sequence:
+                        handle.write(f">{prefix}{feature.id}\n{feature.sequence}\n")
+            sequence_paths.append(f"sequences/{name}")
 
     # Chart-ready series, so the first page view needs no table query (webapp-plan).
     ranked = sorted(
@@ -589,13 +658,23 @@ def write_release(
         "top_phylum": _top_taxa(feature_ids, taxonomy, "phylum", totals, top_taxa),
         "top_genus": _top_taxa(feature_ids, taxonomy, "genus", totals, top_taxa),
         "downloads": [
-            {"label": "Count table", "path": f"tables/{dataset}.parquet"},
+            *(
+                [
+                    {"label": f"Count table ({label})", "path": path}
+                    for label, path in zip(grouped, table_paths, strict=False)
+                ]
+                if grouped
+                else [{"label": "Count table", "path": f"tables/{dataset}.parquet"}]
+            ),
             {"label": "Taxonomy", "path": "features.parquet"},
             {"label": "Sample metadata", "path": "samples.parquet"},
             {"label": "Run metadata", "path": "runs.parquet"},
             *(
-                [{"label": "Sequences", "path": f"sequences/{dataset}.fasta.gz"}]
-                if sequences_written
+                [
+                    {"label": f"Sequences ({path.rsplit(chr(46), 2)[-2]})", "path": path}
+                    for path in sequence_paths
+                ]
+                if sequence_paths
                 else []
             ),
             {"label": "Manifest", "path": "manifest.json"},

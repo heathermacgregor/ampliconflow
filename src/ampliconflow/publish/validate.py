@@ -144,13 +144,20 @@ def validate_release(release_dir: str | Path) -> list[str]:
 
     dataset = str(manifest.get("dataset_id", ""))
     table_path = root / "tables" / f"{dataset}.parquet"
-    if not table_path.exists():
+    if table_path.exists():
+        count_tables = [table_path]
+    else:
+        # A mixed-method study ships one table per method group instead of one combined
+        # table, so any `tables/<dataset>.<group>.parquet` satisfies the contract.
+        count_tables = sorted((root / "tables").glob(f"{dataset}.*.parquet"))
+    if not count_tables:
         problems.append(f"tables/{dataset}.parquet is missing")
     else:
-        count_columns = formats.read_table(table_path)
-        for column in COUNT_COLUMNS:
-            if column not in count_columns:
-                problems.append(f"tables/{dataset}.parquet: no {column} column")
+        for candidate in count_tables:
+            count_columns = formats.read_table(candidate)
+            for column in COUNT_COLUMNS:
+                if column not in count_columns:
+                    problems.append(f"tables/{candidate.name}: no {column} column")
 
     if (root / "samples.parquet").exists():
         samples = formats.read_table(root / "samples.parquet")
