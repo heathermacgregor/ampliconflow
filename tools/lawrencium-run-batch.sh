@@ -64,8 +64,11 @@ args=()
 [ -n "${QOS:-}" ] && args+=(--qos "$QOS")
 [ -n "${MEM:-}" ] && args+=(--mem "$MEM")
 [ -n "${TAXONOMY_REF:-}" ] && args+=(--taxonomy-ref "$TAXONOMY_REF")
+# A full-length reference for the identity check goes through the run flags; the taxonomy
+# reference stays independent (detection full-length, assignment subregion).
+[ -n "${IDENTITY_REF:-}" ] && args+=(--run-flags "--identity-ref $IDENTITY_REF")
 emit "${args[@]+"${args[@]}"}"
-echo "partition: ${PARTITION:-<slurm default>}  account: ${ACCOUNT:-<none>}  qos: ${QOS:-<none>}  mem: ${MEM:-<cluster default>}  taxonomy: ${TAXONOMY_REF:-<none>}  time: ${WALLTIME:-24:00:00}"
+echo "partition: ${PARTITION:-<slurm default>}  account: ${ACCOUNT:-<none>}  qos: ${QOS:-<none>}  mem: ${MEM:-<cluster default>}  taxonomy: ${TAXONOMY_REF:-<none>}  identity: ${IDENTITY_REF:-<none>}  time: ${WALLTIME:-24:00:00}"
 
 echo
 echo "review $WORK/batch/submit.sh (partition, time), then submit:"
