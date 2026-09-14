@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import gzip
 import re
+from typing import Any
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -223,3 +224,135 @@ def infer_instrument(path: str | Path, *, max_reads: int = DEFAULT_MAX_READS) ->
         confidence=confidence,
         evidence=tuple(evidence),
     )
+
+
+# -- verification: metadata vs headers vs chemistry -------------------------------
+
+PLATFORM_ALIASES: dict[str, str] = {
+    "illumina": "illumina",
+    "mgi": "mgi",
+    "bgi": "mgi",
+    "dnbseq": "mgi",
+    "oxford-nanopore": "oxford-nanopore",
+    "nanopore": "oxford-nanopore",
+    "ont": "oxford-nanopore",
+    "pacbio": "pacbio",
+    "454": "454",
+    "ls454": "454",
+}
+
+# Instrument families by SBS channel count and read length. Empirical, a hint.
+TWO_CHANNEL = ("nextseq", "novaseq", "miniseq")
+FOUR_CHANNEL = ("miseq", "hiseq", "genome analyzer", "iseq")
+LONG_READ = ("nanopore", "pacbio", "minion", "gridion", "promethion", "sequel", "revio")
+
+
+def _norm_platform(value: str | None) -> str | None:
+    if not value:
+        return None
+    text = value.strip().lower()
+    return PLATFORM_ALIASES.get(text, text)
+
+
+def _family_of_model(model: str | None) -> str | None:
+    if not model:
+        return None
+    text = model.lower()
+    if any(name in text for name in LONG_READ):
+        return "long-read"
+    if any(name in text for name in TWO_CHANNEL):
+        return "two-channel"
+    if any(name in text for name in FOUR_CHANNEL):
+        return "four-channel"
+    return None
+
+
+def _family_of_chemistry(chemistry: str | None) -> str | None:
+    if not chemistry:
+        return None
+    text = chemistry.lower()
+    if "long-read" in text:
+        return "long-read"
+    if "two-channel" in text:
+        return "two-channel"
+    if "fixed-length" in text or "short-read" in text:
+        return "four-channel"
+    return None
+
+
+def verify_instrument(
+    *,
+    header: InstrumentReport,
+    chemistry: str | None = None,
+    platform_metadata: str | None = None,
+    model_metadata: str | None = None,
+) -> dict[str, Any]:
+    """Cross-check archive metadata, header inference and the chemistry fingerprint.
+
+    Archive metadata is the reliable source; the header and the chemistry are corroboration.
+    A platform mismatch is a failure, a model or chemistry mismatch is a warning, and a check
+    with nothing to compare is `skipped` (an SRA-rewritten header carries no instrument id, so
+    that is the common case). Nothing here is a substitute for the archive value.
+    """
+    checks: list[dict[str, str]] = []
+
+    def add(name: str, status: str, detail: str) -> None:
+        checks.append({"check": name, "status": status, "detail": detail})
+
+    meta_platform = _norm_platform(platform_metadata)
+    head_platform = _norm_platform(header.platform)
+    if meta_platform and head_platform:
+        if meta_platform == head_platform:
+            add("platform_vs_headers", "pass", f"{head_platform} from both metadata and headers")
+        else:
+            add("platform_vs_headers", "fail", f"metadata {meta_platform} vs headers {head_platform}")
+    else:
+        add(
+            "platform_vs_headers",
+            "skipped",
+            f"metadata={meta_platform or 'none'}, headers={head_platform or 'none'}",
+        )
+
+    model_metadata_clean = (model_metadata or "").strip()
+    hint = header.model_hint
+    if model_metadata_clean and hint:
+        if model_metadata_clean.lower() in hint.lower() or hint.lower() in model_metadata_clean.lower():
+            add("model_vs_header_hint", "pass", f"{model_metadata_clean} matches hint {hint}")
+        else:
+            add(
+                "model_vs_header_hint",
+                "warn",
+                f"metadata {model_metadata_clean} vs header hint {hint} (hint is empirical)",
+            )
+    else:
+        add(
+            "model_vs_header_hint",
+            "skipped",
+            f"metadata={model_metadata_clean or 'none'}, header hint={hint or 'none'}",
+        )
+
+    model_family = _family_of_model(model_metadata_clean or hint)
+    chem_family = _family_of_chemistry(chemistry)
+    if model_family and chem_family:
+        if model_family == chem_family:
+            add("chemistry_vs_model", "pass", f"{chem_family} from both model and reads")
+        else:
+            add(
+                "chemistry_vs_model",
+                "warn",
+                f"model family {model_family} vs reads {chem_family}",
+            )
+    else:
+        add(
+            "chemistry_vs_model",
+            "skipped",
+            f"model family={model_family or 'none'}, chemistry={chem_family or 'none'}",
+        )
+
+    if any(check["status"] == "fail" for check in checks):
+        status = "fail"
+    elif any(check["status"] == "warn" for check in checks):
+        status = "warn"
+    else:
+        status = "pass"
+    return {"status": status, "checks": checks}
