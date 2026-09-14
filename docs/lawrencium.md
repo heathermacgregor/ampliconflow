@@ -9,7 +9,7 @@ files run on Lawrencium, on another cluster, or locally (edit the `#SBATCH` head
 | Item | Where it goes | Note |
 |---|---|---|
 | The code | `~/amplicon/ampliconflow` | `git clone` the repo. Lawrencium login nodes have outbound internet. |
-| A conda env named `ampliconflow` | `<conda prefix>` | Python 3.12, the package installed editable, **and `vsearch`** in the same env. |
+| A conda env named `ampliconflow` | `<conda prefix>` | Python 3.12, the package installed editable **with `[publish]`** (that brings `pyarrow`, needed for the parquet table and `publish`), **and `vsearch`** in the same env. |
 | `vsearch` | in the env | `conda install -c bioconda vsearch` (or `module load` it, and pass `--module`). |
 | A partition | `--partition` | Ask the cluster docs / staff. Omit it and Slurm's default applies. |
 | Compute-node internet | must be tested | The worker **downloads FASTQ from ENA**. If compute nodes have no egress, `--download` fails; test with one small study first. |

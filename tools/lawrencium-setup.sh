@@ -46,13 +46,16 @@ if ! conda env list | awk '{print $1}' | grep -qx "$ENV_NAME"; then
   conda create -y -n "$ENV_NAME" -c conda-forge python=3.12 pip
 fi
 conda activate "$ENV_NAME"
-pip install -e "$WORK/ampliconflow"
+# [publish] brings pyarrow, which the parquet table stage and `ampflow publish` both need;
+# without it a run fails at the table step with "parquet output needs pyarrow".
+pip install -e "${WORK}/ampliconflow[publish]"
 # vsearch into the same env, so the worker finds it without a module load
 conda install -y -c bioconda -c conda-forge vsearch
 
 echo "== 4/4 check =="
 ampflow --version
 vsearch --version | head -1
+python -c "import pyarrow; print('pyarrow', pyarrow.__version__)"
 echo
 CONDA_BASE="$(conda info --base)"
 echo "conda prefix for --activate: $CONDA_BASE"
