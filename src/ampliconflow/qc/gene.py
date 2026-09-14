@@ -72,6 +72,38 @@ def _hits(
     )
 
 
+def _primer_span(first: object, second: object) -> int | None:
+    """The gene-coordinate span between two primer hits, when both positions are known."""
+    a = subfragment.primer_position(getattr(first, "name", ""))
+    b = subfragment.primer_position(getattr(second, "name", ""))
+    if a is None or b is None:
+        return None
+    return max(a[1], b[1]) - min(a[0], b[0])
+
+
+def _best_pair(anchored: list, length: int) -> tuple | None:
+    """The forward and reverse anchored primer that best bound the amplicon.
+
+    A read can match many primer names in one window: the snapshot carries aliases and
+    degenerate relatives, and grouping or inferring from all of them is noise. The amplicon is
+    bounded by one forward end and one reverse end, so take the pair with the fewest total
+    mismatches whose positions span a plausible amplicon (at most 1.5 read lengths), preferring
+    the tightest such span. Returns None when no convincing pair exists.
+    """
+    forwards = [hit for hit in anchored if subfragment.primer_direction([hit.name]) == "forward"]
+    reverses = [hit for hit in anchored if subfragment.primer_direction([hit.name]) == "reverse"]
+    best: tuple[tuple[int, int], tuple] | None = None
+    for first in forwards:
+        for second in reverses:
+            span = _primer_span(first, second)
+            if span is None or span > length * 1.5:
+                continue
+            key = (first.mismatches + second.mismatches, span)
+            if best is None or key < best[0]:
+                best = (key, (first, second))
+    return best[1] if best else None
+
+
 def check_16s(
     sequence: str,
     *,
@@ -119,10 +151,22 @@ def check_16s(
     for hit in anchored:
         if hit.name not in names:
             names.append(hit.name)
+    # The amplicon is bounded by one forward and one reverse primer. A read that matches many
+    # names in one window is matching aliases, so the pair is what the *region* is inferred
+    # from; the full list of anchored names is still what the run reported.
+    pair = _best_pair(anchored, int(length))
+    pair_names = [hit.name for hit in pair] if pair is not None else []
+    if pair_names and len(names) > len(pair_names):
+        evidence.append(
+            f"amplicon ends: {pair_names[0]} + {pair_names[1]}; a further "
+            f"{len(names) - len(pair_names)} primer name(s) matched in one window"
+        )
     sub = None
-    if len(names) >= 2:
+    if len(pair_names) == 2:
+        sub = subfragment.identify_subfragment(pair_names, max_span=int(length * 1.5))
+    if sub is None and len(names) >= 2:
         sub = subfragment.identify_subfragment(names, max_span=int(length * 1.5))
-    elif len(names) == 1:
+    elif sub is None and len(names) == 1:
         # A forward primer alone still bounds the region once the read length is known; a
         # pair would be stronger, so the evidence records the weaker basis.
         sub = subfragment.identify_subfragment(names, allow_single=True, read_length=int(length))
