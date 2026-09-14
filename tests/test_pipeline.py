@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -82,6 +83,9 @@ def test_second_run_reuses_artifacts_unless_forced(tmp_path: Path) -> None:
     pipeline.run_pipeline(source, out, max_reads=200)  # skipped stages, nothing rewritten
     assert report_path.read_bytes() == before
 
+    # The report timestamp has second resolution, so a forced rerun has to land in a
+    # later second for its bytes to differ (the stage is fast now, so wait one out).
+    time.sleep(1.1)
     pipeline.run_pipeline(source, out, max_reads=200, force=True)
     assert report_path.read_bytes() != before  # recomputed, so the timestamp moved
 

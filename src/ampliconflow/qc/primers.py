@@ -521,14 +521,16 @@ def check_fastq(
 ) -> PrimerReport:
     """Scan a FASTQ file (plain or gzipped) and report primer detection rates."""
     chosen = tuple(primer_set) if primer_set is not None else snapshot_primers()
-    if (
+    default_scan = (
         primer_set is None
         and max_mismatches == DEFAULT_MAX_MISMATCHES
         and error_rate == DEFAULT_ERROR_RATE
-    ):
-        index = _default_index()
-    else:
-        index = _compiled_index(_primer_key(chosen), max_mismatches, error_rate)
+    )
+    index = (
+        _default_index()
+        if default_scan
+        else _compiled_index(_primer_key(chosen), max_mismatches, error_rate)
+    )
     directions = {primer.name.upper(): (primer.direction or "unknown") for primer in chosen}
 
     reads = 0
@@ -545,12 +547,14 @@ def check_fastq(
             if contamination:
                 sampled.append(sequence)
             best: dict[str, PrimerHit] = {}
-            for hit in scan_read(
-                sequence,
-                index,
-                window=window,
-                anchor_tolerance=anchor_tolerance,
-            ):
+            # The default set and budget share the memoised scan with the other checkers,
+            # so one read is scored once for the primer check, the 16S check and trimming.
+            hits = (
+                _scan_default(sequence, window, anchor_tolerance, tuple(ENDS))
+                if default_scan
+                else scan_read(sequence, index, window=window, anchor_tolerance=anchor_tolerance)
+            )
+            for hit in hits:
                 current = best.get(hit.name)
                 if current is None or hit.mismatches < current.mismatches:
                     best[hit.name] = hit
