@@ -40,6 +40,8 @@ COUNTS_SUFFIXES = (".parquet", ".csv.gz", ".tsv.gz")
 # How many features the rank-abundance series carries; the curve is drawn from these.
 RANK_ABUNDANCE_CAP = 200
 LOCATION_RE = re.compile(r"([0-9.]+)\s*([NS])\s+([0-9.]+)\s*([EW])")
+# QC-2: the archive states a control in free text, so the test is a narrow word match.
+CONTROL_RE = re.compile(r"\b(blank|negative control|kit ?blank|ntc|no[-_ ]?template)\b", re.I)
 
 
 def _write_parquet(path: Path, columns: dict[str, list[Any]]) -> None:
@@ -73,6 +75,22 @@ def _point(row: dict[str, Any]) -> tuple[float | None, float | None]:
         float(match.group(1)) * (-1 if match.group(2) == "S" else 1),
         float(match.group(3)) * (-1 if match.group(4) == "W" else 1),
     )
+
+
+def _is_control(row: dict[str, Any]) -> bool:
+    """Whether a sample row reads as a negative/blank control.
+
+    The archive carries this in free text (sample title, description, isolation source), so
+    the test is a word match over the row's text values. The pattern stays narrow: labelling
+    a real sample a control would drop data.
+    """
+    for key, value in (row or {}).items():
+        if key.lower().endswith("accession"):
+            continue
+        text = _text(value)
+        if text and CONTROL_RE.search(text):
+            return True
+    return False
 
 
 def _environment(row: dict[str, Any]) -> str | None:
@@ -373,17 +391,35 @@ def write_release(
     sample_of = {run: _text(row.get("sample_accession")) or run for run, row in run_rows.items()}
     samples, per_sample = _aggregate(feature_table, sample_of)
 
+    # QC-2: negative/blank controls are evidence, not data. Detect them, label them in
+    # samples.parquet, exclude their reads from the count table and the totals, and estimate
+    # contamination from what the controls carry (kept in the release as evidence).
+    control_samples = [sample for sample in samples if _is_control(sample_rows.get(sample, {}))]
+    control_set = set(control_samples)
+    control_features: set[str] = set()
+    kept_features: set[str] = set()
+    control_reads = 0
+    for sample, counts in zip(samples, per_sample, strict=True):
+        if sample in control_set:
+            control_reads += sum(counts.values())
+            control_features |= set(counts)
+        else:
+            kept_features |= set(counts)
+
     feature_ids = [feature.id for feature in feature_table.features]
     position = {fid: index for index, fid in enumerate(feature_ids)}
     taxonomy = {fid: split_taxonomy(feature_table.taxonomy.get(fid, "")) for fid in feature_ids}
 
     totals = [0] * len(feature_ids)
     sample_totals: list[int] = []
-    for counts in per_sample:
+    for sample, counts in zip(samples, per_sample, strict=True):
+        if sample in control_set:
+            continue
         sample_totals.append(sum(counts.values()))
         for fid, value in counts.items():
             totals[position[fid]] += int(value)
     reads = sum(sample_totals)
+    kept_samples = [sample for sample in samples if sample not in control_set]
 
     runs = sorted(feature_table.samples)
     verdicts = run_manifest.verdicts
@@ -498,6 +534,7 @@ def write_release(
         "environment_term": [],
         "collection_date": [],
         "source": [],
+        "is_control": [],
     }
     # Columns the paper adds per sample (depth, altitude, its own location string...), unioned
     # over the linked rows so every sample gets the same shape.
@@ -523,6 +560,7 @@ def write_release(
                 geo_source = "publication"
         sample_columns["sample_accession"].append(sample)
         sample_columns["study_accession"].append(study_accession)
+        sample_columns["is_control"].append(sample in control_set)
         sample_columns["source"].append(_text(row.get("source")))
         sample_columns["latitude"].append(lat)
         sample_columns["longitude"].append(lon)
@@ -584,6 +622,8 @@ def write_release(
     cols_index: list[int] = []
     values: list[int] = []
     for sample_position, counts in enumerate(per_sample):
+        if samples[sample_position] in control_set:
+            continue
         for fid, value in counts.items():
             if not value:
                 continue
@@ -599,6 +639,8 @@ def write_release(
             group_cols: list[int] = []
             group_values: list[int] = []
             for sample_position, sample in enumerate(feature_table.samples):
+                if sample_of.get(sample, MATE_SUFFIX.sub("", sample)) in control_set:
+                    continue
                 for fid, value in table.counts.get(sample, {}).items():
                     if not value:
                         continue
@@ -661,7 +703,7 @@ def write_release(
         "sample_reads": [
             {"sample_accession": sample, "reads": total}
             for sample, total in sorted(
-                zip(samples, sample_totals, strict=True), key=lambda kv: (-kv[1], kv[0])
+                zip(kept_samples, sample_totals, strict=True), key=lambda kv: (-kv[1], kv[0])
             )
         ],
         "rank_abundance": [
@@ -722,9 +764,19 @@ def write_release(
     # QC-6: a publication depth floor, separate from the QC floor, with the samples below
     # it named, so a consumer can drop shallow samples by a rule instead of a guess.
     summary["depth_floor"] = publication_min_reads
+    shared_features = len(control_features & kept_features)
+    summary["controls"] = {
+        "samples": control_samples,
+        "reads": control_reads,
+        "features": len(control_features),
+        "shared_features": shared_features,
+        "contamination_estimate": round(control_reads / (control_reads + reads), 4)
+        if (control_reads + reads)
+        else 0.0,
+    }
     summary["excluded_samples"] = [
         {"sample_accession": sample, "reads": total}
-        for sample, total in zip(samples, sample_totals, strict=True)
+        for sample, total in zip(kept_samples, sample_totals, strict=True)
         if total < publication_min_reads
     ]
 

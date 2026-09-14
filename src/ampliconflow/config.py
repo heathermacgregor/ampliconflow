@@ -76,6 +76,10 @@ class Settings(BaseModel):
     # trimming and merging
     do_trim: bool = True
     lead_trim: bool | None = None
+    # Quality-aware trimming (QC-3), opt-in: cut low-quality 3' bases by a Phred floor
+    # and/or an expected-error cap before the feature stages.
+    max_ee: float | None = None
+    min_quality: int | None = None
     do_merge: bool = True
     merge_min_overlap: int = 10
     merge_mismatches: int = 10

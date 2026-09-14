@@ -250,6 +250,8 @@ class _RunJob:
     qc_error_rate: float
     qc_anchor_tolerance: int
     lead_trim: bool | None
+    max_ee: float | None
+    min_quality: int | None
     merge_min_overlap: int
     merge_mismatches: int
     merge_error_rate: float
@@ -273,6 +275,8 @@ def _process_run(job: _RunJob) -> dict[str, Any]:
             allow_leader=job.lead_trim,
             max_reads=job.max_reads,
             write_max_reads=job.table_max_reads,
+            max_ee=job.max_ee,
+            min_quality=job.min_quality,
         )
         trim_validation = trim_module.validate_trimming(
             files.files[0], trimmed_path, max_reads=job.max_reads
@@ -384,6 +388,8 @@ def run_pipeline(
     qc_error_rate: float = 0.10,
     qc_anchor_tolerance: int = 5,
     lead_trim: bool | None = None,
+    max_ee: float | None = None,
+    min_quality: int | None = None,
     merge_min_overlap: int = 10,
     merge_mismatches: int = 10,
     merge_error_rate: float = 0.10,
@@ -436,6 +442,8 @@ def run_pipeline(
             qc_error_rate=qc_error_rate,
             qc_anchor_tolerance=qc_anchor_tolerance,
             lead_trim=lead_trim,
+            max_ee=max_ee,
+            min_quality=min_quality,
             merge_min_overlap=merge_min_overlap,
             merge_mismatches=merge_mismatches,
             merge_error_rate=merge_error_rate,

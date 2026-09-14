@@ -481,3 +481,62 @@ def test_samples_below_the_publication_floor_are_named(tmp_path):
 
     summary = json.loads((out / "summary.json").read_text())
     assert summary["excluded_samples"] == [{"sample_accession": "ERS1", "reads": 15}]
+
+
+def test_a_blank_control_is_labelled_and_excluded(tmp_path):
+    run_dir = tmp_path / "run"
+    (run_dir / "table").mkdir(parents=True)
+    (run_dir / "metadata").mkdir()
+    formats.write_table(
+        run_dir / "table" / "counts.parquet",
+        {
+            "feature_id": FEATURES,
+            "sequence": SEQUENCES,
+            "taxonomy": [TAXONOMY[fid] for fid in FEATURES],
+            "R1": [10, 0, 0],
+            "R2": [2, 1, 0],
+        },
+    )
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "study_accession": "PRJTEST",
+                "created_at": "2026-09-12T00:00:00+00:00",
+                "tool_versions": {"ampliconflow": "0.1.0"},
+                "feature_table": {
+                    "engine": "vsearch",
+                    "artifacts": {"counts": "table/counts.parquet"},
+                },
+            }
+        )
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.runs.json",
+        {
+            "R1": {"run_accession": "R1", "sample_accession": "S1"},
+            "R2": {"run_accession": "R2", "sample_accession": "NEG1"},
+        },
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.samples.json",
+        {
+            "S1": {"sample_accession": "S1"},
+            "NEG1": {"sample_accession": "NEG1", "sample_title": "negative control"},
+        },
+    )
+    out = tmp_path / "release"
+
+    write_release(run_dir, out, dataset_id="PRJTEST")
+
+    samples = pq.read_table(out / "samples.parquet").to_pydict()
+    flags = dict(zip(samples["sample_accession"], samples["is_control"], strict=True))
+    assert flags == {"NEG1": True, "S1": False}
+
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["controls"]["samples"] == ["NEG1"]
+    assert summary["controls"]["reads"] == 3
+    assert summary["controls"]["contamination_estimate"] > 0
+    assert summary["counts"]["reads"] == 10  # the control's reads are excluded
+
+    table = pq.read_table(out / "tables" / "PRJTEST.parquet").to_pydict()
+    assert set(table["sample_index"]) == {1}  # only S1 (index 1) is in the table

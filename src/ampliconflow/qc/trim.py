@@ -32,6 +32,7 @@ from . import reads as read_metrics
 from . import structure
 
 DEFAULT_MIN_LENGTH = 20
+PHRED_OFFSET = 33
 TRIM_REMOVED = "trimmed"
 TRIM_UNCHANGED = "unchanged"
 TRIM_EMPTY = "empty"
@@ -45,6 +46,36 @@ class TrimResult:
     action: str
     removed_5: int
     removed_3: int
+    removed_quality: int = 0
+
+
+def trim_quality_tail(
+    sequence: str,
+    qualities: str,
+    *,
+    max_ee: float | None = None,
+    min_quality: int | None = None,
+) -> tuple[str, str, int]:
+    """Cut low-quality 3' bases: a fixed quality floor and/or an expected-error cap (QC-3).
+
+    `min_quality` removes the trailing run below the Phred floor; `max_ee` then trims until
+    the expected number of errors over what is left (the sum of 10**-Q/10) is within the cap.
+    Returns the kept sequence, its qualities, and the bases removed.
+    """
+    if not qualities or (max_ee is None and min_quality is None):
+        return sequence, qualities, 0
+    scores = [ord(char) - PHRED_OFFSET for char in qualities]
+    end = len(scores)
+    if min_quality is not None:
+        while end > 0 and scores[end - 1] < min_quality:
+            end -= 1
+    if max_ee is not None:
+        errors = sum(10 ** (-q / 10) for q in scores[:end])
+        while end > 0 and errors > max_ee:
+            errors -= 10 ** (-scores[end - 1] / 10)
+            end -= 1
+    removed = len(scores) - end
+    return sequence[:end], qualities[:end], removed
 
 
 def _adapter_offset(sequence: str) -> int:
@@ -85,9 +116,12 @@ def _reverse_primer_offset(sequence: str) -> int:
 def trim_read(
     sequence: str,
     *,
+    qualities: str | None = None,
     layout: structure.Layout | None = None,
     allow_leader: bool = False,
     leader_tolerance: int = primer_qc.DEFAULT_ANCHOR_TOLERANCE,
+    max_ee: float | None = None,
+    min_quality: int | None = None,
 ) -> TrimResult:
     """Trim the elements present on one read, leaving already-clean reads alone.
 
@@ -117,13 +151,22 @@ def trim_read(
             cut_end = reverse_start
 
     trimmed = sequence[cut_start:cut_end]
+    removed_quality = 0
+    if qualities and (max_ee is not None or min_quality is not None):
+        trimmed, _, removed_quality = trim_quality_tail(
+            trimmed,
+            qualities[cut_start:cut_end],
+            max_ee=max_ee,
+            min_quality=min_quality,
+        )
+        cut_end -= removed_quality
     removed_5 = cut_start
     removed_3 = len(sequence) - cut_end
     if not removed_5 and not removed_3:
-        return TrimResult(sequence, TRIM_UNCHANGED, 0, 0)
+        return TrimResult(sequence, TRIM_UNCHANGED, 0, 0, 0)
     if len(trimmed) < DEFAULT_MIN_LENGTH:
-        return TrimResult(trimmed, TRIM_EMPTY, removed_5, removed_3)
-    return TrimResult(trimmed, TRIM_REMOVED, removed_5, removed_3)
+        return TrimResult(trimmed, TRIM_EMPTY, removed_5, removed_3, removed_quality)
+    return TrimResult(trimmed, TRIM_REMOVED, removed_5, removed_3, removed_quality)
 
 
 @dataclass(frozen=True)
@@ -139,6 +182,10 @@ class TrimStats:
     removed_5_total: int
     removed_3_total: int
     leader_trimming: bool
+    quality_trimmed: int = 0
+    removed_quality_total: int = 0
+    max_ee: float | None = None
+    min_quality: int | None = None
 
 
 def trim_file(
@@ -148,6 +195,8 @@ def trim_file(
     allow_leader: bool | None = None,
     max_reads: int | None = None,
     write_max_reads: int | None = None,
+    max_ee: float | None = None,
+    min_quality: int | None = None,
 ) -> TrimStats:
     """Trim reads into a new file, safely and repeatably.
 
@@ -164,6 +213,8 @@ def trim_file(
     counts = {TRIM_REMOVED: 0, TRIM_UNCHANGED: 0, TRIM_EMPTY: 0}
     removed_5_total = 0
     removed_3_total = 0
+    quality_trimmed = 0
+    removed_quality_total = 0
     reads = 0
 
     with dnaio.open(str(source)) as source_handle, dnaio.open(str(destination), mode="w") as out:
@@ -171,10 +222,19 @@ def trim_file(
             if write_max_reads is not None and reads >= write_max_reads:
                 break
             reads += 1
-            result = trim_read(record.sequence, allow_leader=allow_leader)
+            result = trim_read(
+                record.sequence,
+                qualities=record.qualities,
+                allow_leader=allow_leader,
+                max_ee=max_ee,
+                min_quality=min_quality,
+            )
             counts[result.action] += 1
             removed_5_total += result.removed_5
             removed_3_total += result.removed_3
+            if result.removed_quality:
+                quality_trimmed += 1
+                removed_quality_total += result.removed_quality
             out.write(
                 dnaio.SequenceRecord(
                     record.name,
@@ -193,6 +253,10 @@ def trim_file(
         removed_5_total=removed_5_total,
         removed_3_total=removed_3_total,
         leader_trimming=bool(allow_leader),
+        quality_trimmed=quality_trimmed,
+        removed_quality_total=removed_quality_total,
+        max_ee=max_ee,
+        min_quality=min_quality,
     )
 
 

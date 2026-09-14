@@ -244,6 +244,18 @@ def find(
     default=None,
     help="Trim barcode and spacer leaders (default: only when the file looks barcoded)",
 )
+@click.option(
+    "--max-ee",
+    type=float,
+    default=None,
+    help="Quality-trim: cap the expected errors per read (opt-in)",
+)
+@click.option(
+    "--min-quality",
+    type=int,
+    default=None,
+    help="Quality-trim: cut a 3' base below this Phred score (opt-in)",
+)
 @click.option("--force", is_flag=True, default=False, help="Re-run stages whose artifacts exist")
 @click.option(
     "--method",
@@ -338,6 +350,8 @@ def run(
     trim,
     merge_mates,
     lead_trim,
+    max_ee,
+    min_quality,
     force,
     s16_method,
     window,
@@ -416,6 +430,8 @@ def run(
             "merge_min_overlap": eff("min_overlap", min_overlap, base.merge_min_overlap),
             "merge_mismatches": eff("merge_mismatches", merge_mismatches, base.merge_mismatches),
             "merge_error_rate": eff("merge_error_rate", merge_error_rate, base.merge_error_rate),
+            "max_ee": eff("max_ee", max_ee, base.max_ee),
+            "min_quality": eff("min_quality", min_quality, base.min_quality),
             "engine": eff("engine", engine, base.engine),
             "taxonomy_ref": eff("taxonomy_ref", taxonomy_ref, base.taxonomy_ref),
             "table_mode": eff("table_mode", table_mode, base.table_mode),
@@ -572,6 +588,8 @@ def run(
             qc_error_rate=settings.qc_error_rate,
             qc_anchor_tolerance=settings.qc_anchor_tolerance,
             lead_trim=settings.lead_trim,
+            max_ee=settings.max_ee,
+            min_quality=settings.min_quality,
             merge_min_overlap=settings.merge_min_overlap,
             merge_mismatches=settings.merge_mismatches,
             merge_error_rate=settings.merge_error_rate,
