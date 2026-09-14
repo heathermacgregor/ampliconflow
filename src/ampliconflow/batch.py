@@ -21,8 +21,24 @@ ACC=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$STUDIES")
 if [ -z "$ACC" ]; then echo "no study for task $SLURM_ARRAY_TASK_ID"; exit 0; fi
 RUNDIR={runs_root}/"$ACC"
 LOCK={locks}/"$ACC"
-if ! mkdir "$LOCK" 2>/dev/null; then echo "$ACC is already running; skip"; exit 0; fi
-trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+if mkdir "$LOCK" 2>/dev/null; then
+  echo "${{SLURM_JOB_ID:-$$}}" > "$LOCK/owner"
+else
+  # A lock whose job is no longer in the queue is stale (a cancelled or killed task), so
+  # take it over rather than skipping forever. A live owner still wins.
+  OWNER=$(cat "$LOCK/owner" 2>/dev/null || true)
+  ALIVE=$(squeue -h -j "$OWNER" -o "%T" 2>/dev/null | head -1 || true)
+  if [ -n "$OWNER" ] && [ -z "$ALIVE" ]; then
+    echo "$ACC: stale lock from job $OWNER; taking it"
+    rm -rf "$LOCK"
+    mkdir "$LOCK" 2>/dev/null || {{ echo "$ACC: lock race; skip"; exit 0; }}
+    echo "${{SLURM_JOB_ID:-$$}}" > "$LOCK/owner"
+  else
+    echo "$ACC is already running (job ${{OWNER:-unknown}}); skip"
+    exit 0
+  fi
+fi
+trap 'rm -rf "$LOCK" 2>/dev/null || true' EXIT
 if ls {releases_root}/"$ACC"-*/manifest.json >/dev/null 2>&1; then
   echo "$ACC already released; skip"; exit 0
 fi
