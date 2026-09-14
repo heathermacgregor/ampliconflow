@@ -16,6 +16,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import re
+import shutil
 import statistics
 from datetime import date
 from pathlib import Path
@@ -342,6 +343,11 @@ def write_release(
 
     runs = sorted(feature_table.samples)
     verdicts = run_manifest.verdicts
+    qc_reports: dict[str, dict[str, Any]] = {}
+    qc_dir = run_dir / "qc"
+    if qc_dir.is_dir():
+        for report_path in sorted(qc_dir.glob("*.json")):
+            qc_reports[report_path.stem] = formats.read_json(report_path)
 
     def run_field(run: str, field: str) -> str | None:
         return _text(run_rows.get(run, {}).get(field))
@@ -380,10 +386,16 @@ def write_release(
         "region": [],
         "primers": [],
         "source": [],
+        "identity": [],
+        "identity_method": [],
+        "primer_state": [],
+        "qc_passed": [],
     }
     for run in runs:
         row = run_rows.get(run, {})
         verdict = verdicts.get(run)
+        report = qc_reports.get(run, {})
+        identity = report.get("identity") or {}
         run_columns["run_accession"].append(run)
         run_columns["source"].append(_text(row.get("source")))
         run_columns["sample_accession"].append(sample_of.get(run, MATE_SUFFIX.sub("", run)))
@@ -398,6 +410,10 @@ def write_release(
         )
         from_verdict = list(verdict.primers) if verdict and verdict.primers else []
         run_columns["primers"].append(from_verdict or list(published_primers))
+        run_columns["identity"].append(_text(identity.get("call")))
+        run_columns["identity_method"].append(_text(identity.get("method")))
+        run_columns["primer_state"].append(_text(report.get("primer_state")))
+        run_columns["qc_passed"].append((report.get("gate") or {}).get("passed"))
     _write_parquet(out / "runs.parquet", run_columns)
 
     # samples.parquet: one row per sample. Coordinates come from the ingest table only.
@@ -442,6 +458,17 @@ def write_release(
         for name in extra_names:
             extra_values[name].append(paper_columns[sample].get(name))
     _write_parquet(out / "samples.parquet", {**sample_columns, **extra_values})
+
+    # Keep the evidence with the release: the raw ingest tables and the per-run QC reports.
+    # Copied before the file list is built, so the manifest lists and hashes them, and a
+    # consumer can go sample -> run -> every measured statistic without the run directory.
+    for name in ("metadata", "qc"):
+        source_dir = run_dir / name
+        if source_dir.is_dir():
+            target_dir = out / name
+            target_dir.mkdir(parents=True, exist_ok=True)
+            for item in sorted(source_dir.glob("*.json")):
+                shutil.copy2(item, target_dir / item.name)
 
     _write_parquet(
         out / "studies.parquet",

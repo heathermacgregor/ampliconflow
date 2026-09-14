@@ -32,7 +32,8 @@ export TMPDIR="${{SLURM_TMPDIR:-${{TMPDIR:-/tmp}}}}"
 echo "$ACC: publish"
 RELEASE={releases_root}/"$ACC"-$(date +%Y%m%d)
 {ampflow} publish "$RUNDIR" --out "$RELEASE" {publish_flags}
-rm -rf "$RUNDIR"
+# Keep the evidence (qc reports, ingest tables, manifest); drop only the bulk reads/tables.
+rm -rf "$RUNDIR"/reads "$RUNDIR"/trimmed "$RUNDIR"/merged "$RUNDIR"/table
 echo "$ACC: done"
 """
 

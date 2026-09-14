@@ -47,6 +47,10 @@ TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "read_count",
         "target_gene",
         "region",
+        "identity",
+        "identity_method",
+        "primer_state",
+        "qc_passed",
     ),
     "features.parquet": ("feature_id", "sequence_hash", "target_gene", "region"),
 }
