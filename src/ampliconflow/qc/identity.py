@@ -12,13 +12,15 @@ Methods, with the accuracy and cost tradeoff made explicit:
   Milliseconds, offline, no reference file. Weaker than alignment, far stronger than
   chance, because an exact (or one-mismatch) 16 to 20 nt conserved sequence occurring
   at random is vanishingly unlikely. This is the default for trimmed libraries.
-- `alignment`: the accuracy tier, deliberately not implemented here. It would run
-  vsearch against a 16S reference (UDB): seconds to minutes per file, plus a reference
-  that has to exist on disk and be versioned. Selecting it raises a clear error rather
-  than pretending.
+- `alignment`: the accuracy tier. A vsearch `--usearch_global` of the reads against a
+  reference UDB (`--identity-ref`), scored by the share of reads that align at or above a
+  minimum identity. Seconds to minutes per file, and it needs a reference on disk.
+  Position-agnostic, so a **full-length** 16S reference detects a read anywhere in the
+  gene, which is why it is the right reference for this check.
 
-`auto` (the default) uses primer evidence when primers are anchored and the signature
-otherwise, so the caller gets the best available signal without having to choose.
+`auto` (the default) uses primer evidence when the anchored primer rate meets the
+threshold, then an alignment when a reference was given, then the signature, so the caller
+gets the best available signal without having to choose.
 """
 
 from __future__ import annotations
