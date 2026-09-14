@@ -87,3 +87,31 @@ def test_run_feature_stages_dada2_wiring(tmp_path) -> None:
     assert run.samples == 1
     assert run.reads_mapped == 8
     assert (out / "table" / "counts.parquet").exists()
+
+
+def test_direct_runtime_skips_the_container(monkeypatch) -> None:
+    monkeypatch.setenv("AMPFLOW_DADA2_RSCRIPT", "/envs/dada2/bin/Rscript")
+    backend = Dada2(threads=4)
+    argv = backend.denoise_argv("/d/samples.tsv", "/d")
+    assert argv[0] == "/envs/dada2/bin/Rscript"
+    assert "podman" not in argv and "run" not in argv
+    assert argv[1] == "-e" and SCRIPT in argv
+    assert backend.version_argv() == [
+        "/envs/dada2/bin/Rscript",
+        "-e",
+        "cat(as.character(packageVersion('dada2')))",
+    ]
+    assert backend.digest() is None
+
+
+def test_require_accepts_an_existing_rscript(monkeypatch, tmp_path) -> None:
+    fake = tmp_path / "Rscript"
+    fake.write_text("#!/bin/sh\n")
+    monkeypatch.setenv("AMPFLOW_DADA2_RSCRIPT", str(fake))
+    Dada2.require(finder=lambda name: None)  # a direct Rscript means no runtime needed
+
+
+def test_require_needs_runtime_or_rscript(monkeypatch) -> None:
+    monkeypatch.delenv("AMPFLOW_DADA2_RSCRIPT", raising=False)
+    with pytest.raises(EngineNotAvailable):
+        Dada2.require(finder=lambda name: None)

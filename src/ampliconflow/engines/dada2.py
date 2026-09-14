@@ -17,6 +17,7 @@ Paired denoising (`mergePairs`) is a later option if the read source is unmerged
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
@@ -25,6 +26,11 @@ from ..errors import EngineError, EngineNotAvailable
 from . import Runner, _parse_version, subprocess_runner, which
 
 DEFAULT_IMAGE = "ampliconflow-dada2:latest"
+# When set, call this Rscript directly instead of a container runtime. The cluster
+# norm: rootless podman on thar has no usable subuid/subgid range, so an env with
+# dada2 installed (mamba create -n dada2 -c conda-forge -c bioconda bioconductor-dada2)
+# is the practical engine. Config-over-env, like the rest of the pipeline.
+RSCRIPT_ENV = "AMPFLOW_DADA2_RSCRIPT"
 
 # Run inside the image. Args: the sample manifest (name<TAB>reads path), the out dir,
 # the thread count. Writes `asvs.fa` and `seqtab.tsv` (features x samples) to the out dir.
@@ -57,31 +63,37 @@ class Dada2:
 
     image: str = DEFAULT_IMAGE
     runtime: str = "podman"
+    rscript: str | None = None
     runner: Runner | None = None
     threads: int = 2
 
+    def _rscript(self) -> str | None:
+        """The direct Rscript path, from the field or the env, or None for a container."""
+        return self.rscript or os.environ.get(RSCRIPT_ENV) or None
+
     @staticmethod
     def require(*, finder=which) -> None:
-        """Raise unless a container runtime exists; the image is checked at run time."""
+        """Raise unless an engine is reachable: a direct Rscript, or a container runtime."""
+        rscript = os.environ.get(RSCRIPT_ENV)
+        if rscript:
+            if not Path(rscript).exists() and finder(rscript) is None:
+                raise EngineNotAvailable(f"dada2 Rscript not found at {rscript}")
+            return
         if finder("podman") is None and finder("docker") is None:
             raise EngineNotAvailable(
-                "dada2 needs a container runtime (podman or docker); build the "
-                "ampliconflow-dada2 image, or run with --engine vsearch"
+                "dada2 needs a container runtime (podman or docker), or "
+                f"{RSCRIPT_ENV} pointing at an Rscript with dada2 installed; "
+                "or run with --engine vsearch"
             )
 
     # -- command builders: pure, so tests assert the argv ------------------------
 
     def version_argv(self) -> list[str]:
-        return [
-            self.runtime,
-            "run",
-            "--rm",
-            "--entrypoint",
-            "Rscript",
-            self.image,
-            "-e",
-            "cat(as.character(packageVersion('dada2')))",
-        ]
+        probe = "cat(as.character(packageVersion('dada2')))"
+        rscript = self._rscript()
+        if rscript:
+            return [rscript, "-e", probe]
+        return [self.runtime, "run", "--rm", "--entrypoint", "Rscript", self.image, "-e", probe]
 
     def digest_argv(self) -> list[str]:
         return [
@@ -95,6 +107,10 @@ class Dada2:
 
     def denoise_argv(self, manifest: str | PathLike[str], out_dir: str | PathLike[str]) -> list[str]:
         out = str(out_dir)
+        tail = ["-e", SCRIPT, "--args", str(manifest), out, str(self.threads)]
+        rscript = self._rscript()
+        if rscript:
+            return [rscript, *tail]
         return [
             self.runtime,
             "run",
@@ -106,12 +122,7 @@ class Dada2:
             "--entrypoint",
             "Rscript",
             self.image,
-            "-e",
-            SCRIPT,
-            "--args",
-            str(manifest),
-            out,
-            str(self.threads),
+            *tail,
         ]
 
     # -- run wrappers ------------------------------------------------------------
@@ -125,6 +136,8 @@ class Dada2:
         return _parse_version("dada2", text, "") if text else None
 
     def digest(self) -> str | None:
+        if self._rscript():
+            return None
         return self._capture(self.digest_argv())
 
     def denoise(self, manifest: str | PathLike[str], out_dir: str | PathLike[str]) -> None:

@@ -64,6 +64,13 @@ The counts step for dada2 is the sequence table itself, transposed to the contra
 - No image and no runtime = `EngineNotAvailable` with an actionable message (build the
   image, or use `--engine vsearch`).
 
+**Fallback (2026-09-14, as implemented):** rootless podman on thar cannot unpack images
+(no usable subuid/subgid for macgregor; `pivot_root` and `lchown` failures), so the backend
+also runs a **direct Rscript** with dada2 when `AMPFLOW_DADA2_RSCRIPT` is set, pointing at a
+conda env built with `mamba create -n dada2 -c conda-forge -c bioconda bioconductor-dada2`.
+No image and no digest then; `tool_versions` records the env's dada2 version instead. The
+container path stays for hosts whose rootless container storage works.
+
 ## Provenance
 
 `processing.engine = "dada2"`, `engine_version = <dada2 version>`,
