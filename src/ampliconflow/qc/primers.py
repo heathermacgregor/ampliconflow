@@ -105,6 +105,16 @@ def mismatch_budget(length: int, max_mismatches: int, error_rate: float) -> int:
     return max(0, min(max_mismatches, int(length * error_rate)))
 
 
+# A/C/G/T as one bit each, so a match at a position is a bitwise AND rather than a set
+# membership test. The primer matcher is the hot loop of the whole QC stage (PERF-1), so
+# the per-base work is reduced to integer arithmetic over precomputed masks.
+_BASE_BITS = {"A": 1, "C": 2, "G": 4, "T": 8, "U": 8}
+
+
+def _mask(bases: frozenset[str]) -> int:
+    return sum(_BASE_BITS.get(base, 0) for base in bases)
+
+
 def _allowed(sequence: str) -> tuple[frozenset[str], ...]:
     return tuple(frozenset(IUPAC_ALLOWED.get(base, "ACGT")) for base in sequence.upper())
 
@@ -167,6 +177,7 @@ class _Pattern:
     variants: tuple[str, ...]
     orientation: str  # "forward" or "reverse"
     allowed: tuple[frozenset[str], ...]
+    masks: tuple[int, ...]  # per-position base mask, for the bitwise score
     anchors: tuple[tuple[str, int], ...]  # (anchor, offset inside the primer)
     budget: int
     ordered: bool = False  # fallback anchors: score candidates in ascending offset
@@ -204,6 +215,7 @@ def _patterns(
                     variants=variants,
                     orientation=orientation,
                     allowed=allowed,
+                    masks=tuple(_mask(bases) for bases in allowed),
                     anchors=tuple(anchors),
                     budget=budget,
                     ordered=ordered,
@@ -248,24 +260,37 @@ class PatternIndex:
         return found
 
 
-def _score(pattern: _Pattern, text: str, start: int) -> int | None:
+def _text_masks(text: str) -> list[int]:
+    """Per-position bitmask of a read. A base not in A/C/G/T (for example N) is 0, which
+    matches nothing, so it counts as a mismatch, exactly as the set test did."""
+    return [_BASE_BITS.get(char, 0) for char in text]
+
+
+def _score(pattern: _Pattern, masks: Sequence[int], start: int) -> int | None:
     """Mismatch count for an alignment at `start`, or None if over budget."""
     mismatches = 0
-    end = start + len(pattern.allowed)
-    for allowed, base in zip(pattern.allowed, text[start:end], strict=True):
-        if base not in allowed:
+    for offset, mask in enumerate(pattern.masks):
+        if not (masks[start + offset] & mask):
             mismatches += 1
             if mismatches > pattern.budget:
                 return None
     return mismatches
 
 
-def match(pattern: _Pattern, text: str) -> tuple[int, int] | None:
-    """Best (offset, mismatches) for pattern in text, or None within budget."""
+def match(
+    pattern: _Pattern, text: str, masks: Sequence[int] | None = None
+) -> tuple[int, int] | None:
+    """Best (offset, mismatches) for pattern in text, or None within budget.
+
+    `masks` is the read's base masks; a caller that scores many patterns against one
+    fragment (the scanner) passes it once so it is built once, not once per pattern.
+    """
     length = len(pattern.allowed)
     if length == 0 or len(text) < length:
         return None
     limit = len(text) - length
+    if masks is None:
+        masks = _text_masks(text)
     best: tuple[int, int] | None = None
     tried: set[int] = set()
 
@@ -279,7 +304,7 @@ def match(pattern: _Pattern, text: str) -> tuple[int, int] | None:
                     starts.add(start)
                 position = text.find(anchor, position + 1)
         for start in sorted(starts):
-            score = _score(pattern, text, start)
+            score = _score(pattern, masks, start)
             if score is not None:
                 if score == 0:
                     return (start, 0)
@@ -292,7 +317,7 @@ def match(pattern: _Pattern, text: str) -> tuple[int, int] | None:
                 start = position - offset
                 if 0 <= start <= limit and start not in tried:
                     tried.add(start)
-                    score = _score(pattern, text, start)
+                    score = _score(pattern, masks, start)
                     if score is not None:
                         if score == 0:
                             return (start, 0)
@@ -301,7 +326,7 @@ def match(pattern: _Pattern, text: str) -> tuple[int, int] | None:
                 position = text.find(anchor, position + 1)
     else:
         for start in range(limit + 1):
-            score = _score(pattern, text, start)
+            score = _score(pattern, masks, start)
             if score is not None:
                 if score == 0:
                     return (start, 0)
@@ -377,8 +402,9 @@ def scan_read(
             fragment = text
         if not fragment:
             continue
+        masks = _text_masks(fragment)
         for pattern in index.candidates(fragment):
-            found = match(pattern, fragment)
+            found = match(pattern, fragment, masks)
             if found is not None:
                 offset, mismatches = found
                 length = len(pattern.allowed)
@@ -495,7 +521,14 @@ def check_fastq(
 ) -> PrimerReport:
     """Scan a FASTQ file (plain or gzipped) and report primer detection rates."""
     chosen = tuple(primer_set) if primer_set is not None else snapshot_primers()
-    index = _compiled_index(_primer_key(chosen), max_mismatches, error_rate)
+    if (
+        primer_set is None
+        and max_mismatches == DEFAULT_MAX_MISMATCHES
+        and error_rate == DEFAULT_ERROR_RATE
+    ):
+        index = _default_index()
+    else:
+        index = _compiled_index(_primer_key(chosen), max_mismatches, error_rate)
     directions = {primer.name.upper(): (primer.direction or "unknown") for primer in chosen}
 
     reads = 0
@@ -582,6 +615,32 @@ def find_motifs(
     return labels
 
 
+@lru_cache(maxsize=1)
+def _default_index() -> PatternIndex:
+    """The compiled index for the packaged snapshot, built once (the default set)."""
+    return _compiled_index(
+        _primer_key(snapshot_primers()), DEFAULT_MAX_MISMATCHES, DEFAULT_ERROR_RATE
+    )
+
+
+@lru_cache(maxsize=16384)
+def _scan_default(
+    sequence: str, window: int, anchor_tolerance: int, ends: tuple[str, ...]
+) -> tuple[PrimerHit, ...]:
+    """Memoised scan with the default snapshot and default budget.
+
+    A single read is scanned several times per run: the primer check, the 16S check, the
+    structure and orientation checks, and trimming each look at the same sequence. The
+    scan is pure in (sequence, window, tolerance, ends) for a fixed primer set, so the
+    result is cached and the per-read cost is paid once.
+    """
+    return tuple(
+        scan_read(
+            sequence, _default_index(), window=window, anchor_tolerance=anchor_tolerance, ends=ends
+        )
+    )
+
+
 def scan_sequence(
     sequence: str,
     *,
@@ -592,7 +651,17 @@ def scan_sequence(
     anchor_tolerance: int = DEFAULT_ANCHOR_TOLERANCE,
     ends: Sequence[str] = ENDS,
 ) -> list[PrimerHit]:
-    """Scan one sequence with a primer set, building the index internally."""
+    """Scan one sequence with a primer set, building the index internally.
+
+    The default set and budget (the common case) go through a memoised path, because the
+    same read is scanned by several stages; a custom set or budget scans directly.
+    """
+    if (
+        primer_set is None
+        and max_mismatches == DEFAULT_MAX_MISMATCHES
+        and error_rate == DEFAULT_ERROR_RATE
+    ):
+        return list(_scan_default(sequence, window, anchor_tolerance, tuple(ends)))
     chosen = tuple(primer_set) if primer_set is not None else snapshot_primers()
     index = _compiled_index(_primer_key(chosen), max_mismatches, error_rate)
     return scan_read(sequence, index, window=window, anchor_tolerance=anchor_tolerance, ends=ends)
