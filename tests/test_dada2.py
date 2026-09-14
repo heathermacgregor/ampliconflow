@@ -1,0 +1,89 @@
+"""Tests for the DADA2 backend (no image, no runtime needed)."""
+
+from __future__ import annotations
+
+import pytest
+
+from ampliconflow.engines.dada2 import SCRIPT, Dada2
+from ampliconflow.errors import EngineNotAvailable
+
+
+def test_denoise_argv_mounts_the_out_dir() -> None:
+    backend = Dada2(image="ampliconflow-dada2:1.30", runtime="podman", threads=8)
+    argv = backend.denoise_argv("/data/run/denoise/samples.tsv", "/data/run/denoise")
+    assert argv[:3] == ["podman", "run", "--rm"]
+    assert "-v" in argv and "/data/run/denoise:/data/run/denoise" in argv
+    assert argv[-3:] == ["/data/run/denoise/samples.tsv", "/data/run/denoise", "8"]
+    assert SCRIPT in argv
+    assert argv[argv.index("--entrypoint") + 1] == "Rscript"
+
+
+def test_version_argv_and_parse() -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        calls.append(argv)
+        return 0, "1.30.0\n", ""
+
+    backend = Dada2(image="ampliconflow-dada2:1.30", runner=runner)
+    assert backend.version() == "1.30.0"
+    assert calls[0][:3] == ["podman", "run", "--rm"]
+    assert calls[0][-1] == "cat(as.character(packageVersion('dada2')))"
+
+
+def test_digest_argv() -> None:
+    backend = Dada2(image="ampliconflow-dada2:1.30")
+    assert backend.digest_argv() == [
+        "podman",
+        "image",
+        "inspect",
+        "--format",
+        "{{.Id}}",
+        "ampliconflow-dada2:1.30",
+    ]
+
+
+def test_require_needs_a_runtime() -> None:
+    with pytest.raises(EngineNotAvailable):
+        Dada2.require(finder=lambda name: None)
+    Dada2.require(finder=lambda name: "/usr/bin/podman")
+
+
+def test_run_feature_stages_dada2_wiring(tmp_path) -> None:
+    """The whole dada2 path with a fake runner that writes what the container would."""
+    from pathlib import Path
+
+    from ampliconflow import features
+
+    reads = tmp_path / "run1.fastq.gz"
+    import gzip
+
+    with gzip.open(reads, "wt") as handle:
+        handle.write("@r1\nACGTACGT\n+\nIIIIIIII\n")
+    out = tmp_path / "out"
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        if argv[-1] == "cat(as.character(packageVersion('dada2')))":
+            return 0, "1.30.0\n", ""
+        if argv[0] in ("podman", "docker") and "run" in argv:
+            out_dir = Path(argv[-2])
+            (out_dir / "asvs.fa").write_text(">ASV_1\nACGT\n>ASV_2\nACGA\n")
+            (out_dir / "seqtab.tsv").write_text("\ts1\nASV_1\t5\nASV_2\t3\n")
+            return 0, "", ""
+        return 0, "", ""
+
+    run = features.run_feature_stages(
+        {"run1": reads},
+        out,
+        engine="dada2",
+        taxonomy_ref=None,
+        table_format="parquet",
+        runner=runner,
+        finder=lambda name: "/usr/bin/podman",
+    )
+    assert run.engine == "dada2"
+    assert run.engine_version == "1.30.0"
+    assert run.features == 2
+    assert run.samples == 1
+    assert run.reads_mapped == 8
+    assert (out / "table" / "counts.parquet").exists()

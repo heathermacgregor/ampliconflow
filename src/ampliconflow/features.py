@@ -20,6 +20,7 @@ from pathlib import Path
 import dnaio
 
 from . import engines, table
+from .engines.dada2 import Dada2
 from .engines.vsearch import Vsearch
 from .errors import EngineError, EngineNotAvailable
 from .refs import taxonomy as taxonomy_refs
@@ -157,6 +158,22 @@ def run_feature_stages(
         )
     out_dir = Path(out)
     reference = str(taxonomy_ref) if taxonomy_ref is not None else None
+    if engine == "dada2":
+        return _run_dada2(
+            samples,
+            out_dir,
+            mode=mode,
+            identity=identity,
+            min_feature_size=min_feature_size,
+            reference=reference,
+            sintax_cutoff=sintax_cutoff,
+            table_format=table_format,
+            keep_intermediates=keep_intermediates,
+            force=force,
+            runner=runner,
+            finder=finder,
+            threads=threads,
+        )
     backend = _backend(engine, runner=runner, finder=finder, threads=threads)
     version = engines.version("vsearch", runner=runner, finder=finder)
     run = FeatureRun(
@@ -247,6 +264,105 @@ def run_feature_stages(
         _cleanup(
             [*fastas.values(), *uniques.values(), *uc_paths, cluster_dir / "pooled.uniques.fa"]
         )
+    _write_state(out_dir, params, run.stages)
+    return run
+
+
+def _run_dada2(
+    samples: Mapping[str, str | Path],
+    out_dir: Path,
+    *,
+    mode: str,
+    identity: float,
+    min_feature_size: int,
+    reference: str | None,
+    sintax_cutoff: float,
+    table_format: str,
+    keep_intermediates: bool,
+    force: bool,
+    runner: engines.Runner | None,
+    finder,
+    threads: int,
+) -> FeatureRun:
+    """The DADA2 ASV path: one container makes the ASVs and the table (docs/dada2-plan.md).
+
+    DADA2 owns denoise -> table, so this path has no per-sample map-back. Taxonomy
+    reuses the vsearch sintax step over the ASV FASTA. It resumes from the count table
+    like the vsearch path.
+    """
+    Dada2.require(finder=finder)
+    backend = Dada2(runner=runner, threads=threads)
+    denoise_dir = out_dir / DENOISE_DIR
+    cluster_dir = out_dir / CLUSTER_DIR
+    taxonomy_dir = out_dir / TAXONOMY_DIR
+    table_dir = out_dir / TABLE_DIR
+    suffix = TABLE_SUFFIX[table_format]
+    counts_path = table_dir / f"counts{suffix}"
+    taxonomy_path = table_dir / f"taxonomy{suffix}"
+    features_path = cluster_dir / "features.fa"
+    seqtab_path = denoise_dir / "seqtab.tsv"
+    asvs_path = denoise_dir / "asvs.fa"
+
+    run = FeatureRun(
+        engine="dada2",
+        mode=mode,
+        identity=identity,
+        min_feature_size=min_feature_size,
+        engine_version=backend.version(),
+        reference=reference,
+    )
+    params = _params(mode, identity, min_feature_size, reference)
+
+    if not force:
+        state = _resume(out_dir, params, counts_path)
+        if state is not None:
+            feature_table = table.read_count_table(counts_path)
+            run.stages = list(state.get("stages", STAGES))
+            _summarise(run, feature_table, features_path, counts_path, taxonomy_path, reference)
+            return run
+
+    if force or not seqtab_path.exists():
+        denoise_dir.mkdir(parents=True, exist_ok=True)
+        manifest = denoise_dir / "samples.tsv"
+        manifest.write_text(
+            "".join(f"{accession}\t{Path(path)}\n" for accession, path in samples.items()),
+            encoding="utf-8",
+        )
+        backend.denoise(manifest, denoise_dir)
+    run.stages.append("denoise")
+
+    cluster_dir.mkdir(parents=True, exist_ok=True)
+    if force or not features_path.exists():
+        shutil.copyfile(asvs_path, features_path)
+    run.stages.append("cluster")
+    features = table.read_features(features_path)
+
+    taxonomy: dict[str, str] = {}
+    tax_path = taxonomy_dir / "features.tax.tsv"
+    if reference is not None:
+        if force or not tax_path.exists():
+            taxonomy_dir.mkdir(parents=True, exist_ok=True)
+            Vsearch(runner=runner, threads=threads).taxonomy(
+                features_path, Path(reference), tax_path, cutoff=sintax_cutoff
+            )
+        taxonomy = table.parse_sintax(tax_path)
+        run.stages.append("taxonomy")
+
+    per_sample = table.read_dada2_seqtab(seqtab_path)
+    feature_table = table.build_table(features, per_sample, taxonomy)
+    if force or not counts_path.exists():
+        table_dir.mkdir(parents=True, exist_ok=True)
+        if table_format == "parquet":
+            table.write_count_table(counts_path, feature_table)
+            table.write_taxonomy_table(taxonomy_path, feature_table)
+        else:
+            formats.write_delimited(counts_path, table.count_columns(feature_table))
+            formats.write_delimited(taxonomy_path, table.taxonomy_columns(feature_table))
+    run.stages.append("table")
+
+    _summarise(run, feature_table, features_path, counts_path, taxonomy_path, reference)
+    if not keep_intermediates:
+        _cleanup([denoise_dir / "samples.tsv"])
     _write_state(out_dir, params, run.stages)
     return run
 

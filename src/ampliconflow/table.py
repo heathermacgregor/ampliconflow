@@ -216,6 +216,32 @@ def taxonomy_columns(table: FeatureTable) -> dict[str, list]:
     return columns
 
 
+def read_dada2_seqtab(path: str | Path) -> dict[str, dict[str, int]]:
+    """DADA2's `seqtab.tsv` (features x samples) to per-sample feature counts.
+
+    `write.table(..., col.names=NA)` writes a header whose first field is empty, then the
+    sample names, and one row per ASV with its id in the first column.
+    """
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    if not lines:
+        return {}
+    header = lines[0].split("\t")
+    samples = [name for name in header[1:] if name]
+    out: dict[str, dict[str, int]] = {sample: {} for sample in samples}
+    for line in lines[1:]:
+        parts = line.split("\t")
+        if len(parts) < 2 or not parts[0]:
+            continue
+        fid = feature_id(parts[0])
+        for sample, value in zip(samples, parts[1:], strict=False):
+            if value in ("", "NA"):
+                continue
+            count = int(float(value))
+            if count:
+                out[sample][fid] = count
+    return out
+
+
 def write_count_table(path: str | Path, table: FeatureTable) -> Path:
     """Write the count table as parquet+zstd (the canonical store)."""
     return formats.write_table(path, count_columns(table))
