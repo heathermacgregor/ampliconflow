@@ -73,3 +73,18 @@ def test_source_protocol_methods(tmp_path: Path) -> None:
     assert len(source.fetch_runs()) == 2
     with pytest.raises(NotImplementedError):
         source.search(term="anything")
+
+
+def test_a_corrupt_index_does_not_break_every_later_fetch(tmp_path):
+    """Two passes writing the same index interleaved it; the store must recover, not fail."""
+    from ampliconflow.sources.raw import RawStore
+
+    store = RawStore(tmp_path)
+    store.put("X1", "study", {"a": 1}, "http://example/1")
+    index_path = tmp_path / "index.json"
+    good = index_path.read_text()
+    index_path.write_text(good + good)          # what an interleaved pair of writes looks like
+
+    assert store.index().get("X1")             # the first complete object is still read
+    store.put("X2", "study", {"b": 2}, "http://example/2")
+    assert store.index()["X2"][0]["level"] == "study"

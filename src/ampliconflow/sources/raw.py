@@ -13,8 +13,11 @@ original that the metadata layer parses from.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -71,16 +74,45 @@ class RawStore:
         path = self._index_path()
         if not path.exists():
             return {}
-        return json.loads(path.read_text())
+        text = path.read_text()
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            # A write that interleaved with another process, or a truncated one. The first
+            # complete object is still the index we had; failing every later fetch over a
+            # cache index is worse than losing the entries that came after it.
+            try:
+                value, _ = json.JSONDecoder().raw_decode(text)
+            except json.JSONDecodeError:
+                return {}
+            return value if isinstance(value, dict) else {}
+
+    @contextmanager
+    def _lock(self) -> Iterator[None]:
+        """One writer at a time.
+
+        Two passes over the same store (a release sweep and a relink, say) both read-modify-
+        write the index, and an unlocked pair interleaves into a file no reader can parse.
+        Measured: exactly that happened on 2026-09-15 and broke every fetch afterwards.
+        """
+        with open(self.root / ".index.lock", "w") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
 
     def _write_index(self, record: RawRecord) -> None:
-        index = self.index()
-        entries = [
-            entry for entry in index.get(record.accession, []) if entry["level"] != record.level
-        ]
-        entries.append(record.to_index())
-        index[record.accession] = entries
-        self._index_path().write_text(json.dumps(index, indent=2, sort_keys=True))
+        with self._lock():
+            index = self.index()
+            entries = [
+                entry
+                for entry in index.get(record.accession, [])
+                if entry["level"] != record.level
+            ]
+            entries.append(record.to_index())
+            index[record.accession] = entries
+            self._index_path().write_text(json.dumps(index, indent=2, sort_keys=True))
 
     def put(
         self,
