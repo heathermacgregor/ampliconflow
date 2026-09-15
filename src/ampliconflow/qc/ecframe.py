@@ -98,6 +98,21 @@ def load_index(path: str | Path) -> dict[str, dict[str, int | None]]:
         return json.load(handle)
 
 
+def reference_fasta(udb: str | Path) -> Path | None:
+    """The reference fasta beside a vsearch UDB, when it is there (`x.udb` -> `x.fasta`)."""
+    text = str(udb)
+    if not text.endswith(".udb"):
+        return None
+    candidate = Path(text[: -len(".udb")] + ".fasta")
+    return candidate if candidate.exists() else None
+
+
+def ensure_index_for(udb: str | Path) -> dict[str, dict[str, int | None]] | None:
+    """The primer-offset index for a UDB's reference fasta, or None when there is no fasta."""
+    fasta = reference_fasta(udb)
+    return ensure_index(fasta) if fasta is not None else None
+
+
 def ensure_index(
     fasta: str | Path, motifs: Mapping[str, tuple[str, int]] = PRIMER_MOTIFS
 ) -> dict[str, dict[str, int | None]]:

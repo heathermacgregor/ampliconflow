@@ -179,3 +179,19 @@ def test_alignment_is_capped_to_a_sample(tmp_path: Path) -> None:
 
     assert seen["records"] == 10
     assert report.reads_examined == 1                 # the fake runner returned one record
+
+
+def test_alignment_keeps_the_uc_when_asked(tmp_path: Path) -> None:
+    # the region call reads the anchored placements off the same run, so the UC must survive
+    reads = write_fastq(tmp_path / "reads.fastq", [CORE])
+    udb = tmp_path / "ref.udb"
+    udb.write_text("placeholder")
+    kept = tmp_path / "kept.uc"
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        Path(argv[argv.index("--uc") + 1]).write_text("H\t1\t*\t*\t*\t*\t*\t*\tref\n")
+        return 0, "", ""
+
+    identity.alignment_report(reads, udb=udb, runner=runner, keep_uc=kept)
+
+    assert kept.read_text().startswith("H\t")

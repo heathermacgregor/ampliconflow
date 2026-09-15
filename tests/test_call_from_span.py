@@ -92,3 +92,31 @@ def test_a_span_that_covers_no_region_is_unknown_with_its_coordinates():
     call = call_from_span([_read("refA", 381, 500, query_length=120) for _ in range(20)], INDEX)
     assert call.region is None
     assert "covers no V region" in call.note
+
+
+def test_the_pipeline_reads_the_region_off_the_anchored_span(monkeypatch, tmp_path):
+    # the primer call comes back unknown for most runs, so the pipeline has to be able to
+    # take the region from the alignment coordinates instead
+    from pathlib import Path
+
+    from ampliconflow import pipeline
+    from ampliconflow.qc import identity as identity_module
+
+    # a reference that carries 341F at offset 300, its own frame
+    (tmp_path / "ref.fasta").write_text(">r1\n" + "A" * 300 + "CCTACGGGAGGCAGCAG" + "T" * 500 + "\n")
+    udb = tmp_path / "ref.udb"
+    udb.write_text("placeholder")
+    reads = tmp_path / "merged.fastq"
+    reads.write_text("@r\nACGT\n+\nIIII\n")
+
+    def fake_alignment(path, *, udb, min_identity, max_reads, threads, keep_uc=None, **kwargs):
+        # a 465 bp amplicon at reference 300..765, which anchors to E. coli 341..806
+        Path(keep_uc).write_text("H\t1\t465\t99.0\t+\t0\t0\t300I465M\tread1\tr1\n")
+        return None
+
+    monkeypatch.setattr(identity_module, "alignment_report", fake_alignment)
+
+    call = pipeline._region_from_span(reads, udb=udb, min_identity=0.9, max_reads=2000, threads=1)
+
+    assert call.region == "V3-V4"
+    assert call.source == SPAN

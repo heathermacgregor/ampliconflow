@@ -20,6 +20,7 @@ from __future__ import annotations
 import multiprocessing
 import platform
 import re
+import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -30,6 +31,9 @@ import dnaio
 
 from . import __version__, features, metadata
 from .engines import Runner, which
+from .qc import ecframe as ecframe_module
+from .qc import regionid as regionid_module
+from .qc.span import read_uc as read_uc_placements
 from .models import FeatureTable, QcVerdict, RunManifest, TargetGene
 from .qc import (
     check_16s_reads,
@@ -111,6 +115,38 @@ def _tool_versions() -> dict[str, str]:
     }
 
 
+def _region_from_span(
+    reads: Path | None,
+    *,
+    udb: Path | None,
+    min_identity: float,
+    max_reads: int,
+    threads: int,
+):
+    """The region from the anchored E. coli span of the placements, or None.
+
+    Requires the reference fasta beside the UDB, because the index is built from the fasta:
+    the UDB carries the sequences but not the primer offsets that put them in one frame.
+    """
+    if udb is None or reads is None:
+        return None
+    index = ecframe_module.ensure_index_for(udb)
+    if not index:
+        return None
+    with tempfile.TemporaryDirectory() as folder:
+        kept = Path(folder) / "span.uc"
+        identity.alignment_report(
+            reads,
+            udb=udb,
+            min_identity=min_identity,
+            max_reads=max_reads,
+            threads=threads,
+            keep_uc=kept,
+        )
+        placements = read_uc_placements(kept)
+    return regionid_module.call_from_span(placements, index)
+
+
 def _payload(
     files: RunFiles,
     *,
@@ -161,6 +197,17 @@ def _payload(
             max_reads=max_reads,
             threads=threads,
         )
+    # The region, from where the reads sit on the gene. Anchored primers say nothing for most
+    # runs (79% of the pilot came back unknown), and the alignment coordinates do know: once
+    # each hit is put in its reference's own frame, the span names the region. The amplicon is
+    # the merged file when there is one, because a single mate covers only half of it.
+    span_call = _region_from_span(
+        merged_path or trimmed_path or primary,
+        udb=identity_ref,
+        min_identity=identity_min,
+        max_reads=max_reads,
+        threads=threads,
+    )
     call = identity.identity_call(
         primer_report=primer_report,
         signature=signature,
@@ -177,15 +224,23 @@ def _payload(
         gene_report=gene_report,
         fingerprint=fingerprint,
     )
+    # Primer evidence wins when it is there; the anchored span fills the gap and states itself.
+    region = gene_report.subfragment
+    region_confidence = gene_report.subfragment_confidence
+    region_evidence: list[str] = []
+    if not region and span_call is not None and span_call.known:
+        region = span_call.region
+        region_confidence = span_call.confidence
+        region_evidence = [f"region from the anchored span: {span_call.note}"]
     verdict = QcVerdict(
         run_accession=files.accession,
         target_gene=TargetGene.RRNA_16S if call.call == "16S" else None,
         primers=list(gene_report.primers),
-        subfragment=gene_report.subfragment,
-        subfragment_confidence=gene_report.subfragment_confidence,
+        subfragment=region,
+        subfragment_confidence=region_confidence,
         confidence=round(call.rate, 2),
         passed=result.passed,
-        evidence=list(call.evidence),
+        evidence=list(call.evidence) + region_evidence,
     )
     payload: dict[str, Any] = {
         "qc_schema_version": QC_SCHEMA_VERSION,
@@ -199,6 +254,7 @@ def _payload(
         "contamination": primer_report.contamination,
         "identity": asdict(call),
         "alignment": None if alignment is None else asdict(alignment),
+        "region_span": None if span_call is None else span_call.as_dict(),
         "signature": asdict(signature),
         "instrument": asdict(infer_instrument(primary, max_reads=min(max_reads, 500))),
         "fingerprint": asdict(fingerprint),

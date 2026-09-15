@@ -8,8 +8,10 @@ from ampliconflow.qc.ecframe import (
     PRIMER_MOTIFS,
     anchor,
     build_index,
+    ensure_index_for,
     index_path,
     motif_offset,
+    reference_fasta,
 )
 
 MOTIFS = {"341F": ("CCTACGGGNGGCWGCAG", 341), "806R": ("ATTAGAWACCCBNGTAGTCC", 786)}
@@ -67,3 +69,17 @@ def test_the_motif_nearest_an_edge_decides_the_shift():
 def test_the_production_motif_table_is_the_three_measured_anchors():
     assert set(PRIMER_MOTIFS) == {"341F", "515F", "806R"}
     assert PRIMER_MOTIFS["806R"][1] == 786
+
+
+def test_a_udb_maps_to_the_fasta_beside_it(tmp_path):
+    fasta = _fasta(tmp_path, [("refA", "A" * 10 + "CCTACGGGAGGCAGCAG")])
+    udb = tmp_path / "refs.udb"
+    udb.write_text("placeholder")
+    assert reference_fasta(udb) == fasta
+
+
+def test_a_udb_without_a_fasta_has_no_index(tmp_path):
+    udb = tmp_path / "lonely.udb"
+    udb.write_text("placeholder")
+    assert reference_fasta(udb) is None
+    assert ensure_index_for(udb) is None

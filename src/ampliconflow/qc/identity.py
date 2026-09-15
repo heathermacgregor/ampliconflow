@@ -157,6 +157,7 @@ def alignment_report(
     threads: int = 1,
     runner: object | None = None,
     binary: str = "vsearch",
+    keep_uc: str | Path | None = None,
 ) -> AlignmentReport:
     """Align the reads to a reference UDB and measure the hit rate.
 
@@ -206,6 +207,10 @@ def alignment_report(
         code, out, err = run(argv)  # type: ignore[operator]
         if code != 0:
             raise EngineError(f"vsearch alignment failed ({code}): {(err or out).strip()[:200]}")
+        # The UC carries every placement, so a caller that wants them (the region call reads
+        # the anchored span off them) does not have to align a second time.
+        if keep_uc is not None:
+            Path(keep_uc).write_bytes(hits_path.read_bytes())
         hits = misses = 0
         for line in hits_path.read_text().splitlines():
             record = line.split("\t", 1)[0]
