@@ -84,3 +84,12 @@ def test_compare_trims_says_whether_the_trim_helped():
     assert payload["became_consistent"] is True
     assert payload["still_ragged"] is False
     assert payload["query_start_spread"] == [before.start_spread, after.start_spread]
+
+
+def test_the_target_label_and_query_length_are_kept_for_anchoring():
+    # both are needed downstream: the label to look up the reference's own frame, the query
+    # length to drop a hit that covers too little of its read
+    placed = parse_uc(UC)
+    assert placed[0].target == "340077"
+    assert placed[0].query_length == 251
+    assert placed[0].length == 251                      # a full-length hit

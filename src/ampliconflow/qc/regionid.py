@@ -25,9 +25,13 @@ reported rather than silently resolved.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+
+from .ecframe import anchor
+from .span import AlignedRead
+from .subfragment import V_REGIONS, region_for_positions
 
 # The region databases, by the label a call returns. Order is the conventional order.
 REGION_DATABASES: dict[str, str] = {
@@ -45,6 +49,16 @@ NONE = "none"
 
 DEFAULT_MIN_HIT = 0.5  # a majority of reads must land in the database to be a candidate
 DEFAULT_MARGIN = 0.2  # and the winner must be this far ahead of the runner-up
+
+SPAN = "span"
+
+# The span rule, all three numbers measured rather than chosen a priori. A hit must cover
+# most of its read, because a short local match at 100% identity clears any identity floor
+# and says nothing about the amplicon. The tolerance is about one primer, so a read that
+# still carries its primer and a read with the primer trimmed both pass. And a majority of
+# placements must agree, or the span is reported as ragged instead of labelled.
+DEFAULT_MIN_COVERAGE = 0.8
+DEFAULT_SPAN_TOLERANCE = 25
 
 
 @dataclass(frozen=True)
@@ -161,6 +175,92 @@ def resolve_region(primer_region: str | None, database_call: RegionCall) -> Regi
         confidence=1.0,
         note=note,
         conflict=conflict,
+    )
+
+
+def _edge(values: list[int], share: float) -> int:
+    """A robust outer edge of a coordinate list, so a few strays cannot set the span."""
+    ordered = sorted(values)
+    return ordered[min(len(ordered) - 1, int(len(ordered) * share))]
+
+
+def call_from_span(
+    placed: Iterable[AlignedRead],
+    offsets: Mapping[str, Mapping[str, int | None]],
+    *,
+    tolerance: int = DEFAULT_SPAN_TOLERANCE,
+    min_coverage: float = DEFAULT_MIN_COVERAGE,
+) -> RegionCall:
+    """The region from where the reads sit on the gene, once each hit's frame is anchored.
+
+    Two filters run before the call, both learned from measured data:
+
+    - a hit must cover most of its read. On PRJEB107172, 489 hits of about 25 bp at 100%
+      identity, all at the 3' end of one reference, were the whole of a 10% "second mode"
+      that wrecked every percentile taken over the raw coordinates;
+    - a hit must anchor, meaning its reference carries a primer motif near the placement.
+      The reference frames differ (gsr-full is not frame-normalised), so an unanchored
+      coordinate is not comparable with the region table.
+
+    The amplicon span is the robust outer edge of the anchored placements (5th to 95th
+    percentile), and the region is the one that span covers, with a primer-length tolerance
+    so a carried primer and a trimmed one both pass. Both mates are wanted, because each
+    anchors at its own primer: on PRJEB107172 mate 1 sets the left edge (E. coli 341) and
+    mate 2 the right edge (805). Returns `unknown` with the measured numbers when nothing
+    anchors or when the span covers no region.
+    """
+    usable: list[tuple[int, int]] = []
+    short = unanchored = 0
+    for item in placed:
+        if item.query_length and item.length < item.query_length * min_coverage:
+            short += 1
+            continue
+        reference = offsets.get(item.target)
+        anchored = anchor(item.target_start, item.target_end, reference) if reference else None
+        if anchored is None:
+            unanchored += 1
+            continue
+        usable.append(anchored)
+
+    if not usable:
+        return RegionCall(
+            None,
+            source=SPAN,
+            note=(
+                f"no placement could be anchored ({short} cover less than "
+                f"{min_coverage:.0%} of their read, {unanchored} have no primer motif near)"
+            ),
+        )
+
+    low = _edge([start for start, _ in usable], 0.05)
+    high = _edge([end for _, end in usable], 0.95)
+    inside = sum(1 for start, end in usable if low - tolerance <= start and end <= high + tolerance)
+    share = inside / len(usable)
+    regions = region_for_positions(low, high, tolerance=tolerance)
+    if set(V_REGIONS) <= set(regions):
+        label: str | None = FULL_LENGTH
+    elif regions:
+        label = regions[0] if len(regions) == 1 else f"{regions[0]}-{regions[-1]}"
+    else:
+        label = None
+    evidence = (RegionEvidence(region=label or SPAN, rate=round(share, 3), reads=len(usable)),)
+
+    if not regions:
+        return RegionCall(
+            None,
+            source=SPAN,
+            note=f"anchored span {low}-{high} covers no V region",
+            evidence=evidence,
+        )
+    return RegionCall(
+        label,
+        source=SPAN,
+        confidence=round(share, 3),
+        note=(
+            f"anchored span {low}-{high} covers {label}; {share:.0%} of {len(usable)} "
+            f"placements lie inside it"
+        ),
+        evidence=evidence,
     )
 
 

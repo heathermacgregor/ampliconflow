@@ -38,6 +38,8 @@ class AlignedRead:
     query_end: int
     target_start: int
     target_end: int
+    target: str = ""
+    query_length: int = 0
 
 
 @dataclass(frozen=True)
@@ -114,17 +116,20 @@ def _cigar_coordinates(cigar: str) -> tuple[int, int, int, int] | None:
 def parse_uc(text: str) -> list[AlignedRead]:
     """The `H` records of a vsearch UC file: hits with their identity and coordinates.
 
-    vsearch columns for a hit: type, target label, query length, %id, strand, two unused
+    vsearch columns for a hit: type, target index, query length, %id, strand, two unused
     fields, the CIGAR string, the query label and the target label. `N` (no hit) and the
-    other record types carry no coordinates and are skipped.
+    other record types carry no coordinates and are skipped. The target label and the query
+    length are kept because anchoring a hit into the E. coli frame needs the reference
+    (`ecframe.anchor`) and the coverage filter needs the read length.
     """
     placed: list[AlignedRead] = []
     for line in text.splitlines():
         fields = line.split("\t")
-        if len(fields) < 9 or fields[0] != "H":
+        if len(fields) < 10 or fields[0] != "H":
             continue
         try:
             identity = float(fields[3])
+            query_length = int(fields[2])
         except ValueError:
             continue
         coords = _cigar_coordinates(fields[7])
@@ -140,6 +145,8 @@ def parse_uc(text: str) -> list[AlignedRead]:
                 query_end=query_end,
                 target_start=target_start,
                 target_end=target_end,
+                target=fields[9],
+                query_length=query_length,
             )
         )
     return placed
@@ -166,7 +173,13 @@ def span_report(
     tolerance: int = FLOOR,
     min_share: float = MIN_SHARE,
 ) -> SpanReport:
-    """Summarize placements: the median span, how tight it is, and the regions it covers."""
+    """Summarize placements: the median span, how tight it is, and the regions it covers.
+
+    The coordinates here are the reference's own, which are not comparable between
+    references: gsr-full is not frame-normalised, so `regions` is only meaningful for a
+    reference set that shares a frame. For a real region call, anchor the placements with
+    `ecframe.anchor` and use `regionid.call_from_span`.
+    """
     placed = list(aligned)
     total = reads if reads is not None else len(placed)
     if not placed:
