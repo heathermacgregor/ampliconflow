@@ -300,7 +300,7 @@ def check_fastq(
         sub, sub_confidence = subfragment.identify_subfragment_scored(
             names,
             max_span=int(mean_length * 1.5),
-            observed_length=observed_length or int(round(mean_length)),
+            observed_length=observed_length,
         )
     if sub is None and len(names) == 1:
         sub, sub_confidence = subfragment.identify_subfragment_scored(
