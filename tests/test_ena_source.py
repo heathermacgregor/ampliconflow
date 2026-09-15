@@ -254,15 +254,17 @@ def test_the_ena_location_string_becomes_decimal_coordinates():
     assert location_to_lat_lon(None) == (None, None)
 
 
-def test_the_raw_store_defaults_to_the_state_root(tmp_path, monkeypatch):
+def test_the_raw_store_defaults_to_the_state_root(monkeypatch, tmp_path):
     """A study's raw payloads belong with the state, not in a shared /tmp that gets wiped."""
-    import tempfile
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
 
     from ampliconflow.sources.ena import ENASource
     from ampliconflow.sources.raw import default_root
 
-    monkeypatch.setenv("AMPLICONFLOW_ROOT", str(tmp_path))
+    monkeypatch.delenv("AMPLICONFLOW_ROOT", raising=False)
+    assert default_root() == home / ".local" / "share" / "ampliconflow" / "raw"
 
-    assert default_root() == tmp_path / "raw"
-    assert not str(default_root()).startswith(tempfile.gettempdir())
-    assert ENASource()._raw_store().root == tmp_path / "raw"
+    monkeypatch.setenv("AMPLICONFLOW_ROOT", str(tmp_path / "state"))
+    assert default_root() == tmp_path / "state" / "raw"
+    assert ENASource()._raw_store().root == tmp_path / "state" / "raw"
