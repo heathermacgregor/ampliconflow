@@ -234,13 +234,14 @@ def _sequences_only_tar_bytes() -> bytes:
 
 def test_a_sequences_only_reference_serves_the_identity_check(tmp_path: Path) -> None:
     """gsr-full publishes no taxonomy, and the identity check never reads one."""
+
     def opener(url: str, dest) -> None:
         Path(dest).write_bytes(_sequences_only_tar_bytes())
 
     taxonomy.fetch("gsr-full", tmp_path, opener=opener, build_udb=False)
     dest = tmp_path / "refs" / "gsr-full.fasta"
     assert dest.is_file()
-    assert dest.read_text() == SEQS          # the sequences, untouched
+    assert dest.read_text() == SEQS  # the sequences, untouched
     assert taxonomy.resolve("gsr-full", tmp_path) == dest
     provenance = json.loads((dest.parent / "gsr-full.fasta.provenance.json").read_text())
     assert provenance["sequences"] == 2 and provenance["source_url"].endswith(".tar.gz")
@@ -248,6 +249,7 @@ def test_a_sequences_only_reference_serves_the_identity_check(tmp_path: Path) ->
 
 def test_a_sequences_only_archive_is_not_accepted_as_a_taxonomy_reference(tmp_path: Path) -> None:
     """A taxonomy stage must not silently run against a reference with no labels."""
+
     def opener(url: str, dest) -> None:
         Path(dest).write_bytes(_sequences_only_tar_bytes())
 

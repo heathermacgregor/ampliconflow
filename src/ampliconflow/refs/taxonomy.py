@@ -361,9 +361,7 @@ def fetch(
             if not archive_seqs:
                 raise ConfigError(f"{name}: the tar reference needs a sequence file")
             if reference.needs == "taxonomy" and not archive_taxa:
-                raise ConfigError(
-                    f"{name}: the tar reference needs both a sequence and a tax file"
-                )
+                raise ConfigError(f"{name}: the tar reference needs both a sequence and a tax file")
             archive = scratch / "reference.tar.gz"
             opener(reference.url, archive)
             extracted: dict[str, Path] = {}
@@ -375,8 +373,10 @@ def fetch(
                 for wanted in wanted_members:
                     # A pattern, because the publisher renames members between releases and
                     # an exact name turns that into a KeyError instead of a clear failure.
-                    member = next((m for name, m in sorted(members.items())
-                                   if fnmatch.fnmatch(name, wanted)), None)
+                    member = next(
+                        (m for name, m in sorted(members.items()) if fnmatch.fnmatch(name, wanted)),
+                        None,
+                    )
                     if member is None:
                         raise ConfigError(
                             f"{reference.url} has no member matching {wanted!r}; "
@@ -389,9 +389,7 @@ def fetch(
                     target.write_bytes(stream.read())
                     extracted[wanted] = target
             if reference.needs == "taxonomy":
-                count = build_sintax_fasta(
-                    extracted[archive_seqs], extracted[archive_taxa], built
-                )
+                count = build_sintax_fasta(extracted[archive_seqs], extracted[archive_taxa], built)
             else:
                 # Identity use: the sequences are the whole product.
                 shutil.copyfile(extracted[archive_seqs], built)

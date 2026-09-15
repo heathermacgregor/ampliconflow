@@ -26,8 +26,7 @@ def _index_with_titles():
         {"sample_accession": f"SAMN{i}", "sample_title": name, "soil_type": "loamy"}
         for i, name in enumerate(TREATMENTS, start=1)
     ]
-    runs = [{"run_accession": f"SRR{i}", "sample_accession": f"SAMN{i}"}
-            for i in range(1, 13)]
+    runs = [{"run_accession": f"SRR{i}", "sample_accession": f"SAMN{i}"} for i in range(1, 13)]
     return SampleIndex.from_tables(samples, runs)
 
 
@@ -42,8 +41,14 @@ def test_the_treatment_column_joins_on_the_archive_attribute():
 
 def test_a_word_every_sample_carries_joins_nothing():
     """`loamy` is in all 12 samples, so matching it is not evidence."""
-    join = next((j for j in reconcile("T", COLUMNS, TABLE, _index_with_titles()).joins
-                 if j.name == "soil_type"), None)
+    join = next(
+        (
+            j
+            for j in reconcile("T", COLUMNS, TABLE, _index_with_titles()).joins
+            if j.name == "soil_type"
+        ),
+        None,
+    )
     assert join is None
 
 
@@ -97,8 +102,9 @@ def test_partial_coverage_is_reported_as_partial():
 
 def test_best_prefers_the_strongest_join_then_the_count_hint():
     index = _index_with_titles()
-    accession_table = _Table("accessions", ["sample_accession"],
-                             [[f"SAMN{i}"] for i in range(1, 13)])
+    accession_table = _Table(
+        "accessions", ["sample_accession"], [[f"SAMN{i}"] for i in range(1, 13)]
+    )
     attribute_table = _Table("treatments", COLUMNS, TABLE)
     ranked = best([attribute_table, accession_table], index)
     assert ranked is not None and ranked.how == ACCESSION and ranked.label == "accessions"

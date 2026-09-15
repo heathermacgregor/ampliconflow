@@ -12,8 +12,9 @@ which column joined, how, and how strongly. It flags candidates; it never claims
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 # Accession shapes worth pulling out of a cell: ENA/SRA/DDBJ sample, run, study, experiment.
 _ACCESSION = re.compile(
@@ -31,9 +32,22 @@ _STRENGTH = {ACCESSION: 1.0, ATTRIBUTE: 0.7, ROW_COUNT: 0.3, NONE: 0.0}
 
 # Attribute names that usually carry a human label for the sample, in the order we prefer.
 LABEL_KEYS = (
-    "sample_title", "title", "description", "sample_description", "isolation_source",
-    "host", "strain", "cultivar", "treatment", "sample_alias", "alias", "sample_name",
-    "library_name", "environment_material", "environmental_medium", "sample_attribute",
+    "sample_title",
+    "title",
+    "description",
+    "sample_description",
+    "isolation_source",
+    "host",
+    "strain",
+    "cultivar",
+    "treatment",
+    "sample_alias",
+    "alias",
+    "sample_name",
+    "library_name",
+    "environment_material",
+    "environmental_medium",
+    "sample_attribute",
 )
 
 
@@ -54,10 +68,10 @@ class SampleIndex:
     """
 
     def __init__(self) -> None:
-        self.by_accession: dict[str, str] = {}   # accession (any level) -> sample
+        self.by_accession: dict[str, str] = {}  # accession (any level) -> sample
         self.by_phrase: dict[str, set[str]] = {}  # normalized attribute value -> samples
-        self.by_token: dict[str, set[str]] = {}   # one word of an attribute -> samples
-        self.labels: dict[str, set[str]] = {}     # sample -> its human labels
+        self.by_token: dict[str, set[str]] = {}  # one word of an attribute -> samples
+        self.labels: dict[str, set[str]] = {}  # sample -> its human labels
         self.samples: set[str] = set()
         self.runs_of: dict[str, set[str]] = {}
 
@@ -92,8 +106,9 @@ class SampleIndex:
             self.labels.setdefault(sample, set()).add(phrase)
 
     @classmethod
-    def from_tables(cls, samples: Sequence[Mapping[str, Any]],
-                    runs: Sequence[Mapping[str, Any]] | None = None) -> "SampleIndex":
+    def from_tables(
+        cls, samples: Sequence[Mapping[str, Any]], runs: Sequence[Mapping[str, Any]] | None = None
+    ) -> SampleIndex:
         """From the ingest tables: samples.json rows, and optionally the run rows."""
         index = cls()
         for row in samples:
@@ -138,7 +153,7 @@ class ColumnJoin:
     """What one table column joins to."""
 
     name: str
-    matched: dict[str, str]            # sample -> the table value that matched it
+    matched: dict[str, str]  # sample -> the table value that matched it
     how: str = NONE
     example: str = ""
 
@@ -147,8 +162,12 @@ class ColumnJoin:
         return len(self.matched)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"column": self.name, "how": self.how, "matched": self.count,
-                "example": self.example}
+        return {
+            "column": self.name,
+            "how": self.how,
+            "matched": self.count,
+            "example": self.example,
+        }
 
 
 @dataclass
@@ -165,8 +184,7 @@ class Reconciliation:
 
     @property
     def best_join(self) -> ColumnJoin | None:
-        return max(self.joins, key=lambda join: (join.count, _STRENGTH[join.how]),
-                   default=None)
+        return max(self.joins, key=lambda join: (join.count, _STRENGTH[join.how]), default=None)
 
     @property
     def how(self) -> str:
@@ -212,23 +230,35 @@ def _column_values(rows: Sequence[Sequence[str]], position: int) -> list[str]:
     return [str(row[position]).strip() if position < len(row) else "" for row in rows]
 
 
-def reconcile(label: str, columns: Sequence[str], rows: Sequence[Sequence[str]],
-              index: SampleIndex, *, min_rows: int = 3) -> Reconciliation:
+def reconcile(
+    label: str,
+    columns: Sequence[str],
+    rows: Sequence[Sequence[str]],
+    index: SampleIndex,
+    *,
+    min_rows: int = 3,
+) -> Reconciliation:
     """Join every column of a table against the archive index.
 
     Every column is tried, because a paper's identifier column is rarely named in a way we
     can recognise. The strongest column is kept, plus the row-count hint when it applies.
     """
     body = [row for row in rows if any(str(cell or "").strip() for cell in row)]
-    result = Reconciliation(label=label, rows=len(body), samples=len(index.samples),
-                            columns=[str(name) for name in columns])
+    result = Reconciliation(
+        label=label,
+        rows=len(body),
+        samples=len(index.samples),
+        columns=[str(name) for name in columns],
+    )
     if len(body) < min_rows:
         result.note = f"fewer than {min_rows} rows; too small to be a sample table"
         return result
 
     width = max((len(row) for row in body), default=0)
     for position in range(width):
-        name = result.columns[position] if position < len(result.columns) else f"column {position + 1}"
+        name = (
+            result.columns[position] if position < len(result.columns) else f"column {position + 1}"
+        )
         matched: dict[str, str] = {}
         how = NONE
         example = ""
@@ -258,8 +288,13 @@ def reconcile(label: str, columns: Sequence[str], rows: Sequence[Sequence[str]],
 
 def reconcile_table(table: Any, index: SampleIndex, *, min_rows: int = 3) -> Reconciliation:
     """`reconcile` for a `SupplementTable` (or anything with label/columns/rows)."""
-    return reconcile(getattr(table, "label", "table"), getattr(table, "columns", []),
-                     getattr(table, "rows", []), index, min_rows=min_rows)
+    return reconcile(
+        getattr(table, "label", "table"),
+        getattr(table, "columns", []),
+        getattr(table, "rows", []),
+        index,
+        min_rows=min_rows,
+    )
 
 
 def best(tables: Iterable[Any], index: SampleIndex) -> Reconciliation | None:
