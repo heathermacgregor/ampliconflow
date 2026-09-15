@@ -87,3 +87,22 @@ Notes:
   is large.
 - If no Rscript is found, the emitter omits the export and a `--engine dada2` task fails
   with an actionable `EngineNotAvailable`, not a silent vsearch fallback.
+
+## Throughput knobs and what to expect
+
+`emit` caps the job array at **24 concurrent tasks** (`DEFAULT_CONCURRENCY` in `batch.py`);
+pass `CONCURRENCY=N` to `lawrencium-run-batch.sh` or `--concurrency N` to `emit` to change it.
+Per task: `#SBATCH --cpus-per-task = THREADS * JOBS` (default 4 * 4 = 16) and `MEM` (32G),
+with `WALLTIME` (24h). One task is one study and all of its runs.
+
+Where the time goes (measured 2026-09-14): the QC/trim stage was the bottleneck and is now
+2.5-3.4x faster after the primer-matcher fix (PERF-1). The QC checkers sample at most 2,000
+reads per file, but **trimming processes the full depth** (the table is built from full
+reads), so a task's cost scales with the study's total reads, not its sample count.
+
+A rough planning number: ~10s per 2,000 reads of unique 16S on one core after the fix, i.e.
+on the order of 1-3 hours for a study in the hundreds of samples at 16 CPUs. The release-01
+list (772 studies, median 87 samples, p75 192) at 24 concurrent is **roughly 1-3 days of
+wall time** on lr8, queue permitting. Raise `CONCURRENCY` while the QoS allows more running
+jobs; lower it when the partition is busy. The worker skips a study that is already released,
+so a second submission only picks up what is missing.
