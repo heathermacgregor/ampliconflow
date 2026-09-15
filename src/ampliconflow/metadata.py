@@ -35,7 +35,12 @@ FIELD_SOURCES: dict[str, tuple[str, ...]] = {
     "primers": (DETECTED, PUBLICATION, ARCHIVE),
     "platform": (ARCHIVE, DETECTED),
     "instrument_model": (ARCHIVE, DETECTED),
-    "chemistry": (DETECTED, ARCHIVE),
+    # A run's chemistry follows its declared instrument model (deterministic), and the
+    # read-based fingerprint only fills in when the archive declares no model. The other way
+    # round made one study look like several methods: measured on the Lawrencium run, runs on
+    # one instrument were split 60% one chemistry and some another, because a 1000-read
+    # statistic decided the method key for each run on its own.
+    "chemistry": (ARCHIVE, DETECTED),
     "library_strategy": (ARCHIVE, PUBLICATION),
     "library_layout": (DETECTED, ARCHIVE),
     "library_source": (ARCHIVE, PUBLICATION),
@@ -287,6 +292,8 @@ def from_payload(
     metadata.add("platform", instrument.get("platform"), source=DETECTED)
 
     fingerprint = payload.get("fingerprint") or {}
+    # Corroboration only: the declared model decides, and this fills in when nothing is
+    # declared. `qc.instrument.verify_instrument` reports the two when they disagree.
     metadata.add("chemistry", fingerprint.get("chemistry"), source=DETECTED)
 
     reads = payload.get("reads") or {}
@@ -297,6 +304,10 @@ def from_payload(
     metadata.add("library_layout", "paired" if len(files) >= 2 else "single", source=DETECTED)
 
     for name, value in map_archive_fields(archive or {}).items():
+        if name == "instrument_model":
+            family = chemistry_family(str(value or ""))
+            if family:
+                metadata.add("chemistry", family, source=ARCHIVE)
         metadata.add(
             name,
             value,

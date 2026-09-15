@@ -180,3 +180,12 @@ def test_measurement_fields_are_carried_when_present() -> None:
     assert mapped["temperature"] == "12"
     assert mapped["salinity"] == "0.1"
     assert mapped["elevation_m"] == "240"
+
+
+def test_the_declared_instrument_decides_the_chemistry():
+    """A 1000-read statistic must not decide a study's method key run by run."""
+    from ampliconflow.metadata import ARCHIVE, DETECTED, FIELD_SOURCES
+
+    assert FIELD_SOURCES["chemistry"] == (ARCHIVE, DETECTED)
+    assert FIELD_SOURCES["platform"] == (ARCHIVE, DETECTED)
+    assert FIELD_SOURCES["subfragment"][0] == DETECTED  # the region is measured, never declared

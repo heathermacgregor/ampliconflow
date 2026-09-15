@@ -254,7 +254,7 @@ def _norm_platform(value: str | None) -> str | None:
     return PLATFORM_ALIASES.get(text, text)
 
 
-def _family_of_model(model: str | None) -> str | None:
+def chemistry_family(model: str | None) -> str | None:
     if not model:
         return None
     text = model.lower()
@@ -338,7 +338,7 @@ def verify_instrument(
             f"metadata={model_metadata_clean or 'none'}, header hint={hint or 'none'}",
         )
 
-    model_family = _family_of_model(model_metadata_clean or hint)
+    model_family = chemistry_family(model_metadata_clean or hint)
     chem_family = _family_of_chemistry(chemistry)
     if model_family and chem_family:
         if model_family == chem_family:

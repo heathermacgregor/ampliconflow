@@ -85,3 +85,13 @@ def test_unknown_headers_fall_back_safely(tmp_path: Path) -> None:
     assert report.platform is None
     assert report.confidence == "none"
     assert report.styles == {"unknown": 5}
+
+
+def test_chemistry_follows_the_declared_instrument_model():
+    """The deterministic source, so one instrument cannot look like several chemistries."""
+    from ampliconflow.qc.instrument import chemistry_family
+
+    assert chemistry_family("Illumina NextSeq 500") == "two-channel"
+    assert chemistry_family("Illumina MiSeq") == "four-channel"
+    assert chemistry_family("PacBio Sequel IIe") == "long-read"
+    assert chemistry_family(None) is None

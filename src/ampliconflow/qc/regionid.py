@@ -59,6 +59,10 @@ SPAN = "span"
 # placements must agree, or the span is reported as ragged instead of labelled.
 DEFAULT_MIN_COVERAGE = 0.8
 DEFAULT_SPAN_TOLERANCE = 25
+# A region call stands on placements, and a handful of them is not one. Measured on the
+# Lawrencium run: thin calls produced a study split across V3, V1-V3 and V4 where the
+# primers say one target. Below the floor the answer is `unknown`, with the count stated.
+DEFAULT_MIN_PLACEMENTS = 50
 
 
 @dataclass(frozen=True)
@@ -190,6 +194,7 @@ def call_from_span(
     *,
     tolerance: int = DEFAULT_SPAN_TOLERANCE,
     min_coverage: float = DEFAULT_MIN_COVERAGE,
+    min_placements: int = DEFAULT_MIN_PLACEMENTS,
 ) -> RegionCall:
     """The region from where the reads sit on the gene, once each hit's frame is anchored.
 
@@ -229,6 +234,15 @@ def call_from_span(
             note=(
                 f"no placement could be anchored ({short} cover less than "
                 f"{min_coverage:.0%} of their read, {unanchored} have no primer motif near)"
+            ),
+        )
+    if len(usable) < min_placements:
+        return RegionCall(
+            None,
+            source=SPAN,
+            note=(
+                f"only {len(usable)} placement(s) anchored (floor {min_placements}); "
+                "not enough to name a region"
             ),
         )
 
