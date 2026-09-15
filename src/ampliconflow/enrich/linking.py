@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from datetime import date, timedelta
 from typing import Any
 
@@ -259,6 +260,94 @@ def samples_as_columns(table: SupplementTable, samples: dict[str, dict[str, Any]
     return flipped
 
 
+# The concepts a sample table keeps repeating under different headings. A consumer of the
+# link should not have to know which paper a column came from, so the heading is reduced to
+# one spelling and these are mapped onto it.
+COLUMN_SYNONYMS: dict[str, str] = {
+    "sample": "sample_label",
+    "sample_id": "sample_label",
+    "sampleid": "sample_label",
+    "sample_name": "sample_label",
+    "samplename": "sample_label",
+    "sample_label": "sample_label",
+    "name": "sample_label",
+    "label": "sample_label",
+    "id": "sample_label",
+    "lat": "latitude",
+    "latitude": "latitude",
+    "lon": "longitude",
+    "long": "longitude",
+    "longitude": "longitude",
+    "date": "collection_date",
+    "collection_date": "collection_date",
+    "sampling_date": "collection_date",
+    "site": "site",
+    "location": "site",
+    "locality": "site",
+    "place": "site",
+    "treatment": "treatment",
+    "group": "treatment",
+    "condition": "treatment",
+    "host": "host_state",
+    "host_state": "host_state",
+    "state": "host_state",
+    "depth": "depth",
+    "biomass": "biomass",
+    "dry_mass": "biomass",
+    "drymass": "biomass",
+    "replicate": "replicate",
+    "rep": "replicate",
+    "otu": "feature_id",
+    "asv": "feature_id",
+    "feature": "feature_id",
+    "taxon": "feature_id",
+}
+
+# How many columns a table may have before its heading mapping is left out of the summary:
+# a wide feature table would put thousands of entries there for no reader's benefit.
+COLUMN_MAP_LIMIT = 100
+
+
+def canonical_column(name: str) -> str:
+    """One standard spelling for a column heading.
+
+    Papers head the same column a dozen ways: "Sample ID", "sample.name", "SAMPLE_ID" and,
+    worse, bare numbers. The heading is reduced to ascii lower snake_case, a known concept is
+    mapped onto its standard name, and a heading that is only a number is named for what it
+    is rather than left as `50`.
+    """
+    raw = str(name or "").strip()
+    text = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode()
+    wordish = re.sub(r"[^0-9a-zA-Z]+", "_", text.strip().lower()).strip("_")
+    if not wordish:
+        return "unnamed"
+    # An identifier the paper prints (P_0510, R_001, 1101:11673:24346) is a name, not a
+    # concept heading: renaming it would break the only name its reader has for it. A short
+    # bare number ("50") is a headingless column, and is named for what it is.
+    has_letter = bool(re.search(r"[a-zA-Z]", wordish))
+    has_digit = bool(re.search(r"[0-9]", wordish))
+    if has_letter and has_digit:
+        return raw[:60]
+    if has_digit:
+        return raw[:60] if (re.search(r"[^0-9]", raw) or len(raw) > 3) else f"column_{wordish}"
+    return COLUMN_SYNONYMS.get(wordish, wordish)[:60]
+
+
+def canonical_columns(columns: list[str]) -> list[str]:
+    """Canonical names for a table's headings, with collisions made unique."""
+    out: list[str] = []
+    seen: dict[str, int] = {}
+    for name in columns:
+        canonical = canonical_column(name)
+        if canonical in seen:
+            seen[canonical] += 1
+            canonical = f"{canonical}_{seen[canonical]}"
+        else:
+            seen[canonical] = 0
+        out.append(canonical)
+    return out
+
+
 def link_artifact(
     artifact: dict[str, Any], samples: dict[str, dict[str, Any]]
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -276,7 +365,10 @@ def link_artifact(
     for table in raw_tables:
         parsed = SupplementTable.model_validate(table)
         tables.append(samples_as_columns(parsed, samples) or parsed)
-    columns_by_label = {table.label: table.columns for table in tables}
+    # The payload is keyed by standard column names, so a consumer reads the same key from
+    # every paper. The raw heading is kept in the summary (the mapping, not the table) so
+    # nothing is lost, except for a wide feature table where the mapping would be huge.
+    columns_by_label = {table.label: canonical_columns(table.columns) for table in tables}
     linked = link_samples(tables, samples)
     payload = {
         item.sample_accession: dict(
@@ -284,11 +376,21 @@ def link_artifact(
         )
         for item in linked.links
     }
+    renamed = {
+        table.label: {
+            raw: canonical
+            for raw, canonical in zip(table.columns, columns_by_label[table.label], strict=False)
+            if raw.strip() and canonical_column(raw) != raw.strip()
+        }
+        for table in tables
+        if len(table.columns) <= COLUMN_MAP_LIMIT
+    }
     summary = {
         "linked": len(linked.links),
         "strategies": linked.strategies,
         "unmatched_samples": linked.unmatched_samples,
         "unmatched_rows": linked.unmatched_rows,
+        "columns": {label: mapping for label, mapping in renamed.items() if mapping},
     }
     return payload, summary
 

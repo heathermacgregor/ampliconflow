@@ -204,3 +204,54 @@ def test_a_row_without_numbers_never_costs_a_scan_per_sample():
 
     assert result.links == []
     assert len(result.unmatched_rows) == 2
+
+
+def test_column_headings_come_out_in_one_standard_shape():
+    """The same concept must read as one key whichever paper it came from."""
+    from ampliconflow.enrich.linking import canonical_column, canonical_columns
+
+    assert canonical_column("Sample ID") == "sample_label"
+    assert canonical_column("sample.name") == "sample_label"
+    assert canonical_column("SAMPLE_ID") == "sample_label"
+    assert canonical_column("Cough Patients samples") == "cough_patients_samples"
+    assert canonical_column("50") == "column_50"          # a bare number is named, not left as 50
+    assert canonical_column("") == "unnamed"
+    assert canonical_column("Treatment") == "treatment"
+    assert canonical_column("Dry mass") == "biomass"
+    assert canonical_columns(["Sample", "sample"]) == ["sample_label", "sample_label_1"]
+
+
+def test_the_payload_is_keyed_by_the_canonical_names_and_keeps_the_mapping():
+    from ampliconflow.enrich.linking import link_artifact
+    from ampliconflow.enrich.supplements import SupplementTable
+
+    artifact = {
+        "supplement": {
+            "tables": [
+                {
+                    "label": "t",
+                    "columns": ["Sample ID", "Treatment", "50"],
+                    "rows": [["R_001", "green", "34"]],
+                }
+            ]
+        }
+    }
+    samples = {"SAMD1": {"sample_title": "R_001_16S"}}
+
+    payload, summary = link_artifact(artifact, samples)
+
+    assert payload["SAMD1"] == {"sample_label": "R_001", "treatment": "green", "column_50": "34"}
+    assert summary["columns"]["t"] == {
+        "Sample ID": "sample_label",
+        "Treatment": "treatment",
+        "50": "column_50",
+    }
+
+
+def test_an_identifier_heading_is_left_as_the_paper_printed_it():
+    """P_0510 and R_001 are names, not headings to normalise."""
+    from ampliconflow.enrich.linking import canonical_column
+
+    assert canonical_column("P_0510") == "P_0510"
+    assert canonical_column("R_001") == "R_001"
+    assert canonical_column("1101:11673:24346") == "1101:11673:24346"
