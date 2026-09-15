@@ -163,14 +163,14 @@ def find(
         )
     elif source == "all":
         merged = [
-            ENASource(cache=cache).search(spec, limit=limit, whole=scan_all),
+            ENASource(cache=cache, store=RawStore(cfg.path("raw"))).search(spec, limit=limit, whole=scan_all),
             SRASource(cache=cache, raw=RawStore(cfg.path("raw"))).search(
                 spec, limit=limit, whole=scan_all
             ),
         ]
         result = _merge_selections(merged)
     else:
-        result = ENASource(cache=cache).search(spec, limit=limit, whole=scan_all)
+        result = ENASource(cache=cache, store=RawStore(cfg.path("raw"))).search(spec, limit=limit, whole=scan_all)
     if cfg.as_json:
         click.echo(result.model_dump_json(indent=2))
         return
@@ -465,13 +465,14 @@ def run(
         from .download import download_study
         from .ingest import ingest_study
         from .sources.ena import ENASource, looks_like_run
+        from .sources.raw import RawStore
 
         response_cache = (
             MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days)
             if cfg.cache_enabled
             else None
         )
-        source_ena = ENASource(cache=response_cache)
+        source_ena = ENASource(cache=response_cache, store=RawStore(cfg.path("raw")))
         runs = None
         if looks_like_run(target):
             run = source_ena.run_by_accession(target)
@@ -1603,13 +1604,14 @@ def enrich_publications(
         samples = formats.read_json(samples_path)
     elif ena_samples:
         from .sources.ena import ENASource
+        from .sources.raw import RawStore
 
         response_cache = (
             MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days)
             if cfg.cache_enabled
             else None
         )
-        samples = ENASource(cache=response_cache).sample_rows(accession) or None
+        samples = ENASource(cache=response_cache, store=RawStore(cfg.path("raw"))).sample_rows(accession) or None
     if samples:
         artifact["samples"], artifact["link"] = link_artifact(artifact, samples)
     formats.write_json(cfg.path("publications", f"{accession}.json"), artifact)
@@ -1802,11 +1804,12 @@ def download(cfg, accession, out_dir, source, max_runs, jobs, reads_dir):
     from .cache import MetadataCache
     from .download import download_study
     from .sources.ena import ENASource, looks_like_run
+    from .sources.raw import RawStore
 
     cache = (
         MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days) if cfg.cache_enabled else None
     )
-    source_ena = ENASource(cache=cache)
+    source_ena = ENASource(cache=cache, store=RawStore(cfg.path("raw")))
     if looks_like_run(accession):
         single = source_ena.run_by_accession(accession)
         runs = [single] if single else []

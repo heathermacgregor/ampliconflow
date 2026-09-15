@@ -25,7 +25,6 @@ import csv
 import io
 import json
 import re
-import tempfile
 import xml.etree.ElementTree as ET
 from datetime import date, timedelta
 from pathlib import Path
@@ -36,7 +35,7 @@ import httpx
 
 from ..cache import MetadataCache, cache_key
 from ..models import DataSource, LibraryLayout, Run, Sample, SelectionSet, Study
-from .raw import RawRecord, RawStore
+from .raw import RawRecord, RawStore, default_root
 
 PORTAL_URL = "https://www.ebi.ac.uk/ena/portal/api"
 XML_URL = "https://www.ebi.ac.uk/ena/browser/api/xml"
@@ -293,7 +292,7 @@ class ENASource:
 
     def _raw_store(self) -> RawStore:
         if self.store is None:
-            self.store = RawStore(Path(tempfile.gettempdir()) / "ampliconflow" / "raw")
+            self.store = RawStore(default_root())
         return self.store
 
     def sample_rows(

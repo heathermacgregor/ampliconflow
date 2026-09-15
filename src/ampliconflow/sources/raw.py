@@ -16,6 +16,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -58,6 +59,19 @@ class RawRecord:
             "sha256": self.sha256,
             "path": self.path,
         }
+
+
+def default_root() -> Path:
+    """Where raw records live when a caller does not say: the state root, not /tmp.
+
+    A shared temp directory is the wrong home for a study's raw payloads: it is wiped on a
+    reboot, it is not visible to another host, and two passes over it interleave their writes
+    into the same index. Measured 2026-09-15: the ENA source defaulted to /tmp while the rest
+    of the pipeline wrote under the state root, and two concurrent passes corrupted the /tmp
+    index (`JSONDecodeError: Extra data`).
+    """
+    root = os.environ.get("AMPLICONFLOW_ROOT") or Path.home() / ".local" / "share" / "ampliconflow"
+    return Path(root) / "raw"
 
 
 class RawStore:
