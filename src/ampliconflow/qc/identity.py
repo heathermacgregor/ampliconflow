@@ -153,6 +153,7 @@ def alignment_report(
     *,
     udb: str | Path,
     min_identity: float = 0.8,
+    max_reads: int | None = None,
     threads: int = 1,
     runner: object | None = None,
     binary: str = "vsearch",
@@ -163,6 +164,11 @@ def alignment_report(
     against the rate, and a missing or failing binary raises rather than guessing. The
     reference is whatever UDB is handed over: a **full-length** 16S reference detects a read
     anywhere in the gene, which is why it is the right one for this check.
+
+    `max_reads` caps the sample. It matters: a hit *rate* needs a sample, not a census, and
+    `vsearch --usearch_global` has no read cap of its own, so without one this aligns the
+    whole FASTQ against the whole reference for every run. Measured on a real V3-V4 run
+    (301 bp reads, gsr-full 647 MB UDB) one uncapped file ran for more than 20 minutes.
     """
     import tempfile
 
@@ -172,10 +178,19 @@ def alignment_report(
     run = runner or subprocess_runner
     with tempfile.TemporaryDirectory() as folder:
         hits_path = Path(folder) / "alignment.uc"
+        source = reads
+        if max_reads is not None:
+            sample = Path(folder) / "sample.fastq"
+            with dnaio.open(str(reads)) as handle, open(sample, "w") as out:
+                for index, record in enumerate(handle):
+                    if index >= max_reads:
+                        break
+                    out.write(f"@{record.name}\n{record.sequence}\n+\n{record.qualities}\n")
+            source = sample
         argv = [
             binary,
             "--usearch_global",
-            str(reads),
+            str(source),
             "--db",
             str(udb),
             "--id",

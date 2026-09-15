@@ -159,3 +159,23 @@ def test_alignment_method_needs_a_report() -> None:
 def test_unknown_method_is_rejected() -> None:
     with pytest.raises(ValueError, match="unknown method"):
         identity.identity_call(method="magic")
+
+
+def test_alignment_is_capped_to_a_sample(tmp_path: Path) -> None:
+    # vsearch has no read cap, so an uncapped call aligns the whole FASTQ against the whole
+    # reference (measured: >20 min on one real run). The sample is what a rate needs.
+    reads = write_fastq(tmp_path / "big.fastq", [CORE] * 40)
+    udb = tmp_path / "ref.udb"
+    udb.write_text("placeholder")
+    seen: dict[str, int] = {}
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        aligned = Path(argv[argv.index("--usearch_global") + 1])
+        seen["records"] = sum(1 for line in aligned.read_text().splitlines() if line.startswith("@"))
+        Path(argv[argv.index("--uc") + 1]).write_text("N\t1\t*\t*\t*\t*\t*\t*\t*\n")
+        return 0, "", ""
+
+    report = identity.alignment_report(reads, udb=udb, max_reads=10, runner=runner)
+
+    assert seen["records"] == 10
+    assert report.reads_examined == 1                 # the fake runner returned one record

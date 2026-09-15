@@ -155,7 +155,11 @@ def _payload(
     alignment = None
     if identity_ref is not None:
         alignment = identity.alignment_report(
-            primary, udb=identity_ref, min_identity=identity_min, threads=threads
+            primary,
+            udb=identity_ref,
+            min_identity=identity_min,
+            max_reads=max_reads,
+            threads=threads,
         )
     call = identity.identity_call(
         primer_report=primer_report,
