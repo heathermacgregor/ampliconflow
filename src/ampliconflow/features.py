@@ -132,6 +132,30 @@ def _chimera_stats(run: FeatureRun, cluster_dir: Path) -> None:
     run.chimera_rate = (chimeras / total) if total else None
 
 
+def _restore_sample_names(
+    per_sample: Mapping[str, dict[str, int]], samples: Mapping[str, object]
+) -> dict[str, dict[str, int]]:
+    """The DADA2 table's columns are the filtered file names; name them by sample again.
+
+    The denoise script filters each input to `<sample>.filt.fastq.gz` and dereplicates
+    those, so `seqtab.tsv` comes back with the file names as its samples. Taken as they
+    are, every per-run join in the release misses: measured on the acceptance run,
+    `runs.parquet` carried `ERR16746767.filt.fastq.gz` as the accession, `region` and
+    `identity` were null, and the release quality gate refused the release at
+    `qc_pass_rate 0/2`. The sample keys are known here, so the names are mapped back.
+    """
+    known = {f"{sample}.filt": sample for sample in samples}
+    renamed: dict[str, dict[str, int]] = {}
+    for name, counts in per_sample.items():
+        stem = Path(name).name
+        if stem.endswith(".gz"):
+            stem = stem[: -len(".gz")]
+        if stem.endswith((".fastq", ".fq")):
+            stem = stem.rsplit(".", 1)[0]
+        renamed[known.get(stem, name)] = counts
+    return renamed
+
+
 def _params(mode: str, identity: float, min_feature_size: int, reference: str | None) -> dict:
     return {
         "mode": mode,
@@ -394,7 +418,7 @@ def _run_dada2(
     # DADA2 removes chimeras inside the engine (removeBimeraDenovo), so there is no
     # separate rate; record that it happened so the step is never silently absent.
     run.chimera_method = "removeBimeraDenovo"
-    per_sample = table.read_dada2_seqtab(seqtab_path)
+    per_sample = _restore_sample_names(table.read_dada2_seqtab(seqtab_path), samples)
     feature_table = table.build_table(features, per_sample, taxonomy)
     if force or not counts_path.exists():
         table_dir.mkdir(parents=True, exist_ok=True)

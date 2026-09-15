@@ -115,3 +115,45 @@ def test_require_needs_runtime_or_rscript(monkeypatch) -> None:
     monkeypatch.delenv("AMPFLOW_DADA2_RSCRIPT", raising=False)
     with pytest.raises(EngineNotAvailable):
         Dada2.require(finder=lambda name: None)
+
+
+def test_dada2_table_samples_are_named_by_accession(tmp_path) -> None:
+    """DADA2's seqtab columns are its filtered file names, not the run accessions.
+
+    Measured on the acceptance run: untranslated, the release carried
+    `ERR16746767.filt.fastq.gz` as the run accession, its region and identity were null,
+    and the quality gate refused the release at qc_pass_rate 0/2.
+    """
+    import gzip
+    from pathlib import Path
+
+    from ampliconflow import features, table
+
+    reads = tmp_path / "run1.fastq.gz"
+    with gzip.open(reads, "wt") as handle:
+        handle.write("@r1\nACGTACGT\n+\nIIIIIIII\n")
+    out = tmp_path / "out"
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        if argv[-1] == "cat(as.character(packageVersion('dada2')))":
+            return 0, "1.30.0\n", ""
+        if argv[0] in ("podman", "docker") and "run" in argv:
+            out_dir = Path(argv[-2])
+            (out_dir / "asvs.fa").write_text(">ASV_1\nACGT\n")
+            # exactly what the R script writes: the filtered file name as the sample
+            (out_dir / "seqtab.tsv").write_text("\trun1.filt.fastq.gz\nASV_1\t5\n")
+            return 0, "", ""
+        return 0, "", ""
+
+    features.run_feature_stages(
+        {"run1": reads},
+        out,
+        engine="dada2",
+        taxonomy_ref=None,
+        table_format="parquet",
+        runner=runner,
+        finder=lambda name: "/usr/bin/podman",
+    )
+
+    counts = table.read_count_table(out / "table" / "counts.parquet").counts
+    assert list(counts) == ["run1"]
