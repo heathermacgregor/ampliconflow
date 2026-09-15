@@ -14,8 +14,10 @@ the header (SILVA positional ranks, GTDB `d__`/`p__` ranks).
 
 from __future__ import annotations
 
+import fnmatch
 import gzip
 import hashlib
+import shutil
 import tarfile
 import time
 from dataclasses import dataclass
@@ -47,9 +49,30 @@ class Reference:
     ranked: str = "prefixed"  # "prefixed" (d__/k__) or "positional" (SILVA)
     archive_seqs: str | None = None
     archive_taxa: str | None = None
+    # What the reference must carry. "taxonomy" needs sequences *and* a taxonomy file;
+    # "sequences" is enough for the identity check (`vsearch --usearch_global`), which asks
+    # only whether a read belongs to the gene at all and never reads a label.
+    needs: str = "taxonomy"
 
 
+# Note: GSR-DB publishes no full-length taxonomy. GSR-DB_full-16S.tar.gz holds
+# `*_filt_seqs.fasta` (headers are bare accessions like `>AJ000684`) and a QIIME `.qza`, and
+# nothing else. So a full-length SINTAX reference cannot be assembled from it, but the
+# sequences are there, which is all the *identity* check needs, and a full-length 16S
+# reference is the right one for that check. Hence `needs="sequences"`. For the taxonomy
+# stage the full-length reference is SILVA, which carries its lineage in the header.
 KNOWN: dict[str, Reference] = {
+    "gsr-full": Reference(
+        name="gsr-full",
+        description="GSR-DB full-length 16S (identity use: no taxonomy is published)",
+        region="full",
+        url="https://manichanh.vhir.org/gsrdb/GSR-DB_full-16S.tar.gz",
+        filename="gsr-full.fasta",
+        udb_filename="gsr-full.udb",
+        layout="tar",
+        archive_seqs="*_filt_seqs.fasta",
+        needs="sequences",
+    ),
     "gsr-v4": Reference(
         name="gsr-v4",
         description="GSR-DB 16S V4 region (sintax)",
@@ -58,8 +81,8 @@ KNOWN: dict[str, Reference] = {
         filename="gsr-v4.sintax.fasta",
         udb_filename="gsr-v4.sintax.udb",
         layout="tar",
-        archive_seqs="GSR-DB_V4_cluster-1_seqs.fasta",
-        archive_taxa="GSR-DB_V4_cluster-1_taxa.txt",
+        archive_seqs="*_seqs.fasta",
+        archive_taxa="*_taxa.txt",
     ),
     "gsr-v3-v4": Reference(
         name="gsr-v3-v4",
@@ -69,19 +92,8 @@ KNOWN: dict[str, Reference] = {
         filename="gsr-v3-v4.sintax.fasta",
         udb_filename="gsr-v3-v4.sintax.udb",
         layout="tar",
-        archive_seqs="GSR-DB_V3-V4_cluster-1_seqs.fasta",
-        archive_taxa="GSR-DB_V3-V4_cluster-1_taxa.txt",
-    ),
-    "gsr-full": Reference(
-        name="gsr-full",
-        description="GSR-DB full-length 16S (sintax)",
-        region="full",
-        url="https://manichanh.vhir.org/gsrdb/GSR-DB_full-16S.tar.gz",
-        filename="gsr-full.sintax.fasta",
-        udb_filename="gsr-full.sintax.udb",
-        layout="tar",
-        archive_seqs="GSR-DB_full-16S_seqs.fasta",
-        archive_taxa="GSR-DB_full-16S_taxa.txt",
+        archive_seqs="*_seqs.fasta",
+        archive_taxa="*_taxa.txt",
     ),
     "silva": Reference(
         name="silva",
@@ -290,6 +302,12 @@ def _download(url: str, dest: Path, *, timeout: float = 300.0) -> None:
                     handle.write(chunk)
 
 
+def _count_records(path: str | Path) -> int:
+    """FASTA records in a file, counted in one pass."""
+    with Path(path).open("rt", encoding="utf-8", errors="replace") as handle:
+        return sum(1 for line in handle if line.startswith(">"))
+
+
 def build_udb_file(fasta: str | Path, dest: str | Path, *, runner=None) -> None:
     """Build a vsearch UDB from a sintax FASTA (a faster database for `--sintax`).
 
@@ -298,7 +316,9 @@ def build_udb_file(fasta: str | Path, dest: str | Path, *, runner=None) -> None:
     argv = ["vsearch", "--makeudb_usearch", str(fasta), "--output", str(dest)]
     code, out, err = (runner or subprocess_runner)(argv)
     if code != 0:
-        raise EngineError(f"vsearch --makeudb_sintax failed ({code}): {(err or out).strip()[:200]}")
+        raise EngineError(
+            f"vsearch --makeudb_usearch failed ({code}): {(err or out).strip()[:200]}"
+        )
 
 
 def fetch(
@@ -338,18 +358,44 @@ def fetch(
         if reference.layout == "tar":
             archive_seqs = reference.archive_seqs
             archive_taxa = reference.archive_taxa
-            if not archive_seqs or not archive_taxa:
-                raise ConfigError(f"{name}: the tar reference needs both a sequence and a tax file")
+            if not archive_seqs:
+                raise ConfigError(f"{name}: the tar reference needs a sequence file")
+            if reference.needs == "taxonomy" and not archive_taxa:
+                raise ConfigError(
+                    f"{name}: the tar reference needs both a sequence and a tax file"
+                )
             archive = scratch / "reference.tar.gz"
             opener(reference.url, archive)
+            extracted: dict[str, Path] = {}
+            wanted_members = [archive_seqs]
+            if reference.needs == "taxonomy":
+                wanted_members.append(str(archive_taxa))
             with tarfile.open(archive) as tar:
                 members = {Path(m.name).name: m for m in tar.getmembers()}
-                for wanted in (archive_seqs, archive_taxa):
-                    stream = tar.extractfile(members[wanted])
+                for wanted in wanted_members:
+                    # A pattern, because the publisher renames members between releases and
+                    # an exact name turns that into a KeyError instead of a clear failure.
+                    member = next((m for name, m in sorted(members.items())
+                                   if fnmatch.fnmatch(name, wanted)), None)
+                    if member is None:
+                        raise ConfigError(
+                            f"{reference.url} has no member matching {wanted!r}; "
+                            f"it holds: {', '.join(sorted(members)) or '<nothing>'}"
+                        )
+                    stream = tar.extractfile(member)
                     if stream is None:  # pragma: no cover - a directory with the right name
-                        raise ConfigError(f"{reference.url} has no file named {wanted}")
-                    (scratch / wanted).write_bytes(stream.read())
-            count = build_sintax_fasta(scratch / archive_seqs, scratch / archive_taxa, built)
+                        raise ConfigError(f"{reference.url} member {member.name} is not a file")
+                    target = scratch / Path(member.name).name
+                    target.write_bytes(stream.read())
+                    extracted[wanted] = target
+            if reference.needs == "taxonomy":
+                count = build_sintax_fasta(
+                    extracted[archive_seqs], extracted[archive_taxa], built
+                )
+            else:
+                # Identity use: the sequences are the whole product.
+                shutil.copyfile(extracted[archive_seqs], built)
+                count = _count_records(built)
         else:
             raw = scratch / "reference.fasta.gz"
             opener(reference.url, raw)
@@ -357,8 +403,6 @@ def fetch(
         dest.parent.mkdir(parents=True, exist_ok=True)
         built.replace(dest)
     finally:
-        import shutil
-
         shutil.rmtree(scratch, ignore_errors=True)
 
     udb = dest.with_name(reference.udb_filename)

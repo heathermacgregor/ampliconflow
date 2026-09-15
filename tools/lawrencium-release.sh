@@ -24,7 +24,7 @@ JOBS="${JOBS:-4}"
 WALLTIME="${WALLTIME:-24:00:00}"
 CONCURRENCY="${CONCURRENCY:-24}"
 ENGINE="${ENGINE:-vsearch}"
-TAXONOMY_REF="${TAXONOMY_REF:-gsr-full}"
+TAXONOMY_REF="${TAXONOMY_REF:-silva}"
 IDENTITY_REF="${IDENTITY_REF:-silva}"
 PUBLISH_FLAGS="${PUBLISH_FLAGS:-}"
 # Runs are the space hog (a 384-run study downloads a lot of FASTQ), and $HOME on

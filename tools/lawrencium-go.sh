@@ -23,7 +23,7 @@ WALLTIME="${WALLTIME:-24:00:00}"
 CONCURRENCY="${CONCURRENCY:-24}"
 ENGINE="${ENGINE:-vsearch}"
 PUBLISH_FLAGS="${PUBLISH_FLAGS:-}"
-REFS="${REFS:-gsr-full silva}"
+REFS="${REFS:-silva}"
 
 # ---- conda + env -----------------------------------------------------------
 command -v conda >/dev/null 2>&1 || {
@@ -82,7 +82,7 @@ fetch_ref() {
 for ref in $REFS; do fetch_ref "$ref"; done
 ampflow refs taxonomy status || true
 
-TAXONOMY_REF="$(ls "$STATE"/refs/gsr-full.sintax.udb "$STATE"/refs/gsr-full.sintax.fasta 2>/dev/null | head -1 || true)"
+TAXONOMY_REF="$(ls "$STATE"/refs/silva-138.2.sintax.udb "$STATE"/refs/silva-138.2.sintax.fasta 2>/dev/null | head -1 || true)"
 IDENTITY_REF="$(ls "$STATE"/refs/silva-138.2.sintax.udb "$STATE"/refs/silva-138.2.sintax.fasta 2>/dev/null | head -1 || true)"
 echo "taxonomy ref: ${TAXONOMY_REF:-<missing>}"
 echo "identity ref: ${IDENTITY_REF:-<missing>}"

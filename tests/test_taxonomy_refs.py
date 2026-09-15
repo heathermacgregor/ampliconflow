@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import tarfile
 from pathlib import Path
 
@@ -218,3 +219,37 @@ def test_fetch_surfaces_a_udb_failure_when_requested(tmp_path: Path) -> None:
 
     with pytest.raises(EngineError):
         taxonomy.fetch("gsr-v4", tmp_path, opener=opener, builder=failing_builder, build_udb=True)
+
+
+def _sequences_only_tar_bytes() -> bytes:
+    """The real full-length archive: sequences only, and no taxonomy file at all."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        data = SEQS.encode()
+        info = tarfile.TarInfo("GSR-DB_full-16S_filt_seqs.fasta")
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def test_a_sequences_only_reference_serves_the_identity_check(tmp_path: Path) -> None:
+    """gsr-full publishes no taxonomy, and the identity check never reads one."""
+    def opener(url: str, dest) -> None:
+        Path(dest).write_bytes(_sequences_only_tar_bytes())
+
+    taxonomy.fetch("gsr-full", tmp_path, opener=opener, build_udb=False)
+    dest = tmp_path / "refs" / "gsr-full.fasta"
+    assert dest.is_file()
+    assert dest.read_text() == SEQS          # the sequences, untouched
+    assert taxonomy.resolve("gsr-full", tmp_path) == dest
+    provenance = json.loads((dest.parent / "gsr-full.fasta.provenance.json").read_text())
+    assert provenance["sequences"] == 2 and provenance["source_url"].endswith(".tar.gz")
+
+
+def test_a_sequences_only_archive_is_not_accepted_as_a_taxonomy_reference(tmp_path: Path) -> None:
+    """A taxonomy stage must not silently run against a reference with no labels."""
+    def opener(url: str, dest) -> None:
+        Path(dest).write_bytes(_sequences_only_tar_bytes())
+
+    with pytest.raises(ConfigError, match="no member matching"):
+        taxonomy.fetch("gsr-v4", tmp_path, opener=opener, build_udb=False)
