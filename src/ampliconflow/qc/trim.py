@@ -275,12 +275,21 @@ class TrimValidation:
 
 
 def validate_trimming(
-    before: str | Path, after: str | Path, *, max_reads: int = 1000
+    before: str | Path,
+    after: str | Path,
+    *,
+    max_reads: int = 1000,
+    pre_primers: object | None = None,
+    pre_stats: object | None = None,
 ) -> TrimValidation:
-    """Compare a file before and after trimming and state the outcome."""
-    pre_primers = primer_qc.check_fastq(before, max_reads=max_reads)
+    """Compare a file before and after trimming and state the outcome.
+
+    `pre_primers`/`pre_stats` are the before-file reports the QC stage already measured,
+    so this does not scan the original a second time (it is the same file, same cap).
+    """
+    pre_primers = pre_primers or primer_qc.check_fastq(before, max_reads=max_reads)
     post_primers = primer_qc.check_fastq(after, max_reads=max_reads)
-    pre_stats = read_metrics.read_stats(before, max_reads=max_reads)
+    pre_stats = pre_stats or read_metrics.read_stats(before, max_reads=max_reads)
     post_stats = read_metrics.read_stats(after, max_reads=max_reads)
 
     shift = pre_stats.length_mean - post_stats.length_mean

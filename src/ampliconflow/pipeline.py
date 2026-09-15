@@ -129,10 +129,12 @@ def _payload(
     trim_validation: trim_module.TrimValidation | None,
     merged_path: Path | None,
     merge_stats: merge_module.MergeStats | None,
+    pre_primers: object | None = None,
+    pre_stats: object | None = None,
 ) -> dict[str, Any]:
     """Everything measured for one run, in one JSON document."""
     primary = files.files[0]
-    primer_report = check_primers(
+    primer_report = pre_primers or check_primers(
         primary,
         max_reads=max_reads,
         window=qc_window,
@@ -148,7 +150,7 @@ def _payload(
         error_rate=qc_error_rate,
         anchor_tolerance=qc_anchor_tolerance,
     )
-    stats = read_stats(primary, max_reads=max_reads)
+    stats = pre_stats or read_stats(primary, max_reads=max_reads)
     signature = identity.signature_report(primary, max_reads=min(max_reads, 1000))
     alignment = None
     if identity_ref is not None:
@@ -271,8 +273,20 @@ def _process_run(job: _RunJob) -> dict[str, Any]:
 
     trim_stats: trim_module.TrimStats | None = None
     trim_validation: trim_module.TrimValidation | None = None
+    # The QC stages below read the same file the trim validation would re-read; measure it
+    # once here and hand the reports to both (one less full scan of the original per run).
+    pre_primers = pre_stats = None
     if job.do_trim and (job.force or not trimmed_path.exists()):
         (out_dir / TRIM_DIR).mkdir(parents=True, exist_ok=True)
+        pre_primers = check_primers(
+            files.files[0],
+            max_reads=job.max_reads,
+            window=job.qc_window,
+            max_mismatches=job.qc_mismatches,
+            error_rate=job.qc_error_rate,
+            anchor_tolerance=job.qc_anchor_tolerance,
+        )
+        pre_stats = read_stats(files.files[0], max_reads=job.max_reads)
         trim_stats = trim_module.trim_file(
             files.files[0],
             trimmed_path,
@@ -283,7 +297,11 @@ def _process_run(job: _RunJob) -> dict[str, Any]:
             min_quality=job.min_quality,
         )
         trim_validation = trim_module.validate_trimming(
-            files.files[0], trimmed_path, max_reads=job.max_reads
+            files.files[0],
+            trimmed_path,
+            max_reads=job.max_reads,
+            pre_primers=pre_primers,
+            pre_stats=pre_stats,
         )
 
     # Merging needs both mates; a single-end run is left alone.
@@ -318,6 +336,8 @@ def _process_run(job: _RunJob) -> dict[str, Any]:
             trim_validation=trim_validation,
             merged_path=merged_path if merge_stats else None,
             merge_stats=merge_stats,
+            pre_primers=pre_primers,
+            pre_stats=pre_stats,
         )
         formats.write_json(report_path, payload)
     else:
