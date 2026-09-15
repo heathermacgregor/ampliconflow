@@ -21,8 +21,11 @@ THREADS="${THREADS:-4}"
 JOBS="${JOBS:-4}"
 WALLTIME="${WALLTIME:-24:00:00}"
 CONCURRENCY="${CONCURRENCY:-24}"
-TAXONOMY_REF="${TAXONOMY_REF:-gsr-v4}"   # assignment: subregion
-IDENTITY_REF="${IDENTITY_REF:-silva}"    # detection: full length
+# RF-1, one policy for both entry points: a full-length reference for the taxonomy ranks, and
+# a full-length comparability reference that every release can share (it also anchors the
+# region span). GSR is a subregion reference and is not used by default here.
+TAXONOMY_REF="${TAXONOMY_REF:-silva}"    # full length, positional ranks
+IDENTITY_REF="${IDENTITY_REF:-gsr-full}" # full length, small: detection + the span anchor
 ENGINE="${ENGINE:-vsearch}"              # vsearch (fast) or dada2 (publication-grade ASV)
 
 cd "$REPO"

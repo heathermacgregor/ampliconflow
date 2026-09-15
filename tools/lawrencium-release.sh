@@ -65,7 +65,20 @@ if [ "$SMOKE" = "1" ]; then printf 'PRJEB69514\n' > "$WORK/smoke.txt"; LIST="$WO
 [ -f "$LIST" ] || { echo "ERROR: no study list at $LIST" >&2; exit 1; }
 echo "== list == $LIST ($(grep -cvE '^[[:space:]]*(#|$)' "$LIST" || true) accession(s))"
 
-# ---- 3. emit ---------------------------------------------------------------
+# ---- 3. references ---------------------------------------------------------
+# The worker aborts when a reference is missing, so fetch what this release needs on the login
+# node first (srun rejects the batch qos, and this is a small download).
+status="$(ampflow refs taxonomy status || true)"
+for ref in "$TAXONOMY_REF" "$IDENTITY_REF"; do
+  if printf '%s\n' "$status" | grep -qE "^  $ref +present"; then
+    echo "  $ref present"
+  else
+    echo "  fetching $ref"
+    ampflow refs taxonomy fetch "$ref"
+  fi
+done
+
+# ---- 4. emit ---------------------------------------------------------------
 case "$RUNS_ROOT" in
   "$HOME"/*) echo "WARNING: RUNS_ROOT=$RUNS_ROOT is under \$HOME (quota'd). Use scratch." >&2 ;;
 esac
@@ -76,7 +89,7 @@ ENGINE="$ENGINE" TAXONOMY_REF="$TAXONOMY_REF" IDENTITY_REF="$IDENTITY_REF" \
 PUBLISH_FLAGS="$PUBLISH_FLAGS" RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" \
 bash tools/lawrencium-run-batch.sh "$LIST"
 
-# ---- 4. header, then submit ------------------------------------------------
+# ---- 5. header, then submit ------------------------------------------------
 SUBMIT="$WORK/batch/submit.sh"
 [ -f "$SUBMIT" ] || { echo "ERROR: emit produced no $SUBMIT" >&2; exit 1; }
 echo "== submit header =="
