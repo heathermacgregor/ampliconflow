@@ -1346,6 +1346,26 @@ def enrich():
     """Optional enrichment: publications now, environment and geo-from-publication later."""
 
 
+@enrich.command("sources")
+@click.option("--query", default=None, help="Run a search and print what each source returns")
+@click.option("--only", default=None, help="Comma-separated subset of sources")
+@click.option("--limit", type=int, default=10, show_default=True)
+@click.pass_obj
+def enrich_sources(cfg, query, only, limit):
+    """List the literature sources, and with --query show the hits and the failures."""
+    import json as _json
+
+    from .enrich import registry
+
+    for row in registry.summary():
+        state = "ready" if row["available"] else f"needs {row['key_env']}"
+        click.echo(f"{row['name']:<11} {row['kind']:<8} {state:<24} {row['summary']}")
+    if query:
+        names = [name.strip() for name in only.split(",")] if only else None
+        result = registry.search_all(query, sources=names)
+        click.echo(_json.dumps(result, indent=2))
+
+
 @enrich.command("publications")
 @click.argument("accession")
 @click.option(
