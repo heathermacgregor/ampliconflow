@@ -24,8 +24,10 @@ JOBS="${JOBS:-4}"
 WALLTIME="${WALLTIME:-24:00:00}"
 CONCURRENCY="${CONCURRENCY:-24}"
 ENGINE="${ENGINE:-vsearch}"
+# Taxonomy needs labels, so it takes SILVA (full-length, positional ranks).
 TAXONOMY_REF="${TAXONOMY_REF:-silva}"
-IDENTITY_REF="${IDENTITY_REF:-silva}"
+# Identity only asks whether a read is 16S, and the GSR full-length sequences are far smaller.
+IDENTITY_REF="${IDENTITY_REF:-gsr-full}"
 PUBLISH_FLAGS="${PUBLISH_FLAGS:-}"
 # Runs are the space hog (a 384-run study downloads a lot of FASTQ), and $HOME on
 # Lawrencium is a small quota'd filesystem. Point these at scratch/NFS, not at $HOME.

@@ -23,7 +23,7 @@ WALLTIME="${WALLTIME:-24:00:00}"
 CONCURRENCY="${CONCURRENCY:-24}"
 ENGINE="${ENGINE:-vsearch}"
 PUBLISH_FLAGS="${PUBLISH_FLAGS:-}"
-REFS="${REFS:-silva}"
+REFS="${REFS:-silva gsr-full}"
 
 # ---- conda + env -----------------------------------------------------------
 command -v conda >/dev/null 2>&1 || {
@@ -82,8 +82,16 @@ fetch_ref() {
 for ref in $REFS; do fetch_ref "$ref"; done
 ampflow refs taxonomy status || true
 
+# Taxonomy needs labels, so it takes SILVA (full-length, positional ranks): one common
+# full-length reference for the whole release.
 TAXONOMY_REF="$(ls "$STATE"/refs/silva-138.2.sintax.udb "$STATE"/refs/silva-138.2.sintax.fasta 2>/dev/null | head -1 || true)"
-IDENTITY_REF="$(ls "$STATE"/refs/silva-138.2.sintax.udb "$STATE"/refs/silva-138.2.sintax.fasta 2>/dev/null | head -1 || true)"
+# Identity only asks whether a read is 16S, so it takes the GSR full-length sequences
+# (90,231 of them, no labels needed) because they are far smaller than SILVA, and 24 tasks
+# align at once. SILVA is the fallback.
+IDENTITY_REF="$(ls "$STATE"/refs/gsr-full.udb "$STATE"/refs/gsr-full.fasta 2>/dev/null | head -1 || true)"
+if [ -z "$IDENTITY_REF" ]; then
+  IDENTITY_REF="$(ls "$STATE"/refs/silva-138.2.sintax.udb "$STATE"/refs/silva-138.2.sintax.fasta 2>/dev/null | head -1 || true)"
+fi
 echo "taxonomy ref: ${TAXONOMY_REF:-<missing>}"
 echo "identity ref: ${IDENTITY_REF:-<missing>}"
 
