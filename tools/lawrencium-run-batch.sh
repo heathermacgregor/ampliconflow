@@ -75,9 +75,11 @@ args=()
 [ -n "${TAXONOMY_REF:-}" ] && args+=(--taxonomy-ref "$TAXONOMY_REF")
 # A full-length reference for the identity check goes through the run flags; the taxonomy
 # reference stays independent (detection full-length, assignment subregion).
+[ -n "${CONCURRENCY:-}" ] && args+=(--concurrency "$CONCURRENCY")
 [ -n "${IDENTITY_REF:-}" ] && args+=(--run-flags "--identity-ref $IDENTITY_REF")
 emit "${args[@]+"${args[@]}"}"
 echo "engine: ${ENGINE:-vsearch}  dada2 Rscript: ${DADA2_RSCRIPT:-<none>}"
+echo "concurrency: ${CONCURRENCY:-<24>}"
 echo "partition: ${PARTITION:-<slurm default>}  account: ${ACCOUNT:-<none>}  qos: ${QOS:-<none>}  mem: ${MEM:-<cluster default>}  taxonomy: ${TAXONOMY_REF:-<none>}  identity: ${IDENTITY_REF:-<none>}  time: ${WALLTIME:-24:00:00}"
 
 echo

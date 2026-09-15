@@ -11,6 +11,11 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 
+# How many studies run at once when the caller does not say. Without a cap the array is
+# `%<n-studies>`, i.e. every task runnable at submission -- for 772 studies that floods the
+# queue (and a QoS with a job cap rejects the rest). 24 is a sane shared-cluster default.
+DEFAULT_CONCURRENCY = 24
+
 # The per-task body. Kept as a template so the flags the emitter was given are visible in
 # the file a person has to read at 2 a.m.
 WORKER_TEMPLATE = """#!/bin/bash
@@ -159,7 +164,7 @@ def emit(
         SUBMIT_TEMPLATE.format(
             job_name=job_name,
             last=len(studies) - 1,
-            concurrency=concurrency or len(studies),
+            concurrency=concurrency or min(len(studies), DEFAULT_CONCURRENCY),
             cpus=threads * jobs,
             walltime=walltime,
             logs=logs,
