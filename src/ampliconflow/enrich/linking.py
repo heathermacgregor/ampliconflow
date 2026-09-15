@@ -86,6 +86,37 @@ def normalise_label(value: str) -> str:
     return "".join(tokens)
 
 
+# A label is short. A long value is a sentence from a description, not a sample name.
+LABEL_MAX_LENGTH = 40
+
+
+def row_labels(row: dict[str, Any]) -> list[str]:
+    """Every place an archive row can name a sample.
+
+    The portal's title, alias and description; the run's own description, where a submitter
+    often puts the paper's id when it is nowhere else; and every value of the sample's
+    submitted XML attributes, which is where the archive's custom columns live.
+    """
+    values: list[str] = []
+    for field in (
+        "sample_title",
+        "sample_alias",
+        "sample_description",
+        "description",
+        "run_description",
+    ):
+        text = str(row.get(field) or "").strip()
+        if text and len(text) <= LABEL_MAX_LENGTH:
+            values.append(text)
+    attributes = row.get("attributes")
+    if isinstance(attributes, dict):
+        for value in attributes.values():
+            text = str(value or "").strip()
+            if text and len(text) <= LABEL_MAX_LENGTH:
+                values.append(text)
+    return values
+
+
 def label_keys(value: str) -> tuple[str, ...]:
     """Every key a sample label can be found under, strongest first.
 
@@ -158,8 +189,8 @@ def link_samples(
     by_label_variant: dict[str, list[str]] = {}
     for accession, row in samples.items():
         by_accession_labels[accession.lower()] = accession
-        for field in ("sample_title", "sample_alias", "sample_description"):
-            keys = label_keys(str(row.get(field) or ""))
+        for value in row_labels(row):
+            keys = label_keys(value)
             if not keys:
                 continue
             by_label.setdefault(keys[0], []).append(accession)
@@ -231,8 +262,12 @@ def link_artifact(
     link summary (how many linked, by which key, and what stayed unmatched). Lives here rather
     than in the CLI so it can be tested without a network or a run directory.
     """
+    # Both the supplement's tables and the paper's own printed tables: the methods-adjacent
+    # table is often the one that carries site, treatment and date per sample.
     tables = []
-    for table in (artifact.get("supplement") or {}).get("tables") or []:
+    raw_tables = (artifact.get("supplement") or {}).get("tables") or []
+    raw_tables = list(raw_tables) + list((artifact.get("article") or {}).get("tables") or [])
+    for table in raw_tables:
         parsed = SupplementTable.model_validate(table)
         tables.append(samples_as_columns(parsed, samples) or parsed)
     columns_by_label = {table.label: table.columns for table in tables}
@@ -323,7 +358,7 @@ def _markers(cells: list[str]) -> set[str]:
 
 def _markers_of(sample: dict[str, Any]) -> set[str]:
     """The marker a sample's own label carries (``...-Fun`` means fungal)."""
-    text = " ".join(str(sample.get(key) or "") for key in ("sample_title", "sample_alias"))
+    text = " ".join(row_labels(sample) or [""])
     return {
         MARKER_TOKENS[token] for token in SEPARATORS.split(text.lower()) if token in MARKER_TOKENS
     }

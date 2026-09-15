@@ -43,6 +43,10 @@ ENA = "https://www.ebi.ac.uk/ena/portal/api/filereport"
 # The ENA sample metadata is required, not optional: it is the only side that says what a
 # paper's per-sample row is about. --no-link-samples skips it (faster, linkage-free).
 LINK_SAMPLES = "--no-link-samples" not in sys.argv
+# Link the artifacts already on disk to the archive's samples, without searching the
+# literature again: the search is the slow, rate-limited half, and the tables it found are
+# stored in the artifact. This is how a pass that ran before the flag gets its links.
+RELINK = "--relink" in sys.argv
 
 
 def accessions() -> list[str]:
@@ -94,8 +98,44 @@ def artifact_summary(artifact: Path) -> tuple[int, dict]:
     return len(payload.get("publications") or []), (payload.get("link") or {})
 
 
+def relink_only(accessions_: list[str]) -> int:
+    """Link stored artifacts to the archive's samples, per sample, without re-searching."""
+    from ampliconflow.enrich.linking import link_artifact
+    from ampliconflow.sources.ena import ENASource
+
+    source = ENASource()
+    total = 0
+    for accession in accessions_:
+        path = ARTIFACTS / f"{accession}.json"
+        if not path.exists():
+            print(f"{accession} no artifact", flush=True)
+            continue
+        artifact = json.loads(path.read_text())
+        supplement_tables = (artifact.get("supplement") or {}).get("tables") or []
+        article_tables = (artifact.get("article") or {}).get("tables") or []
+        samples = source.sample_rows(accession)
+        if not samples:
+            print(f"{accession} no ENA samples", flush=True)
+            continue
+        artifact["samples"], artifact["link"] = link_artifact(artifact, samples)
+        path.write_text(json.dumps(artifact, indent=2) + "\n")
+        link = artifact["link"]
+        print(
+            f"{accession} tables={len(supplement_tables)}+{len(article_tables)} "
+            f"samples={len(samples)} linked={link['linked']} {link['strategies']} "
+            f"unmatched_samples={len(link['unmatched_samples'])} "
+            f"unmatched_rows={len(link['unmatched_rows'])}",
+            flush=True,
+        )
+        total += link["linked"]
+    print(f"DONE studies={len(accessions_)} links={total}", flush=True)
+    return 0
+
+
 def main() -> int:
     accs = accessions()
+    if RELINK:
+        return relink_only(accs)
     titles = load_titles()
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     skipped = hit = failed = total_linked = 0

@@ -296,13 +296,18 @@ class ENASource:
             self.store = RawStore(Path(tempfile.gettempdir()) / "ampliconflow" / "raw")
         return self.store
 
-    def sample_rows(self, study_accession: str) -> dict[str, dict[str, Any]]:
+    def sample_rows(
+        self, study_accession: str, *, attributes: bool = True
+    ) -> dict[str, dict[str, Any]]:
         """A study's samples, keyed by accession, holding what the linker reads.
 
         The sample title, alias and description are where a paper's own sample id (R_001,
         S_011) usually survives, and that id is the key that links a published table to an
         archived sample. `lat`/`lon` are parsed out of the ENA `location` string so a table
         that only carries coordinates can link as well.
+
+        `attributes=True` also pulls each sample's submitted XML attributes, because the
+        custom columns are where an id hides when the portal fields do not carry it.
         """
         text, _ = self._get(
             f"{self.portal_url}/filereport",
@@ -311,7 +316,7 @@ class ENASource:
                 "result": "read_run",
                 "format": "tsv",
                 "fields": "sample_accession,sample_title,sample_alias,sample_description,"
-                "library_name,location,country,collection_date",
+                "description,library_name,location,country,collection_date",
             },
         )
         lines = [line for line in text.splitlines() if line.strip()]
@@ -328,6 +333,14 @@ class ENASource:
             record["lat"] = latitude
             record["lon"] = longitude
             rows.setdefault(accession, record)
+        if attributes and rows:
+            # The sample XML carries every submitted attribute, tag and value. That is where
+            # an archive often keeps the identifier a paper uses, and the portal's own field
+            # list does not expose them. Batched, so this is a request or two per study.
+            for sample in self.fetch_samples_xml(sorted(rows), study_accession=study_accession):
+                row = rows.get(sample.accession)
+                if row is not None and sample.attributes:
+                    row["attributes"] = dict(sample.attributes)
         return rows
 
     def _keep(self, accession: str, level: str, payload: object, url: str) -> RawRecord:
