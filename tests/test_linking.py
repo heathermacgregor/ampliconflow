@@ -186,3 +186,21 @@ def test_a_long_description_is_not_treated_as_a_label():
     result = link_samples([table], samples)
 
     assert result.links == []
+
+
+def test_a_row_without_numbers_never_costs_a_scan_per_sample():
+    """The coordinate fallback is the weakest key; a feature row has no coordinates at all."""
+    from ampliconflow.enrich.linking import link_samples
+    from ampliconflow.enrich.supplements import SupplementTable
+
+    table = SupplementTable(
+        label="feature-table",
+        columns=["OTU", "R_001", "R_002"],
+        rows=[["P_0510", "12", "0"], ["P_0511", "0", "3"]],
+    )
+    samples = {f"SAMN{i}": {"sample_title": f"other_{i}", "lat": 1.0, "lon": 2.0} for i in range(200)}
+
+    result = link_samples([table], samples)
+
+    assert result.links == []
+    assert len(result.unmatched_rows) == 2

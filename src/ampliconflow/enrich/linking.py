@@ -333,14 +333,19 @@ def _match_row(
         return _link(candidates[0], row, table, strategy, cell)
     # weakest key: the row carries the sample's coordinates. Samples a few metres apart are
     # not distinguishable this way, so the closest candidate wins rather than the first one.
+    # The row's numbers are read once: a feature table has thousands of cells per row and the
+    # per-sample scan then costs cells x samples x rows (measured: 22 minutes for one study).
+    row_numbers = [number for number in (_number(cell) for cell in cells) if number is not None]
+    if len(row_numbers) < 2:
+        return None
     best: tuple[float, str, float, float] | None = None
     for accession, sample in samples.items():
         latitude = _number(str(sample.get("lat") or ""))
         longitude = _number(str(sample.get("lon") or ""))
         if latitude is None or longitude is None:
             continue
-        row_latitude = _nearest(cells, latitude)
-        row_longitude = _nearest(cells, longitude)
+        row_latitude = _nearest_number(row_numbers, latitude)
+        row_longitude = _nearest_number(row_numbers, longitude)
         if row_latitude is None or row_longitude is None:
             continue
         distance = _distance_km(row_latitude, row_longitude, latitude, longitude)
@@ -368,6 +373,16 @@ def _markers_of(sample: dict[str, Any]) -> set[str]:
     return {
         MARKER_TOKENS[token] for token in SEPARATORS.split(text.lower()) if token in MARKER_TOKENS
     }
+
+
+def _nearest_number(numbers: list[float], value: float, tolerance: float = 0.01) -> float | None:
+    """The closest number in `numbers`, when one is close enough to be that value."""
+    best: float | None = None
+    for number in numbers:
+        distance = abs(number - value)
+        if distance <= tolerance and (best is None or distance < abs(best - value)):
+            best = number
+    return best
 
 
 def _nearest(cells: list[str], value: float, tolerance: float = 0.01) -> float | None:
