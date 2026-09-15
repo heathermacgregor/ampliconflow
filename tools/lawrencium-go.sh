@@ -72,16 +72,12 @@ git pull --ff-only
 git log --oneline -1
 
 # ---- references (the worker cannot run without them) -----------------------
+# One reference at a time, on this login node. `srun` here is a trap: it rejects the
+# batch qos ("Invalid qos specification") and takes the whole run down with it.
 fetch_ref() {
   local name="$1"
   echo "== ref $name =="
-  if command -v srun >/dev/null 2>&1; then
-    srun -n 1 -c "${REF_CPUS:-4}" --mem="${REF_MEM:-16G}" --time="${REF_TIME:-02:00:00}" \
-      ${PARTITION:+--partition="$PARTITION"} ${ACCOUNT:+--account="$ACCOUNT"} \
-      ampflow refs taxonomy fetch "$name" || echo "WARNING: ref $name failed" >&2
-  else
-    nice -n 19 ampflow refs taxonomy fetch "$name" || echo "WARNING: ref $name failed" >&2
-  fi
+  nice -n 19 ampflow refs taxonomy fetch "$name" || echo "WARNING: ref $name failed" >&2
 }
 for ref in $REFS; do fetch_ref "$ref"; done
 ampflow refs taxonomy status || true
@@ -90,6 +86,15 @@ TAXONOMY_REF="$(ls "$STATE"/refs/gsr-full.sintax.udb "$STATE"/refs/gsr-full.sint
 IDENTITY_REF="$(ls "$STATE"/refs/silva-138.2.sintax.udb "$STATE"/refs/silva-138.2.sintax.fasta 2>/dev/null | head -1 || true)"
 echo "taxonomy ref: ${TAXONOMY_REF:-<missing>}"
 echo "identity ref: ${IDENTITY_REF:-<missing>}"
+
+# Never submit a batch the worker cannot run: a missing reference fails 772 tasks in a row.
+if [ -z "$TAXONOMY_REF" ] || [ -z "$IDENTITY_REF" ]; then
+  echo "ERROR: a reference is missing, so the batch was NOT submitted." >&2
+  echo "  taxonomy: ${TAXONOMY_REF:-<missing>}" >&2
+  echo "  identity: ${IDENTITY_REF:-<missing>}" >&2
+  echo "  refs dir: $STATE/refs" >&2
+  exit 1
+fi
 
 # ---- list ------------------------------------------------------------------
 if [ "$SMOKE" = "1" ]; then printf 'PRJEB69514\n' > "$WORK/smoke.txt"; LIST="$WORK/smoke.txt"; fi
