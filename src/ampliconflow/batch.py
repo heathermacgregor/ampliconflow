@@ -52,10 +52,17 @@ if ls {releases_root}/"$ACC"-*/manifest.json >/dev/null 2>&1; then
   log "already released; skip"; exit 0
 fi
 export TMPDIR="${{SLURM_TMPDIR:-${{TMPDIR:-/tmp}}}}"
-{dada2_env}{activate}ENA_PROBE="https://www.ebi.ac.uk/ena/portal/api/summary/PRJEB69514?result=study"
-EGRESS=$(python3 -c \
-  "import urllib.request as u; u.urlopen('$ENA_PROBE', timeout=10).read(1); print('ok')" \
-  2>/dev/null || echo FAIL)
+{dada2_env}{activate}ENA_PROBE="https://www.ebi.ac.uk/ena/portal/api/filereport?accession=PRJEB69514&result=read_run&format=tsv&limit=1"
+EGRESS=$(python3 -c "
+import urllib.request as u, urllib.error as e
+try:
+    u.urlopen('$ENA_PROBE', timeout=15).read(1)
+    print('ok')
+except e.HTTPError:
+    print('ok')  # ENA answered: the network is up, only the status is not our question
+except Exception:
+    print('FAIL')
+" 2>/dev/null || echo FAIL)
 log "egress to ENA: $EGRESS"
 [ "$EGRESS" = "ok" ] || log "WARNING: no ENA egress from this node; --download will fail"
 log "run {engine}: $ACC --download -> $RUNDIR"
