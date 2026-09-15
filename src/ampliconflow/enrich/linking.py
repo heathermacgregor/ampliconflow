@@ -3,8 +3,10 @@
 The supplement is only useful once a row belongs to a sample. Three keys, strongest first:
 
 1. an accession printed in the row (``SAMN...``, ``SAMEA...``, ``ERR...``);
-2. a label that matches the archive's sample title or alias after normalisation — papers
-   print ``Neg.DOC.2`` where the archive has ``Neg-DOC-2-Fun``;
+2. a label that matches the archive's sample title, alias or description: first the
+   archive's own spelling after normalisation (``Neg.DOC.2`` finds ``Neg-DOC-2-Fun``), then a
+   looser spelling of it, because naming differs by digits and separators as well
+   (``R1`` finds ``R_001``, ``S1A3`` finds ``S1_A_3``) and the strategy records which one hit;
 3. the coordinates, with the collection date when both sides carry one.
 
 Every match records which key made it, and every row or sample left unmatched is reported:
@@ -40,6 +42,8 @@ MARKER_TOKENS: dict[str, str] = {
     "rrna": "bac",
 }
 SEPARATORS = re.compile(r"[^a-z0-9]+")
+# A run of digits, so `R_001` and `R1` can be recognised as one identity.
+_NUMERIC = re.compile(r"(\d+)")
 EXCEL_EPOCH = date(1899, 12, 30)  # Excel's day 1, accounting for its 1900 leap-year bug
 EXCEL_SERIAL = range(20_000, 60_000)  # ~1954 to ~2064: the only range worth guessing
 
@@ -82,6 +86,33 @@ def normalise_label(value: str) -> str:
     return "".join(tokens)
 
 
+def label_keys(value: str) -> tuple[str, ...]:
+    """Every key a sample label can be found under, strongest first.
+
+    Papers and archives spell one identity differently: `R_001`, `R1`, `r-1`; or `S1_A_3` and
+    `S1A3`; or `Neg-DOC-2` and `Neg.DOC.2`. The first key is the compact form (case and
+    separators are noise, and a trailing gene token is noise), which is what the archive's own
+    aliases usually reduce to. The second drops leading zeros, so `R_001` finds `R1`. The
+    third keeps the letter and number runs apart, so `S1A3` finds `S1_A_3` and `A1B2` finds
+    `A_1_B_2`. A key only ever adds a candidate: the caller prefers the strongest key that
+    matched, and an ambiguous row is left unlinked rather than guessed.
+    """
+    compact = normalise_label(value)
+    if not compact:
+        return ()
+    keys = [compact]
+    numbers_dropped = _NUMERIC.sub(lambda match: str(int(match.group(1))), compact)
+    if numbers_dropped not in keys:
+        keys.append(numbers_dropped)
+    parts = [part for part in _NUMERIC.split(compact) if part]
+    structured = ".".join(
+        str(int(part)) if part.isdigit() else part for part in parts
+    )
+    if structured not in keys:
+        keys.append(structured)
+    return tuple(keys)
+
+
 def excel_serial_to_date(value: str) -> str | None:
     """An Excel serial number as an ISO date, for the ``43300`` papers print as a date."""
     text = (value or "").strip()
@@ -120,19 +151,33 @@ def link_samples(
     """
     result = LinkResult()
     by_accession_labels: dict[str, str] = {}
+    # Two indexes, so a link can say which kind of match it was: the archive's own spelling,
+    # or a looser spelling of it (leading zeros, separators). The exact index is consulted
+    # first, and a loose key only ever adds a candidate.
     by_label: dict[str, list[str]] = {}
+    by_label_variant: dict[str, list[str]] = {}
     for accession, row in samples.items():
         by_accession_labels[accession.lower()] = accession
-        for key in ("sample_title", "sample_alias", "sample_description"):
-            label = normalise_label(str(row.get(key) or ""))
-            if label:
-                by_label.setdefault(label, []).append(accession)
+        for field in ("sample_title", "sample_alias", "sample_description"):
+            keys = label_keys(str(row.get(field) or ""))
+            if not keys:
+                continue
+            by_label.setdefault(keys[0], []).append(accession)
+            for key in keys[1:]:
+                by_label_variant.setdefault(key, []).append(accession)
 
     linked: set[str] = set()
     for table in tables:
         for index, table_row in enumerate(table.rows):
             hit = _match_row(
-                table_row, table, samples, by_accession_labels, by_label, linked, tolerance_km
+                table_row,
+                table,
+                samples,
+                by_accession_labels,
+                by_label,
+                by_label_variant,
+                linked,
+                tolerance_km,
             )
             if hit is None:
                 result.unmatched_rows.append(f"{table.label}:{index + 1}")
@@ -146,12 +191,74 @@ def link_samples(
     return result
 
 
+def samples_as_columns(table: SupplementTable, samples: dict[str, dict[str, Any]]) -> SupplementTable | None:
+    """A table whose columns name samples, flipped so each row is one sample's data.
+
+    Papers publish feature tables with the samples across the top (``OTU | R_001 | R_002 |
+    ...``), and the linker reads rows, so such a table links to nothing as it stands. Measured
+    on rsos.181693: its supplement is exactly that shape, and the sample ids in the header are
+    the only place the archive's samples are named. Flipping it puts the id in a row, where
+    everything downstream (label, then coordinates) can see it. The label carries a
+    `#columns` suffix so the source table is still identifiable.
+    """
+    labels = {
+        normalise_label(str(row.get(key) or ""))
+        for row in samples.values()
+        for key in ("sample_title", "sample_alias", "sample_description")
+    }
+    labels.discard("")
+    if len(table.columns) < 2 or not table.rows:
+        return None
+    if not any(normalise_label(name) in labels for name in table.columns[1:]):
+        return None
+    header = table.columns[0] or "feature"
+    flipped = SupplementTable(
+        label=f"{table.label}#columns",
+        caption=table.caption,
+        columns=[header] + [row[0] for row in table.rows],
+        rows=[[name] + [row[index + 1] for row in table.rows] for index, name in enumerate(table.columns[1:])],
+        likely_sample_table=True,
+    )
+    return flipped
+
+
+def link_artifact(
+    artifact: dict[str, Any], samples: dict[str, dict[str, Any]]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Link an artifact's supplement tables to samples.
+
+    Returns the per-sample payload (the table's columns, filled from the matched row) and the
+    link summary (how many linked, by which key, and what stayed unmatched). Lives here rather
+    than in the CLI so it can be tested without a network or a run directory.
+    """
+    tables = []
+    for table in (artifact.get("supplement") or {}).get("tables") or []:
+        parsed = SupplementTable.model_validate(table)
+        tables.append(samples_as_columns(parsed, samples) or parsed)
+    columns_by_label = {table.label: table.columns for table in tables}
+    linked = link_samples(tables, samples)
+    payload = {
+        item.sample_accession: dict(
+            zip(columns_by_label.get(item.table, []), item.row, strict=False)
+        )
+        for item in linked.links
+    }
+    summary = {
+        "linked": len(linked.links),
+        "strategies": linked.strategies,
+        "unmatched_samples": linked.unmatched_samples,
+        "unmatched_rows": linked.unmatched_rows,
+    }
+    return payload, summary
+
+
 def _match_row(
     row: list[str],
     table: SupplementTable,
     samples: dict[str, dict[str, Any]],
     by_accession_labels: dict[str, str],
     by_label: dict[str, list[str]],
+    by_label_variant: dict[str, list[str]],
     linked: set[str],
     tolerance_km: float,
 ) -> Link | None:
@@ -161,11 +268,18 @@ def _match_row(
             return _link(by_accession_labels[cell.lower()], row, table, "accession", cell)
     markers = _markers(cells)
     for cell in cells:
-        candidates = [
-            accession
-            for accession in by_label.get(normalise_label(cell), [])
-            if accession not in linked
-        ]
+        # the strongest key that matched decides, and the strategy says which one it was
+        keys = label_keys(cell)
+        candidates: list[str] = []
+        strategy = "label"
+        if keys:
+            candidates = [a for a in by_label.get(keys[0], []) if a not in linked]
+        if not candidates:
+            for key in keys:
+                candidates = [a for a in by_label_variant.get(key, []) if a not in linked]
+                if candidates:
+                    strategy = "label:variant"
+                    break
         if not candidates:
             continue
         # one label, several samples (a bacterial and a fungal run of one community): the
@@ -175,7 +289,7 @@ def _match_row(
                 accession for accession in candidates if _markers_of(samples[accession]) & markers
             ]
             candidates = preferred or candidates
-        return _link(candidates[0], row, table, "label", cell)
+        return _link(candidates[0], row, table, strategy, cell)
     # weakest key: the row carries the sample's coordinates. Samples a few metres apart are
     # not distinguishable this way, so the closest candidate wins rather than the first one.
     best: tuple[float, str, float, float] | None = None

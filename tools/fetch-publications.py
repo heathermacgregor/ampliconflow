@@ -40,6 +40,9 @@ ARTIFACTS = ROOT / "publications"
 TITLES = Path(os.environ.get("TITLES", os.path.expanduser("~/amplicon/study_titles.tsv")))
 LOG = Path(os.environ.get("PUBLOG", os.path.expanduser("~/amplicon/publications.log")))
 ENA = "https://www.ebi.ac.uk/ena/portal/api/filereport"
+# The ENA sample metadata is required, not optional: it is the only side that says what a
+# paper's per-sample row is about. --no-link-samples skips it (faster, linkage-free).
+LINK_SAMPLES = "--no-link-samples" not in sys.argv
 
 
 def accessions() -> list[str]:
@@ -82,18 +85,20 @@ def load_titles() -> dict[str, str]:
     return known
 
 
-def papers_in(artifact: Path) -> int:
+def artifact_summary(artifact: Path) -> tuple[int, dict]:
+    """How many papers were found, and how the link to the study's samples went."""
     try:
-        return len(json.loads(artifact.read_text()).get("publications") or [])
+        payload = json.loads(artifact.read_text())
     except Exception:  # noqa: BLE001 - a half-written artifact counts as nothing found
-        return 0
+        return 0, {}
+    return len(payload.get("publications") or []), (payload.get("link") or {})
 
 
 def main() -> int:
     accs = accessions()
     titles = load_titles()
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
-    skipped = hit = failed = 0
+    skipped = hit = failed = total_linked = 0
     print(f"list: {LIST} ({len(accs)} studies)  artifacts: {ARTIFACTS}", flush=True)
     for index, accession in enumerate(accs, 1):
         artifact = ARTIFACTS / f"{accession}.json"
@@ -107,23 +112,31 @@ def main() -> int:
         command = [sys.executable, "-m", "ampliconflow.cli", "enrich", "publications", accession]
         if titles[accession]:
             command += ["--title", titles[accession]]
+        if LINK_SAMPLES:
+            # Required, not optional: without the archive's own sample metadata there is
+            # nothing to link a paper's rows to, and the paper is only half the value.
+            command += ["--ena-samples"]
         started = time.time()
         done = subprocess.run(command, capture_output=True, text=True)
         elapsed = time.time() - started
-        count = papers_in(artifact)
+        count, link = artifact_summary(artifact)
         if done.returncode == 0:
             hit += 1 if count else 0
         else:
             failed += 1
+        linked = link.get("linked") or 0
+        if linked:
+            total_linked += linked
         line = (
-            f"{index}/{len(accs)} {accession} papers={count} {elapsed:.0f}s"
+            f"{index}/{len(accs)} {accession} papers={count} linked={linked}"
+            f"{' ' + str(link.get('strategies')) if link.get('strategies') else ''} {elapsed:.0f}s"
             f"{'' if done.returncode == 0 else f' EXIT={done.returncode}'}"
         )
         print(line, flush=True)
         with LOG.open("a") as handle:
             handle.write(line + "\n")
     print(f"DONE studies={len(accs)} skipped={skipped} searched={len(accs) - skipped} "
-          f"with-papers={hit} failed={failed}", flush=True)
+          f"with-papers={hit} sample-links={total_linked} failed={failed}", flush=True)
     return 0
 
 

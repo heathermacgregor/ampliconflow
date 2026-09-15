@@ -243,3 +243,12 @@ def test_run_by_accession_returns_a_single_run_with_urls(tmp_path: Path) -> None
     assert run.accession == "ERR1"
     assert run.layout.value == "paired"
     assert run.urls and run.urls[0].startswith("https://")
+
+
+def test_the_ena_location_string_becomes_decimal_coordinates():
+    from ampliconflow.sources.ena import location_to_lat_lon
+
+    assert location_to_lat_lon("35.033 N 135.784 E") == (35.033, 135.784)
+    assert location_to_lat_lon("33.9 S 151.2 W") == (-33.9, -151.2)
+    assert location_to_lat_lon("Japan:Kyoto") == (None, None)
+    assert location_to_lat_lon(None) == (None, None)

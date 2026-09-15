@@ -1416,6 +1416,12 @@ def enrich_sources(cfg, query, only, limit):
     type=click.Path(path_type=str),
     help="Also write metadata/<accession>.enrichment.json here, for `publish`",
 )
+@click.option(
+    "--ena-samples/--no-ena-samples",
+    default=False,
+    help="Fetch the study's ENA sample metadata and link the paper's tables to its samples, "
+    "per sample, without a --run-dir",
+)
 @click.pass_obj
 def enrich_publications(
     cfg,
@@ -1429,6 +1435,7 @@ def enrich_publications(
     full_text,
     supplements,
     run_dir,
+    ena_samples,
 ):
     """Find the papers a study's data was published in (Europe PMC, then PubMed)."""
     from .cache import MetadataCache
@@ -1584,30 +1591,28 @@ def enrich_publications(
             ),
         },
     }
-    formats.write_json(cfg.path("publications", f"{accession}.json"), artifact)
-    # With the run's own sample table on hand, link the paper's rows to samples one by one.
+    # Link the paper's rows to samples, one row at a time. The run's own sample table wins;
+    # with --ena-samples the archive's metadata stands in for it, which is what a study
+    # processed elsewhere has. A paper's own sample id (R_001, S_011) usually survives in the
+    # ENA sample title or alias, and that id is the key this links on.
+    from .enrich.linking import link_artifact
+
+    samples = None
     samples_path = Path(run_dir) / "metadata" / f"{accession}.samples.json" if run_dir else None
     if samples_path and samples_path.exists():
-        from .enrich.linking import link_samples
-        from .enrich.supplements import SupplementTable
+        samples = formats.read_json(samples_path)
+    elif ena_samples:
+        from .sources.ena import ENASource
 
-        archive_tables = [
-            SupplementTable.model_validate(table) for table in artifact["supplement"]["tables"]
-        ]
-        columns_by_label = {table.label: table.columns for table in archive_tables}
-        linked = link_samples(archive_tables, formats.read_json(samples_path))
-        artifact["samples"] = {
-            item.sample_accession: dict(
-                zip(columns_by_label.get(item.table, []), item.row, strict=False)
-            )
-            for item in linked.links
-        }
-        artifact["link"] = {
-            "linked": len(linked.links),
-            "strategies": linked.strategies,
-            "unmatched_samples": linked.unmatched_samples,
-            "unmatched_rows": linked.unmatched_rows,
-        }
+        response_cache = (
+            MetadataCache(cfg.path("cache"), ttl_days=cfg.cache_ttl_days)
+            if cfg.cache_enabled
+            else None
+        )
+        samples = ENASource(cache=response_cache).sample_rows(accession) or None
+    if samples:
+        artifact["samples"], artifact["link"] = link_artifact(artifact, samples)
+    formats.write_json(cfg.path("publications", f"{accession}.json"), artifact)
     if run_dir:
         formats.write_json(Path(run_dir) / "metadata" / f"{accession}.enrichment.json", artifact)
     if cfg.as_json:

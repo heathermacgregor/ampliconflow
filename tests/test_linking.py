@@ -84,3 +84,72 @@ def test_a_sample_links_once_and_a_row_twice_is_not_a_second_link():
     result = link_samples([table], SAMPLES)
     assert len(result.links) == 2
     assert result.strategies == {"label": 2}
+
+
+def test_the_paper_id_in_the_ena_title_is_what_links():
+    """The measured case: a paper prints its samples across the top, R_001 and R_002.
+
+    The archive carries the same id in the sample title, R_001_16S and R_001__ITS. The table
+    has to be flipped first (the linker reads rows), and then the row's own marker column
+    picks the 16S run over the ITS one. This is the whole recipe for rsos.181693.
+    """
+    from ampliconflow.enrich.linking import link_artifact
+
+    artifact = {
+        "supplement": {
+            "tables": [
+                {
+                    "label": "supp7",
+                    "columns": ["OTU", "R_001", "R_002"],
+                    "rows": [["P_0510", "12", "0"]],
+                }
+            ]
+        }
+    }
+    samples = {
+        "SAMD00117951": {"sample_title": "R_001_16S", "lat": None, "lon": None},
+        "SAMD00117999": {"sample_title": "R_001__ITS", "lat": None, "lon": None},
+    }
+
+    payload, summary = link_artifact(artifact, samples)
+
+    assert summary["linked"] == 1
+    assert summary["strategies"] == {"label": 1}
+    assert "SAMD00117951" in payload
+    assert payload["SAMD00117951"]["P_0510"] == "12"
+    assert summary["unmatched_samples"] == ["SAMD00117999"]
+
+
+def test_one_identity_written_several_ways_still_links():
+    """Naming differs between a paper and an archive; the label must not have to be identical."""
+    from ampliconflow.enrich.linking import label_keys, link_samples
+    from ampliconflow.enrich.supplements import SupplementTable
+
+    assert label_keys("R_001_16S")[0] == "r001"
+    assert "r1" in label_keys("R_001")                     # leading zeros dropped
+    assert "s.1.a.3" in label_keys("S1A3")                 # letter/digit runs kept apart
+
+    table = SupplementTable(label="t", columns=["sample", "value"],
+                            rows=[["R1", "7"], ["S_1_A_3", "9"]])
+    samples = {
+        "SAMN1": {"sample_title": "R_001_16S"},
+        "SAMN2": {"sample_title": "S1A3"},
+    }
+    result = link_samples([table], samples)
+
+    assert {link.sample_accession for link in result.links} == {"SAMN1", "SAMN2"}
+    # S_1_A_3 compacts to the archive's own spelling (label); R1 needs the loose key (variant)
+    assert result.strategies == {"label": 1, "label:variant": 1}
+    assert result.unmatched_samples == []
+
+
+def test_a_variant_key_never_crosses_to_a_different_sample():
+    from ampliconflow.enrich.linking import link_samples
+    from ampliconflow.enrich.supplements import SupplementTable
+
+    table = SupplementTable(label="t", columns=["sample", "value"], rows=[["R_10", "1"]])
+    samples = {"SAMN1": {"sample_title": "R_001"}, "SAMN2": {"sample_title": "R_010"}}
+
+    result = link_samples([table], samples)
+
+    assert [link.sample_accession for link in result.links] == ["SAMN2"]

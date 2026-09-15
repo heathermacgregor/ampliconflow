@@ -253,6 +253,21 @@ def parse_sample_xml(text: str) -> list[dict[str, Any]]:
     return records
 
 
+_LOCATION = re.compile(r"(-?\d+(?:\.\d+)?)\s*([NS])\s+(-?\d+(?:\.\d+)?)\s*([EW])", re.I)
+
+
+def location_to_lat_lon(text: str | None) -> tuple[float | None, float | None]:
+    """Decimal latitude and longitude from an ENA `location` string (`35.033 N 135.784 E`)."""
+    match = _LOCATION.search(text or "")
+    if not match:
+        return None, None
+    latitude, north_south, longitude, east_west = match.groups()
+    return (
+        float(latitude) * (-1 if north_south.upper() == "S" else 1),
+        float(longitude) * (-1 if east_west.upper() == "W" else 1),
+    )
+
+
 class ENASource:
     """Fetch ENA metadata raw, keep it, and expose thin parsed models."""
 
@@ -280,6 +295,40 @@ class ENASource:
         if self.store is None:
             self.store = RawStore(Path(tempfile.gettempdir()) / "ampliconflow" / "raw")
         return self.store
+
+    def sample_rows(self, study_accession: str) -> dict[str, dict[str, Any]]:
+        """A study's samples, keyed by accession, holding what the linker reads.
+
+        The sample title, alias and description are where a paper's own sample id (R_001,
+        S_011) usually survives, and that id is the key that links a published table to an
+        archived sample. `lat`/`lon` are parsed out of the ENA `location` string so a table
+        that only carries coordinates can link as well.
+        """
+        text, _ = self._get(
+            f"{self.portal_url}/filereport",
+            {
+                "accession": study_accession,
+                "result": "read_run",
+                "format": "tsv",
+                "fields": "sample_accession,sample_title,sample_alias,sample_description,"
+                "library_name,location,country,collection_date",
+            },
+        )
+        lines = [line for line in text.splitlines() if line.strip()]
+        if len(lines) < 2:
+            return {}
+        header = lines[0].split("\t")
+        rows: dict[str, dict[str, Any]] = {}
+        for line in lines[1:]:
+            record = dict(zip(header, line.split("\t"), strict=False))
+            accession = (record.get("sample_accession") or "").strip()
+            if not accession:
+                continue
+            latitude, longitude = location_to_lat_lon(record.get("location"))
+            record["lat"] = latitude
+            record["lon"] = longitude
+            rows.setdefault(accession, record)
+        return rows
 
     def _keep(self, accession: str, level: str, payload: object, url: str) -> RawRecord:
         return self._raw_store().put(accession, level, payload, url)
