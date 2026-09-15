@@ -23,6 +23,7 @@ the protocol extraction that consumes it is a later increment.
 
 from __future__ import annotations
 
+import os
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -56,6 +57,13 @@ OPENALEX = "https://api.openalex.org/works"
 CROSSREF = "https://api.crossref.org/works"
 UNPAYWALL = "https://api.unpaywall.org/v2/{doi}"
 MAILTO = "macgregor@berkeley.edu"  # a polite contact for the open APIs that ask for one
+# A web search is the only index that sees a paywalled paper's data-availability statement,
+# where the accession usually lives. Firecrawl is the search API; the key is read from the
+# environment so the package carries no secret. No key means the search is skipped.
+WEB_SEARCH = "https://api.firecrawl.dev/v1/search"
+WEB_SEARCH_KEY_ENV = "FIRECRAWL_API_KEY"
+DOI_RE = re.compile(r"10\.\d{4,9}/[-._;()/:A-Za-z0-9]+")
+PII_RE = re.compile(r"S\d{10,}")
 # A scored title match below this (or sharing fewer words) is not close enough to keep.
 TITLE_CANDIDATE_THRESHOLD = 0.55
 TITLE_CANDIDATE_MIN_SHARED = 3
@@ -90,6 +98,12 @@ class Publication(BaseModel):
     provenance: dict[str, Any] = Field(default_factory=dict)
 
 
+def _first(pattern: re.Pattern[str], text: str) -> str | None:
+    """First regex match in a string, or None."""
+    match = pattern.search(text or "")
+    return match.group(0) if match else None
+
+
 def _clean_title(title: str) -> str:
     """A title as a query term: drop the punctuation that breaks a phrase search."""
     return " ".join(part for part in title.replace('"', " ").replace(":", " ").split())
@@ -118,7 +132,7 @@ class PublicationFinder:
 
     # A 5xx from a public API is normal; a lookup should survive it. Retry, then let the
     # caller move on to the other source rather than failing the whole search.
-    @retry(stop=stop_after_attempt(4), wait=wait_exponential(multiplier=1, max=10), reraise=True)
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, max=5), reraise=True)
     def _get(self, url: str, params: dict[str, Any]) -> tuple[str, str]:
         """One GET as text, through the cache. Returns (text, canonical url)."""
         key = cache_key(url, params)
@@ -135,6 +149,117 @@ class PublicationFinder:
         if self.cache is not None:
             self.cache.put(key, response.text, url=str(response.request.url))
         return response.text, str(response.request.url)
+
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, max=5), reraise=True)
+    def _post(self, url: str, body: dict[str, Any], headers: dict[str, str]) -> tuple[str, str]:
+        """One POST as text, through the cache. Returns (text, canonical url)."""
+        key = cache_key(url, body)
+        canonical = f"{url}?{urlencode(sorted((k, str(v)) for k, v in body.items()))}"
+        if self.cache is not None:
+            cached = self.cache.get(key)
+            if cached is not None:
+                return cached, canonical
+        try:
+            response = self.client.post(url, json=body, headers=headers)
+            response.raise_for_status()
+        except httpx.HTTPError as error:  # pragma: no cover - depends on the network
+            raise SourceError(f"{url} failed: {error}") from error
+        if self.cache is not None:
+            self.cache.put(key, response.text, url=str(response.request.url))
+        return response.text, str(response.request.url)
+
+    def web_search(self, query: str, *, accession: str, limit: int = 5) -> list[Publication]:
+        """A general web search, the only index that sees a paywalled data statement.
+
+        A paywalled paper names its accession only in its data-availability section, which
+        Europe PMC, OpenAlex and Crossref do not hold, but a web index does. Needs a search
+        API key (`FIRECRAWL_API_KEY`); with no key the search is skipped, not failed. A
+        ScienceDirect PII in the result is resolved to the DOI of record through Crossref.
+        """
+        key = os.environ.get(WEB_SEARCH_KEY_ENV)
+        if not key:
+            return []
+        text, url = self._post(
+            WEB_SEARCH, {"query": query, "limit": limit}, {"Authorization": f"Bearer {key}"}
+        )
+        payload = self._json(text, url)
+        provenance = self._keep(accession, f"web_{_slug(query)}", payload, url)
+        found: list[Publication] = []
+        for row in payload.get("data") or []:
+            link = str(row.get("url") or "")
+            title = row.get("title")
+            snippet = row.get("description") or ""
+            doi = _first(DOI_RE, link) or _first(DOI_RE, snippet)
+            pii = _first(PII_RE, link) or _first(PII_RE, snippet)
+            if pii and not doi:
+                resolved = self._try_value(
+                    "crossref pii",
+                    lambda pii=pii: self.crossref_identifier(pii, accession=accession),
+                    None,
+                )
+                if resolved is not None:
+                    doi = resolved.doi or doi
+                    title = resolved.title or title
+            found.append(
+                Publication(
+                    source="web",
+                    id=doi or pii or link or str(title or ""),
+                    doi=doi,
+                    title=title,
+                    url=link or None,
+                    abstract=snippet or None,
+                    provenance=provenance,
+                )
+            )
+        return [publication for publication in found if publication.id]
+
+    def _prefer_open_access(self, publication: Publication, *, accession: str) -> None:
+        """Point a publication at an open-access copy when one exists (OpenAlex), so a
+        release links a non-paywalled source where possible. Leaves it alone otherwise."""
+        if not publication.doi or publication.open_access:
+            return
+        work = self._try_value(
+            "openalex oa",
+            lambda doi=publication.doi: self.openalex_work(doi, accession=accession),
+            None,
+        )
+        if not work:
+            return
+        best = work.get("best_oa_location") or {}
+        oa_url = best.get("pdf_url") or best.get("landing_page_url")
+        if oa_url:
+            publication.open_access = True
+            publication.url = oa_url
+
+    def crossref_identifier(self, value: str, *, accession: str) -> Publication | None:
+        """A work by DOI, or by an Elsevier PII (`alternative-id`), as the DOI of record."""
+        if value.startswith("10."):
+            text, url = self._get(f"{CROSSREF}/{value}", {})
+        else:
+            text, url = self._get(
+                CROSSREF, {"filter": f"alternative-id:{value}", "rows": 1, "mailto": MAILTO}
+            )
+        payload = self._json(text, url)
+        if value.startswith("10."):
+            item = payload.get("message") or {}
+        else:
+            items = (payload.get("message") or {}).get("items") or []
+            item = items[0] if items else None
+        if not item:
+            return None
+        doi = item.get("DOI")
+        publication = Publication(
+            source="crossref",
+            id=doi or value,
+            doi=doi,
+            title=(item.get("title") or [None])[0],
+            journal=(item.get("container-title") or [None])[0],
+            year=_year((item.get("issued") or {}).get("date-parts", [[None]])[0][0]),
+            affiliations=_crossref_affiliations(item),
+            url=item.get("URL"),
+            provenance=self._keep(accession, f"crossref_identifier_{_slug(value)}", payload, url),
+        )
+        return publication
 
     def _keep(self, accession: str, level: str, payload: Any, url: str) -> dict[str, Any]:
         """Hand a response to the raw store and build the provenance block."""
@@ -262,11 +387,10 @@ class PublicationFinder:
 
     # -- searching more than one index -----------------------------------------
 
-    def openalex(self, query: str, *, accession: str, limit: int = 10) -> list[Publication]:
-        """OpenAlex title search; carries every author's institutions and the preprints."""
-        text, url = self._get(OPENALEX, {"search": query, "per-page": limit, "mailto": MAILTO})
-        payload = self._json(text, url)
-        provenance = self._keep(accession, f"openalex_{_slug(query)}", payload, url)
+    def _openalex_rows(
+        self, payload: dict[str, Any], provenance: dict[str, Any]
+    ) -> list[Publication]:
+        """OpenAlex results as Publications (shared by the title and full-text searches)."""
         found: list[Publication] = []
         for row in payload.get("results", []) or []:
             doi = (row.get("doi") or "").replace("https://doi.org/", "") or None
@@ -287,6 +411,29 @@ class PublicationFinder:
                 )
             )
         return [publication for publication in found if publication.id]
+
+    def openalex(self, query: str, *, accession: str, limit: int = 10) -> list[Publication]:
+        """OpenAlex title search; carries every author's institutions and the preprints."""
+        text, url = self._get(OPENALEX, {"search": query, "per-page": limit, "mailto": MAILTO})
+        payload = self._json(text, url)
+        provenance = self._keep(accession, f"openalex_{_slug(query)}", payload, url)
+        return self._openalex_rows(payload, provenance)
+
+    def openalex_fulltext(
+        self, query: str, *, accession: str, limit: int = 10
+    ) -> list[Publication]:
+        """OpenAlex full-text search: finds an accession named in a paper's body text.
+
+        A paper states its data accession in the data-availability section, which the
+        full-text index covers and the title/abstract fields do not. This is the same
+        evidence a web search uses.
+        """
+        text, url = self._get(
+            OPENALEX, {"filter": f"fulltext.search:{query}", "per-page": limit, "mailto": MAILTO}
+        )
+        payload = self._json(text, url)
+        provenance = self._keep(accession, f"openalex_fulltext_{_slug(query)}", payload, url)
+        return self._openalex_rows(payload, provenance)
 
     def crossref(self, query: str, *, accession: str, limit: int = 10) -> list[Publication]:
         """Crossref bibliographic search; the DOI of record, with author affiliations."""
@@ -391,9 +538,12 @@ class PublicationFinder:
            appears in the paper's author affiliations.
 
         When nothing exact or declared is found, a wider pass also searches the accessions
-        themselves as free text (the study, its alternates, a sample), because a paper
-        usually names its data in the data-availability statement even when its title says
-        something else. `accessions` adds more to try; the study accession is always tried.
+        themselves, because a paper usually names its data in the data-availability statement
+        even when its title says something else. That statement is in the full text, so the
+        accession is searched there (Europe PMC `FULL_TEXT`/`ACCESSION_ID`, OpenAlex
+        `fulltext.search`, PubMed) and a verbatim hit is returned as a match; the looser
+        title/term searches are leads the organization has to confirm. `accessions` adds more
+        to try; the study accession is always tried.
 
         A person may also accept a lead or reject a false one `review` (`Review`): a
         rejected paper leaves the results and the leads, an accepted one is promoted to
@@ -488,26 +638,40 @@ class PublicationFinder:
             for term in dict.fromkeys(accessions or ([accession] if accession else [])):
                 if term:
                     terms.append((term, "accession"))
+            wide = max(limit * 2, 10)
+
+            def _epmc(query: str) -> list[Publication]:
+                return self.europepmc(query, accession=key, limit=wide)
+
+            def _openalex(query: str) -> list[Publication]:
+                return self.openalex(query, accession=key, limit=wide)
+
+            def _openalex_ft(query: str) -> list[Publication]:
+                return self.openalex_fulltext(query, accession=key, limit=wide)
+
+            def _crossref(query: str) -> list[Publication]:
+                return self.crossref(query, accession=key, limit=wide)
+
             for term, kind in terms:
+                if kind == "accession":
+                    # A paper states its accession in the data-availability statement, which
+                    # lives in the full text, not the title: search it there, the way a web
+                    # search does. A verbatim accession hit is strong evidence, so it is
+                    # returned as a match; the looser term searches stay leads that the
+                    # organization has to confirm.
+                    quoted = f'"{term}"'
+                    strong = (
+                        ("europepmc fulltext", lambda q=f"FULL_TEXT:{quoted}": _epmc(q)),
+                        ("openalex fulltext", lambda t=term: _openalex_ft(t)),
+                    )
+                    for what, call in strong:
+                        for publication in search(f"{what} {kind}", call):
+                            publication.match = "accession"
+                            found.append(publication)
                 for what, call in (
-                    (
-                        "europepmc",
-                        lambda term=term: self.europepmc(
-                            term, accession=key, limit=max(limit * 2, 10)
-                        ),
-                    ),
-                    (
-                        "openalex",
-                        lambda term=term: self.openalex(
-                            term, accession=key, limit=max(limit * 2, 10)
-                        ),
-                    ),
-                    (
-                        "crossref",
-                        lambda term=term: self.crossref(
-                            term, accession=key, limit=max(limit * 2, 10)
-                        ),
-                    ),
+                    ("europepmc", lambda t=term: _epmc(t)),
+                    ("openalex", lambda t=term: _openalex(t)),
+                    ("crossref", lambda t=term: _crossref(t)),
                 ):
                     for publication in search(f"{what} {kind}", call):
                         score, shared = _title_similarity(
@@ -520,6 +684,22 @@ class PublicationFinder:
                         ):
                             publication.match = "candidate"
                             self.candidates.append(publication)
+
+        # Last resort, and the one that matches a plain web search: a paywalled paper names
+        # its accession only in its data-availability statement, which the open indexes do
+        # not hold but a web index does. Needs a search key; without one this is a no-op.
+        if accession and not found and not declared_pmids:
+            # Not counted as a primary source: a missing search key must not make an
+            # otherwise-all-failed search look like it had an answer (it is a no-op).
+            for publication in self._try(
+                "web search",
+                lambda: self.web_search(accession, accession=key, limit=max(limit, 5)),
+            ):
+                publication.match = "accession"
+                # Prefer a non-paywalled source: a web hit is often the publisher's
+                # paywalled page, so point the record at the open copy when one exists.
+                self._prefer_open_access(publication, accession=key)
+                found.append(publication)
 
         if not found and searched and failed == searched:
             raise SourceError("every source failed: " + "; ".join(self.failures))

@@ -652,3 +652,74 @@ def test_a_pdf_is_read_when_there_is_no_open_access_xml(tmp_path, monkeypatch):
 
     assert found[0].methods and "DNeasy" in found[0].methods
     assert found[0].full_text_source == "pdf:pypdf"
+
+
+def test_web_search_finds_a_paywalled_paper_by_accession(monkeypatch):
+    """The case the open indexes miss: a paywalled paper names its data only in its
+    data-availability statement, which a web search sees (PRJNA1285686 / envpol)."""
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "test-key")
+    from ampliconflow.enrich import publications as pub
+
+    pii = "S0269749125013685"
+    web = {
+        "success": True,
+        "data": [
+            {
+                "url": f"https://www.sciencedirect.com/science/article/pii/{pii}",
+                "title": "Interactive effects of heavy metals and soil conditioners",
+                "description": "Data are available under BioProject PRJTEST.",
+            }
+        ],
+    }
+    crossref = {
+        "message": {
+            "items": [
+                {
+                    "DOI": "10.1016/j.envpol.2025.126995",
+                    "title": ["Interactive effects of heavy metals and soil conditioners"],
+                    "container-title": ["Environmental Pollution"],
+                    "issued": {"date-parts": [[2025]]},
+                    "author": [{"given": "A", "family": "B"}],
+                }
+            ]
+        }
+    }
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(ENA_XML).mock(return_value=httpx.Response(200, text=ENA_STUDY))
+        mock.get(pub.NCBI_EFETCH).mock(return_value=httpx.Response(200, text=EMPTY_BIOPROJECT))
+        # every open index comes back empty
+        mock.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_EMPTY))
+        mock.get(pub.PUBMED_SEARCH).mock(return_value=httpx.Response(200, json={"esearchresult": {"idlist": []}}))
+        # OpenAlex: nothing by title, but an open-access copy for the resolved DOI
+        mock.get(url__regex=r"https://api\.openalex\.org/works.*").mock(
+            return_value=httpx.Response(
+                200,
+                json={
+                    "results": [],
+                    "best_oa_location": {
+                        "pdf_url": "https://example.org/oa.pdf",
+                        "landing_page_url": "https://example.org/oa",
+                    },
+                },
+            )
+        )
+        mock.get(pub.CROSSREF).mock(return_value=httpx.Response(200, json=crossref))
+        mock.post(pub.WEB_SEARCH).mock(return_value=httpx.Response(200, json=web))
+
+        finder = PublicationFinder()
+        found = finder.find(
+            title="Soil Samples", accession="PRJTEST", limit=5, full_text=False, supplements=False
+        )
+
+    assert len(found) == 1
+    assert found[0].doi == "10.1016/j.envpol.2025.126995"
+    assert found[0].match == "accession"
+    # a non-paywalled copy is preferred over the publisher's paywalled page
+    assert found[0].open_access is True
+    assert found[0].url == "https://example.org/oa.pdf"
+
+
+def test_web_search_is_skipped_without_a_key(monkeypatch):
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+    finder = PublicationFinder()
+    assert finder.web_search("PRJTEST", accession="PRJTEST") == []

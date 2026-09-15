@@ -53,8 +53,8 @@ log "run done (${{SECONDS}}s)"
 log "enrich: publications"
 {ampflow} enrich publications "$ACC" --run-dir "$RUNDIR" || log "enrich failed (continuing)"
 log "enrich done (${{SECONDS}}s)"
-log "publish -> $RELEASE"
 RELEASE={releases_root}/"$ACC"-$(date +%Y%m%d)
+log "publish -> $RELEASE"
 {ampflow} publish "$RUNDIR" --out "$RELEASE" {publish_flags}
 # Keep the evidence (qc reports, ingest tables, manifest); drop only the bulk reads/tables.
 rm -rf "$RUNDIR"/reads "$RUNDIR"/trimmed "$RUNDIR"/merged "$RUNDIR"/table
