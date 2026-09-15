@@ -5,6 +5,16 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-09-14
+
+First release: the end-to-end pipeline, the release contract, and the quality gate.
+
+Highlights: `find` (ENA/SRA discovery), raw-first ingest, the QC checkers and gate, trimming
+(including opt-in quality trimming), merging, the vsearch and DADA2 feature backends, taxonomy,
+`enrich publications` (paper linkage with full-text and web fallbacks), and `publish` with a
+release-level quality gate (chimera rate, taxonomy classified, depth floor, comparability
+reference, per-run warnings surfaced).
+
 ### Added
 - `ampflow import-h5ad`: convert a legacy `workflow_16s` per-study h5ad (obs = runs with
   portal metadata, var = a `Taxon` string, a `Confidence` and the representative

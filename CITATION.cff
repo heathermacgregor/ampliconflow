@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use ampliconflow, please cite this release and the archived data release."
+title: "ampliconflow"
+abstract: >-
+  End-to-end amplicon processing with a built-in study discovery layer: ENA/SRA discovery,
+  QC and gating, trimming and merging, ASV/OTU feature tables (vsearch or DADA2), taxonomy,
+  publication linkage, and a harmonized release contract with a quality gate.
+type: software
+version: "0.1.0"
+date-released: "2026-09-14"
+license: MIT
+repository-code: "https://github.com/heathermacgregor/ampliconflow"
+authors:
+  - name: "ampliconflow contributors"

@@ -1119,6 +1119,12 @@ def merge(cfg, r1, r2, destination, min_overlap, mismatches, error_rate, max_rea
     help="Fail on the correctness warnings (amplicon length, adapter read-through)",
 )
 @click.option(
+    "--publication",
+    is_flag=True,
+    default=False,
+    help="Publication-grade defaults: --strict-release plus --max-unclassified 0.5",
+)
+@click.option(
     "--site",
     "site_dir",
     default=None,
@@ -1138,11 +1144,17 @@ def publish(
     min_qc_pass_rate,
     max_unclassified,
     strict_release,
+    publication,
     site_dir,
 ):
     """Convert a pipeline run directory into the web release layout (contract v0.1)."""
     from .pipeline import read_manifest
     from .publish import write_release
+
+    if publication:
+        strict_release = True
+        if max_unclassified == 1.0:
+            max_unclassified = 0.5
 
     if out_dir is None:
         # A release is the unit the site and the data store consume, so it lands under the
