@@ -27,9 +27,9 @@ from __future__ import annotations
 
 import gzip
 import re
-from typing import Any
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 DEFAULT_MAX_READS = 1_000
 
@@ -305,7 +305,11 @@ def verify_instrument(
         if meta_platform == head_platform:
             add("platform_vs_headers", "pass", f"{head_platform} from both metadata and headers")
         else:
-            add("platform_vs_headers", "fail", f"metadata {meta_platform} vs headers {head_platform}")
+            add(
+                "platform_vs_headers",
+                "fail",
+                f"metadata {meta_platform} vs headers {head_platform}",
+            )
     else:
         add(
             "platform_vs_headers",
@@ -316,7 +320,10 @@ def verify_instrument(
     model_metadata_clean = (model_metadata or "").strip()
     hint = header.model_hint
     if model_metadata_clean and hint:
-        if model_metadata_clean.lower() in hint.lower() or hint.lower() in model_metadata_clean.lower():
+        if (
+            model_metadata_clean.lower() in hint.lower()
+            or hint.lower() in model_metadata_clean.lower()
+        ):
             add("model_vs_header_hint", "pass", f"{model_metadata_clean} matches hint {hint}")
         else:
             add(

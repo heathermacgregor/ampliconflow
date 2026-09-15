@@ -54,7 +54,9 @@ def test_version_reads_a_bare_version() -> None:
     def runner(argv: list[str]) -> tuple[int, str, str]:
         return 0, "4.6\n", ""
 
-    assert engines.version("cutadapt", runner=runner, finder=lambda name: "/usr/bin/cutadapt") == "4.6"
+    assert (
+        engines.version("cutadapt", runner=runner, finder=lambda name: "/usr/bin/cutadapt") == "4.6"
+    )
 
 
 def test_version_is_none_when_missing() -> None:

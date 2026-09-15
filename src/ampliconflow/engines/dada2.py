@@ -109,7 +109,9 @@ class Dada2:
             self.image,
         ]
 
-    def denoise_argv(self, manifest: str | PathLike[str], out_dir: str | PathLike[str]) -> list[str]:
+    def denoise_argv(
+        self, manifest: str | PathLike[str], out_dir: str | PathLike[str]
+    ) -> list[str]:
         out = str(out_dir)
         tail = ["-e", SCRIPT, "--args", str(manifest), out, str(self.threads)]
         rscript = self._rscript()

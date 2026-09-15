@@ -70,7 +70,7 @@ CROSSREF = "https://api.crossref.org/works"
 EMPTY_BIOPROJECT = (
     '<RecordSet><DocumentSummary uid="1"><Project><ProjectID>'
     '<ArchiveID accession="PRJTEST" archive="NCBI" id="1"/></ProjectID></Project>'
-    "<Submission><Description><Organization role=\"owner\" type=\"institute\">"
+    '<Submission><Description><Organization role="owner" type="institute">'
     "<Name>University of Rue</Name></Organization></Description></Submission>"
     "</DocumentSummary></RecordSet>"
 )
@@ -88,7 +88,6 @@ def _loose_ok():
     """The two extra indexes answer, with nothing: enough for a test that misses."""
     respx.get(OPENALEX).mock(return_value=httpx.Response(200, json={"results": []}))
     respx.get(CROSSREF).mock(return_value=httpx.Response(200, json={"message": {"items": []}}))
-
 
 
 def _xlsx(sheet: list[list[str]]) -> bytes:
@@ -359,6 +358,7 @@ def test_the_supplement_is_read_when_asked(tmp_path):
 def test_a_declared_pubmed_id_is_read_before_any_search(tmp_path):
     _ncbi_route()
     _ena_route(ENA_DECLARED)
+
     # The accession query and the title query both find nothing; only the declared PMID hits.
     def handler(request):
         query = request.url.params.get("query", "")
@@ -367,8 +367,12 @@ def test_a_declared_pubmed_id_is_read_before_any_search(tmp_path):
     respx.get(EPMC_SEARCH).mock(side_effect=handler)
     finder = _finder(tmp_path)
 
-    found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST",
-                        full_text=False, supplements=False)
+    found = finder.find(
+        title="Simulated nitrogen deposition",
+        accession="PRJTEST",
+        full_text=False,
+        supplements=False,
+    )
 
     assert found and found[0].match == "declared"
     assert finder.ena_study("PRJTEST")[1] == "University of Rue"  # the center_name is exposed
@@ -412,8 +416,12 @@ def test_the_submitters_organization_confirms_a_loose_title(tmp_path):
     _loose_ok()
     finder = _finder(tmp_path)
 
-    found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST",
-                        full_text=False, supplements=False)
+    found = finder.find(
+        title="Simulated nitrogen deposition",
+        accession="PRJTEST",
+        full_text=False,
+        supplements=False,
+    )
 
     # only the paper with the submitters' organization is a match; the other is a lead
     assert [publication.doi for publication in found] == ["10.1/mine"]
@@ -429,7 +437,7 @@ def test_an_ncbi_bioproject_declares_the_paper(tmp_path):
     _ena_route()
     bioproject = EMPTY_BIOPROJECT.replace(
         "<Submission>",
-        "<Publication id=\"777\" status=\"ePublished\">"
+        '<Publication id="777" status="ePublished">'
         "<DbType>ePubmed</DbType></Publication><Submission>",
     )
     _ncbi_route(bioproject)
@@ -441,8 +449,12 @@ def test_an_ncbi_bioproject_declares_the_paper(tmp_path):
     respx.get(EPMC_SEARCH).mock(side_effect=handler)
     finder = _finder(tmp_path)
 
-    found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST",
-                        full_text=False, supplements=False)
+    found = finder.find(
+        title="Simulated nitrogen deposition",
+        accession="PRJTEST",
+        full_text=False,
+        supplements=False,
+    )
 
     assert found and found[0].match == "declared"
     assert finder.ncbi_bioproject("PRJTEST")[1] == "University of Rue"
@@ -465,9 +477,7 @@ def test_openalex_supplies_a_confirmed_candidate(tmp_path):
                         "doi": "https://doi.org/10.1/oa",
                         "title": "Simulated nitrogen deposition shapes soil communities",
                         "publication_year": 2023,
-                        "authorships": [
-                            {"institutions": [{"display_name": "University of Rue"}]}
-                        ],
+                        "authorships": [{"institutions": [{"display_name": "University of Rue"}]}],
                         "open_access": {"is_oa": True},
                     }
                 ]
@@ -479,8 +489,12 @@ def test_openalex_supplies_a_confirmed_candidate(tmp_path):
     )
     finder = _finder(tmp_path)
 
-    found = finder.find(title="Simulated nitrogen deposition", accession="PRJTEST",
-                        full_text=False, supplements=False)
+    found = finder.find(
+        title="Simulated nitrogen deposition",
+        accession="PRJTEST",
+        full_text=False,
+        supplements=False,
+    )
 
     assert [publication.source for publication in found] == ["openalex"]
     assert found[0].doi == "10.1/oa"
@@ -625,9 +639,7 @@ def test_a_pdf_is_read_when_there_is_no_open_access_xml(tmp_path, monkeypatch):
     closed = {
         "hitCount": 1,
         "resultList": {
-            "result": [
-                {"id": "9", "doi": "10.1/pdf", "title": "A closed paper", "pubYear": "2021"}
-            ]
+            "result": [{"id": "9", "doi": "10.1/pdf", "title": "A closed paper", "pubYear": "2021"}]
         },
     }
     respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=closed))
@@ -689,7 +701,9 @@ def test_web_search_finds_a_paywalled_paper_by_accession(monkeypatch):
         mock.get(pub.NCBI_EFETCH).mock(return_value=httpx.Response(200, text=EMPTY_BIOPROJECT))
         # every open index comes back empty
         mock.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_EMPTY))
-        mock.get(pub.PUBMED_SEARCH).mock(return_value=httpx.Response(200, json={"esearchresult": {"idlist": []}}))
+        mock.get(pub.PUBMED_SEARCH).mock(
+            return_value=httpx.Response(200, json={"esearchresult": {"idlist": []}})
+        )
         # OpenAlex: nothing by title, but an open-access copy for the resolved DOI
         mock.get(url__regex=r"https://api\.openalex\.org/works.*").mock(
             return_value=httpx.Response(

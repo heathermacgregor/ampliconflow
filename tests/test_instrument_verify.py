@@ -34,7 +34,9 @@ def test_platform_mismatch_fails() -> None:
         platform_metadata="pacbio",
     )
     assert verdict["status"] == "fail"
-    assert any(c["check"] == "platform_vs_headers" and c["status"] == "fail" for c in verdict["checks"])
+    assert any(
+        c["check"] == "platform_vs_headers" and c["status"] == "fail" for c in verdict["checks"]
+    )
 
 
 def test_model_mismatch_warns_but_does_not_fail() -> None:
@@ -44,7 +46,9 @@ def test_model_mismatch_warns_but_does_not_fail() -> None:
         model_metadata="Illumina MiSeq",
     )
     assert verdict["status"] == "warn"
-    assert any(c["check"] == "model_vs_header_hint" and c["status"] == "warn" for c in verdict["checks"])
+    assert any(
+        c["check"] == "model_vs_header_hint" and c["status"] == "warn" for c in verdict["checks"]
+    )
 
 
 def test_chemistry_contradicts_the_model() -> None:
@@ -54,7 +58,9 @@ def test_chemistry_contradicts_the_model() -> None:
         model_metadata="Illumina MiSeq",
         chemistry="two-channel SBS (NextSeq/NovaSeq/MiniSeq class)",
     )
-    assert any(c["check"] == "chemistry_vs_model" and c["status"] == "warn" for c in verdict["checks"])
+    assert any(
+        any(c["check"] == "chemistry_vs_model" and c["status"] == "warn" for c in verdict["checks"])
+    )
 
 
 def test_rewritten_header_is_skipped_not_failed() -> None:
@@ -65,4 +71,6 @@ def test_rewritten_header_is_skipped_not_failed() -> None:
         chemistry="short-read SBS, fixed-length kit",
     )
     assert verdict["status"] == "pass"
-    assert any(c["check"] == "platform_vs_headers" and c["status"] == "skipped" for c in verdict["checks"])
+    assert any(
+        c["check"] == "platform_vs_headers" and c["status"] == "skipped" for c in verdict["checks"]
+    )

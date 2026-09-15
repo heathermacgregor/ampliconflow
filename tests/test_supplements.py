@@ -143,7 +143,7 @@ def ods_bytes(sheets: dict[str, list[list[str]]]) -> bytes:
         'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
         'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
         'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">'
-        f'<office:body><office:spreadsheet>{"".join(body)}</office:spreadsheet></office:body>'
+        f"<office:body><office:spreadsheet>{''.join(body)}</office:spreadsheet></office:body>"
         "</office:document-content>"
     )
     return zip_bytes({"content.xml": content.encode()})
@@ -155,9 +155,7 @@ def docx_bytes(rows: list[list[str]]) -> bytes:
         "<w:tbl>"
         + "".join(
             "<w:tr>"
-            + "".join(
-                f"<w:tc><w:p><w:r><w:t>{cell}</w:t></w:r></w:p></w:tc>" for cell in row
-            )
+            + "".join(f"<w:tc><w:p><w:r><w:t>{cell}</w:t></w:r></w:p></w:tc>" for cell in row)
             + "</w:tr>"
             for row in rows
         )

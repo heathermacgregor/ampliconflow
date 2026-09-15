@@ -549,8 +549,12 @@ def test_release_surfaces_gate_warnings(tmp_path):
     (run_dir / "qc").mkdir()
     formats.write_table(
         run_dir / "table" / "counts.parquet",
-        {"feature_id": FEATURES, "sequence": SEQUENCES,
-         "taxonomy": [TAXONOMY[fid] for fid in FEATURES], "R1": [5, 0, 0]},
+        {
+            "feature_id": FEATURES,
+            "sequence": SEQUENCES,
+            "taxonomy": [TAXONOMY[fid] for fid in FEATURES],
+            "R1": [5, 0, 0],
+        },
     )
     (run_dir / "manifest.json").write_text(
         json.dumps(
@@ -558,7 +562,10 @@ def test_release_surfaces_gate_warnings(tmp_path):
                 "study_accession": "PRJTEST",
                 "created_at": "2026-09-12T00:00:00+00:00",
                 "tool_versions": {"ampliconflow": "0.1.0"},
-                "feature_table": {"engine": "vsearch", "artifacts": {"counts": "table/counts.parquet"}},
+                "feature_table": {
+                    "engine": "vsearch",
+                    "artifacts": {"counts": "table/counts.parquet"},
+                },
             }
         )
     )

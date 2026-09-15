@@ -35,7 +35,9 @@ def test_a_good_release_passes() -> None:
 
 
 def test_a_not_16s_run_fails_identity() -> None:
-    verdict = quality_checks(**_calls(runs={"identity": ["16S", "not_16S"], "qc_passed": [True] * 2}))
+    verdict = quality_checks(
+        **_calls(runs={"identity": ["16S", "not_16S"], "qc_passed": [True] * 2})
+    )
     assert verdict["passed"] is False
     assert any(c["check"] == "identity_confirmed" and not c["passed"] for c in verdict["checks"])
 
@@ -54,11 +56,13 @@ def test_an_empty_table_fails() -> None:
 
 def test_a_missing_engine_or_reference_fails() -> None:
     assert quality_checks(**_calls(processing={"engine": None})).get("passed") is False
-    assert quality_checks(**_calls(processing={"engine": "vsearch", "engine_version": "2.28.1"})).get("passed") is False
+    no_reference = _calls(processing={"engine": "vsearch", "engine_version": "2.28.1"})
+    assert quality_checks(**no_reference).get("passed") is False
 
 
 def test_qc_pass_rate_floor() -> None:
-    verdict = quality_checks(**_calls(runs={"identity": ["16S"] * 10, "qc_passed": [True] * 8 + [False] * 2}))
+    runs = {"identity": ["16S"] * 10, "qc_passed": [True] * 8 + [False] * 2}
+    verdict = quality_checks(**_calls(runs=runs))
     assert verdict["passed"] is False
     assert any(c["check"] == "qc_pass_rate" and not c["passed"] for c in verdict["checks"])
 
@@ -107,9 +111,7 @@ def test_unclassified_taxonomy_can_fail_the_release() -> None:
     }
     verdict = quality_checks(**_calls(summary=summary, max_unclassified_features=0.5))
     assert verdict["passed"] is False
-    assert any(
-        c["check"] == "taxonomy_classified" and not c["passed"] for c in verdict["checks"]
-    )
+    assert any(c["check"] == "taxonomy_classified" and not c["passed"] for c in verdict["checks"])
 
 
 def test_unclassified_taxonomy_is_off_by_default() -> None:

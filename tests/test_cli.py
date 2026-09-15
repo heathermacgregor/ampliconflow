@@ -80,11 +80,13 @@ def test_merge_selections_keeps_a_study_only_one_archive_has():
     from ampliconflow.models import DataSource, SelectionSet, Study
 
     ena = SelectionSet(
-        query={}, created_at=date(2026, 9, 13),
+        query={},
+        created_at=date(2026, 9, 13),
         studies=[Study(accession="PRJEB1", source=DataSource.ENA, bioproject="PRJEB1")],
     )
     sra = SelectionSet(
-        query={}, created_at=date(2026, 9, 13),
+        query={},
+        created_at=date(2026, 9, 13),
         studies=[Study(accession="SRP2", source=DataSource.SRA, bioproject="PRJNA2")],
     )
     merged = _merge_selections([ena, sra])

@@ -9,8 +9,9 @@ readable strings, never a silent pass.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from ..errors import ConfigError
 from ..storage import formats
@@ -159,8 +160,7 @@ def quality_checks(
         add(
             "taxonomy_classified",
             unclassified_share <= max_unclassified_features,
-            f"domain unclassified {unclassified_share:.2%} "
-            f"(max {max_unclassified_features:.0%})",
+            f"domain unclassified {unclassified_share:.2%} (max {max_unclassified_features:.0%})",
         )
 
     # QC-4 / adapter read-through enforced: some warnings are correctness, not chemistry.

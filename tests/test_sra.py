@@ -22,11 +22,11 @@ BIOPROJECT = (
 
 SRA_XML = (
     "<EXPERIMENT_PACKAGE_SET><EXPERIMENT_PACKAGE>"
-    "<EXPERIMENT accession=\"SRX1\"><STUDY_REF accession=\"SRP1\"/>"
+    '<EXPERIMENT accession="SRX1"><STUDY_REF accession="SRP1"/>'
     "<DESIGN><LIBRARY_DESCRIPTOR><LIBRARY_LAYOUT><PAIRED/></LIBRARY_LAYOUT>"
     "</LIBRARY_DESCRIPTOR></DESIGN></EXPERIMENT>"
-    "<SAMPLE accession=\"SAMN1\"/>"
-    "<RUN_SET><RUN accession=\"SRR1\" total_spots=\"1234\"/></RUN_SET>"
+    '<SAMPLE accession="SAMN1"/>'
+    '<RUN_SET><RUN accession="SRR1" total_spots="1234"/></RUN_SET>'
     "</EXPERIMENT_PACKAGE></EXPERIMENT_PACKAGE_SET>"
 )
 
