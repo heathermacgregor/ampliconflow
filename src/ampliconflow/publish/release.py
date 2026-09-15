@@ -29,6 +29,7 @@ from ..models import QcVerdict, RunManifest
 from ..qc import cohorts
 from ..storage import formats
 from ..table import FeatureTable, read_count_table, split_taxonomy
+from .exchange import write_biom, write_ro_crate
 from .validate import quality_gate, require_valid_release
 
 RANKS = ("domain", "phylum", "class", "order", "family", "genus", "species")
@@ -96,6 +97,15 @@ def _is_control(row: dict[str, Any]) -> bool:
 def _environment(row: dict[str, Any]) -> str | None:
     for key in ("environment_biome", "environmental_medium", "environment_material"):
         value = _text(row.get(key))
+        if value is not None:
+            return value
+    return None
+
+
+def _first(row: dict[str, Any], names: tuple[str, ...]) -> str | None:
+    """The first non-empty value among `names`; the MIxS-lite pass-through mapping."""
+    for name in names:
+        value = _text(row.get(name))
         if value is not None:
             return value
     return None
@@ -548,6 +558,11 @@ def write_release(
         "collection_date": [],
         "source": [],
         "is_control": [],
+        "env_broad_scale": [],
+        "env_local_scale": [],
+        "env_medium": [],
+        "geo_loc_name": [],
+        "depth": [],
     }
     # Columns the paper adds per sample (depth, altitude, its own location string...), unioned
     # over the linked rows so every sample gets the same shape.
@@ -579,6 +594,33 @@ def write_release(
         sample_columns["longitude"].append(lon)
         sample_columns["geo_source"].append(geo_source if lat is not None else "none")
         sample_columns["environment_term"].append(_environment(row))
+        sample_columns["env_broad_scale"].append(
+            _first(row, ("environment_biome", "environmental_medium", "environment_material"))
+        )
+        sample_columns["env_local_scale"].append(
+            _first(
+                row,
+                (
+                    "local_environmental_context",
+                    "environment_feature",
+                    "environment_material",
+                    "environment_biome",
+                ),
+            )
+        )
+        sample_columns["env_medium"].append(
+            _first(
+                row,
+                (
+                    "environmental_medium",
+                    "environment_material",
+                    "isolation_source",
+                    "environment_biome",
+                ),
+            )
+        )
+        sample_columns["geo_loc_name"].append(_text(row.get("country")))
+        sample_columns["depth"].append(_text(row.get("depth")))
         sample_columns["collection_date"].append(
             _text(row.get("collection_date")) or _paper_date(paper)
         )
@@ -673,6 +715,53 @@ def write_release(
         )
         table_paths.append(f"tables/{dataset}.parquet")
 
+    # BIOM v2.1: the same matrices in the exchange format QIIME 2, phyloseq and mothur read.
+    # Rows are features with the ranked taxonomy, columns the samples (controls excluded).
+    biom_taxonomy = {fid: [taxonomy[fid][rank] for rank in RANKS] for fid in feature_ids}
+    biom_paths: list[tuple[str, str]] = []
+    if grouped:
+        for label, table in grouped.items():
+            prefix = group_prefix[label]
+            group_features = [f"{prefix}{feature.id}" for feature in table.features]
+            local = {fid: index for index, fid in enumerate(group_features)}
+            biom_data = [
+                (local[prefix + fid], run_position, int(value))
+                for run_position, run in enumerate(table.samples)
+                for fid, value in table.counts.get(run, {}).items()
+                if value and prefix + fid in local
+            ]
+            name = f"tables/{dataset}.{_slug(label)}.biom.gz"
+            write_biom(
+                out / name,
+                dataset_id=dataset,
+                feature_ids=group_features,
+                taxonomy=biom_taxonomy,
+                column_ids=list(table.samples),
+                data=biom_data,
+                generated_by=f"ampliconflow {__version__}",
+            )
+            biom_paths.append((label, name))
+    else:
+        kept_index = {sample: index for index, sample in enumerate(kept_samples)}
+        biom_data = [
+            (position[fid], kept_index[samples[sample_position]], int(value))
+            for sample_position, counts in enumerate(per_sample)
+            if samples[sample_position] in kept_index
+            for fid, value in counts.items()
+            if value
+        ]
+        name = f"tables/{dataset}.biom.gz"
+        write_biom(
+            out / name,
+            dataset_id=dataset,
+            feature_ids=feature_ids,
+            taxonomy=biom_taxonomy,
+            column_ids=kept_samples,
+            data=biom_data,
+            generated_by=f"ampliconflow {__version__}",
+        )
+        biom_paths.append(("", name))
+
     # sequences/<study>.fasta.gz: the representative sequences, one feature per record.
     sequences_written = any(feature.sequence for feature in feature_table.features)
     sequence_paths: list[str] = []
@@ -735,6 +824,13 @@ def write_release(
                 if grouped
                 else [{"label": "Count table", "path": f"tables/{dataset}.parquet"}]
             ),
+            *[
+                {
+                    "label": f"Count table, BIOM ({label})" if label else "Count table, BIOM",
+                    "path": path,
+                }
+                for label, path in biom_paths
+            ],
             {"label": "Taxonomy", "path": "features.parquet"},
             {"label": "Sample metadata", "path": "samples.parquet"},
             {"label": "Run metadata", "path": "runs.parquet"},
@@ -777,6 +873,25 @@ def write_release(
     # QC-6: a publication depth floor, separate from the QC floor, with the samples below
     # it named, so a consumer can drop shallow samples by a rule instead of a guess.
     summary["depth_floor"] = publication_min_reads
+    # MIxS-lite: the environment, date and coordinate fields named the way the standards name
+    # them, so a consumer can join without guessing which archive column means what. The terms
+    # are passed through as the source carries them, NOT remapped to ENVO identifiers.
+    summary["mixs"] = {
+        "profile": "MIxS-lite",
+        "fields": {
+            "env_broad_scale": "environment_biome | environmental_medium | environment_material",
+            "env_local_scale": (
+                "local_environmental_context | environment_feature | environment_material"
+            ),
+            "env_medium": "environmental_medium | environment_material | isolation_source",
+            "geo_loc_name": "country",
+            "depth": "depth",
+            "collection_date": "collection_date (archive or paper)",
+            "latitude": "latitude (archive or paper)",
+            "longitude": "longitude (archive or paper)",
+        },
+        "note": "terms as carried by the source; not remapped to ENVO identifiers",
+    }
     shared_features = len(control_features & kept_features)
     summary["controls"] = {
         "samples": control_samples,
@@ -888,6 +1003,27 @@ def write_release(
         for item in sorted(out.rglob("*"))
         if item.is_file() and item.name != "manifest.json"
     ]
+
+    # RO-Crate 1.1: the release wrapped as a citable research object (every file hashed, the
+    # processing recorded). Written after the file list so it can reference it; listed in the
+    # manifest, so a consumer verifies it like any other file.
+    write_ro_crate(
+        out / "ro-crate-metadata.json",
+        dataset_id=dataset,
+        title=release_title,
+        description=description,
+        created_at=summary["created_at"],
+        license_id=license_id,
+        license_url=license_url,
+        citation=citation,
+        files=files,
+        processing=run_manifest.processing,
+        publication=summary.get("publication"),
+    )
+    crate = out / "ro-crate-metadata.json"
+    files.append(
+        {"path": crate.name, "bytes": crate.stat().st_size, "sha256": formats.sha256_file(crate)}
+    )
 
     # An imported legacy study was not processed by this pipeline, so the pipeline version
     # is the producer's; `published_with` records what actually wrote the release.

@@ -432,14 +432,17 @@ def test_a_mixed_study_ships_one_table_per_method_group(tmp_path):
     manifest = write_release(run_dir, out, dataset_id="PRJTEST")
 
     # one table per group, keyed by the group slug, so unlike runs never share a feature
-    names = sorted(path.name for path in (out / "tables").iterdir())
+    names = sorted(path.name for path in (out / "tables").glob("*.parquet"))
     assert len(names) == 2
     assert all(name.startswith("PRJTEST.") for name in names)
+    # Each count table also ships as BIOM v2.1, one per group, from the same data.
+    biom = sorted(path.name for path in (out / "tables").glob("*.biom.gz"))
+    assert len(biom) == 2
     runs = pq.read_table(out / "runs.parquet").to_pydict()
     assert "method_group" in runs
     assert len(set(runs["method_group"])) == 2
     listed = {entry["path"] for entry in manifest["files"]}
-    assert all(f"tables/{name}" in listed for name in names)
+    assert all(f"tables/{name}" in listed for name in names + biom)
 
 
 def test_summary_reports_taxonomy_and_the_depth_floor(tmp_path):
@@ -600,3 +603,50 @@ def test_release_surfaces_gate_warnings(tmp_path):
     summary = json.loads((out / "summary.json").read_text())
     assert summary["qc_warnings"]["runs"] == 1
     assert summary["qc_warnings"]["checks"] == {"base quality": 1}
+
+
+def test_release_ships_biom_v21_ro_crate_and_mixs(tmp_path):
+    """The exchange formats a meta-analysis needs: BIOM v2.1, an RO-Crate, MIxS-lite names."""
+    run_dir = _run_dir(
+        tmp_path,
+        matrix=[[5, 0, 3], [0, 7, 0]],
+        runs=["SRR1_1", "SRR1_2"],
+        samples={"SRR1_1": "ERS1", "SRR1_2": "ERS1"},
+    )
+    out = tmp_path / "release"
+
+    manifest = write_release(run_dir, out, dataset_id="PRJTEST", title="Test study")
+
+    # BIOM v2.1: gzipped JSON, the shape QIIME 2, phyloseq and mothur read.
+    with gzip.open(out / "tables" / "PRJTEST.biom.gz", "rt", encoding="utf-8") as handle:
+        biom = json.load(handle)
+    assert biom["format"] == "Biological Observation Matrix 2.1.0"
+    assert biom["matrix_type"] == "sparse"
+    assert biom["shape"] == [len(FEATURES), 1]
+    assert [row["id"] for row in biom["rows"]] == FEATURES
+    assert [column["id"] for column in biom["columns"]] == ["ERS1"]
+    assert biom["rows"][0]["metadata"]["taxonomy"] == [
+        "Bacteria",
+        "Pseudomonadota",
+        "Escherichia",
+    ]
+    assert sorted(biom["data"]) == [[0, 0, 5], [1, 0, 7], [2, 0, 3]]
+
+    # RO-Crate 1.1: the release as a research object, every file hashed.
+    crate = json.loads((out / "ro-crate-metadata.json").read_text())
+    assert crate["@context"] == "https://w3id.org/ro/crate/1.1/context"
+    root = next(item for item in crate["@graph"] if item["@id"] == "./")
+    assert root["@type"] == "Dataset"
+    assert {"@id": "summary.json"} in root["hasPart"]
+    assert {"@id": "tables/PRJTEST.biom.gz"} in root["hasPart"]
+    assert any(item.get("sha256") for item in crate["@graph"] if item["@type"] == "File")
+
+    # MIxS-lite: the standards' names for environment, date and coordinates.
+    samples = pq.read_table(out / "samples.parquet").to_pydict()
+    assert samples["env_medium"] == ["seawater"]
+    assert samples["collection_date"] == ["2019-06"]
+    assert json.loads((out / "summary.json").read_text())["mixs"]["profile"] == "MIxS-lite"
+
+    listed = {entry["path"] for entry in manifest["files"]}
+    assert "tables/PRJTEST.biom.gz" in listed
+    assert "ro-crate-metadata.json" in listed
