@@ -12,10 +12,10 @@ from ampliconflow.qc.span import (
     trim_consistency,
 )
 
+# Real `vsearch --usearch_global --uc` output: a CIGAR, not the numeric columns USEARCH writes.
 UC = (
-    "H\tq1\tt1\t99.2\t250\t2\t0\t0\t250\t515\t765\t1e-90\t400\n"
-    "H\tq2\tt2\t98.8\t250\t3\t0\t0\t250\t516\t766\t1e-88\t398\n"
-    "N\tq3\t*\t*\t*\t*\t*\t*\t*\t*\t*\t*\t*\n"
+    "H\t77429\t251\t100.0\t+\t0\t0\t471I251M664I\tERR15757065.3\t340077\n"
+    "N\t*\t*\t*\t.\t*\t*\t*\tERR15757065.6\t*\n"
 )
 
 
@@ -27,9 +27,18 @@ def _read(query, tstart, tend, qstart=0, qend=250, identity=99.0):
 
 def test_uc_hits_are_parsed_with_their_coordinates():
     placed = parse_uc(UC)
-    assert [item.query for item in placed] == ["q1", "q2"]          # the N record is skipped
-    assert placed[0].target_start == 515 and placed[0].target_end == 765
-    assert placed[0].identity == 99.2 and placed[0].length == 250
+    assert [item.query for item in placed] == ["ERR15757065.3"]     # the N record is skipped
+    assert placed[0].target_start == 471 and placed[0].target_end == 722
+    assert placed[0].query_start == 0 and placed[0].query_end == 251
+    assert placed[0].identity == 100.0 and placed[0].length == 251
+
+
+def test_the_cigar_frame_is_the_measured_one():
+    # Measured on thar: a 251 bp read sitting at 0-based offset 481 of a 1,483 bp reference
+    # returns `481I251M751I`, so a leading I run is the reference start and the span is 0-based.
+    placed = parse_uc("H\t0\t251\t100.0\t+\t0\t0\t481I251M751I\tread\tX96497\n")
+    assert placed[0].target_start == 481 and placed[0].target_end == 732
+    assert placed[0].query_start == 0 and placed[0].query_end == 251
 
 
 def test_a_tight_span_is_reported_as_consistent_and_named():

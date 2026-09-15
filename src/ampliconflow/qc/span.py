@@ -2,8 +2,9 @@
 
 Hit rates cannot tell one region from another, because a read covering V4 also covers the V4
 part of a V3-V4 database. What can tell them apart is *where* the read aligns. The UC format
-that `vsearch --usearch_global` already writes carries the target coordinates of every hit
-and the query coordinates within the read, so both questions are answerable from one run:
+that `vsearch --usearch_global` writes carries a CIGAR for every hit, from which the target
+coordinates and the query coordinates within the read are read back, so both questions are
+answerable from one run:
 
 - **which span of 16S the library covers** (the amplicon), from the target coordinates;
 - **whether trimming worked**, from the query coordinates: a primer removed cleanly leaves
@@ -68,32 +69,79 @@ class SpanReport:
         }
 
 
-def parse_uc(text: str) -> list[AlignedRead]:
-    """The `H` records of a UC file: hits with their identity, length and coordinates.
+def _cigar_coordinates(cigar: str) -> tuple[int, int, int, int] | None:
+    """Target and query coordinates from a vsearch UC CIGAR string.
 
-    UC columns for a hit: type, query, target, %id, alignment length, mismatches, gap opens,
-    query start, query end, target start, target end, e-value, bit score. `N` (no hit) and
-    the other record types carry no coordinates and are skipped.
+    vsearch does not write the numeric coordinates USEARCH's UC format carries; it writes a
+    CIGAR. A leading run of `I` is reference-only sequence ahead of the read, `M` consumes
+    both, and `D` is read-only. The frame is measured, not assumed: a 251 bp read sitting at
+    0-based offset 481 of a 1,483 bp reference gives `481I251M751I`, so the target span is
+    0-based, start-inclusive, end-exclusive. Returns ``(target_start, target_end,
+    query_start, query_end)`` over the aligned block, or ``None`` when the CIGAR carries no
+    aligned block (an all-insertion record is not a placement).
+    """
+    target = query = 0
+    target_start: int | None = None
+    query_start: int | None = None
+    target_end = query_end = 0
+    number = ""
+    for char in cigar:
+        if char.isdigit():
+            number += char
+            continue
+        if not number:
+            return None
+        width = int(number)
+        number = ""
+        op = char.upper()
+        if op in ("M", "=", "X"):
+            if target_start is None:
+                target_start, query_start = target, query
+            target += width
+            query += width
+            target_end, query_end = target, query
+        elif op == "I":
+            target += width
+        elif op == "D":
+            query += width
+        else:
+            return None
+    if target_start is None or query_start is None:
+        return None
+    return target_start, target_end, query_start, query_end
+
+
+def parse_uc(text: str) -> list[AlignedRead]:
+    """The `H` records of a vsearch UC file: hits with their identity and coordinates.
+
+    vsearch columns for a hit: type, target label, query length, %id, strand, two unused
+    fields, the CIGAR string, the query label and the target label. `N` (no hit) and the
+    other record types carry no coordinates and are skipped.
     """
     placed: list[AlignedRead] = []
     for line in text.splitlines():
         fields = line.split("\t")
-        if len(fields) < 11 or fields[0] != "H":
+        if len(fields) < 9 or fields[0] != "H":
             continue
         try:
-            placed.append(
-                AlignedRead(
-                    query=fields[1],
-                    identity=float(fields[3]),
-                    length=int(fields[4]),
-                    query_start=int(fields[7]),
-                    query_end=int(fields[8]),
-                    target_start=int(fields[9]),
-                    target_end=int(fields[10]),
-                )
-            )
+            identity = float(fields[3])
         except ValueError:
             continue
+        coords = _cigar_coordinates(fields[7])
+        if coords is None:
+            continue
+        target_start, target_end, query_start, query_end = coords
+        placed.append(
+            AlignedRead(
+                query=fields[8],
+                identity=identity,
+                length=query_end - query_start,
+                query_start=query_start,
+                query_end=query_end,
+                target_start=target_start,
+                target_end=target_end,
+            )
+        )
     return placed
 
 
