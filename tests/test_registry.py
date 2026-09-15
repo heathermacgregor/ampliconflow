@@ -19,6 +19,7 @@ def _client(handler) -> httpx.Client:
 
 # --- secrets -----------------------------------------------------------------
 
+
 def test_read_secrets_parses_key_values(tmp_path: Path):
     path = tmp_path / "secrets.env"
     path.write_text("# a comment\nCORE_API_KEY=abc123\nSPRINGER_OA_API_KEY='quoted'\n\nbroken\n")
@@ -50,6 +51,7 @@ def test_contact_has_a_default_and_an_override(monkeypatch):
 
 # --- rate limiting -----------------------------------------------------------
 
+
 def test_rate_limiter_spaces_calls_within_a_source_only():
     clock = {"now": 100.0}
     slept: list[float] = []
@@ -59,13 +61,14 @@ def test_rate_limiter_spaces_calls_within_a_source_only():
         clock["now"] += seconds
 
     limiter = registry.RateLimiter(clock=lambda: clock["now"], sleep=sleep)
-    limiter.wait("a", 5.0)          # first call: no wait
-    limiter.wait("a", 5.0)          # same source: waits the remainder
-    limiter.wait("b", 5.0)          # a different source: independent
+    limiter.wait("a", 5.0)  # first call: no wait
+    limiter.wait("a", 5.0)  # same source: waits the remainder
+    limiter.wait("b", 5.0)  # a different source: independent
     assert slept == [5.0]
 
 
 # --- availability ------------------------------------------------------------
+
 
 def test_keyed_source_is_unavailable_without_its_key(tmp_path, monkeypatch):
     monkeypatch.setenv("AMPLICONFLOW_SECRETS", str(tmp_path / "none.env"))
@@ -85,8 +88,12 @@ def test_search_all_skips_keyed_sources_and_reports_why(tmp_path, monkeypatch):
         calls["n"] += 1
         return httpx.Response(200, json={"results": []})
 
-    result = registry.search_all("16S amplicon", sources=["core", "doaj"],
-                                 client=_client(handler), limiter=registry.RateLimiter())
+    result = registry.search_all(
+        "16S amplicon",
+        sources=["core", "doaj"],
+        client=_client(handler),
+        limiter=registry.RateLimiter(),
+    )
     assert result["skipped"] == {"core": "no CORE_API_KEY"}
     assert result["sources"]["doaj"]["ok"] is True
     assert calls["n"] == 1  # the keyless source was never called
@@ -94,17 +101,28 @@ def test_search_all_skips_keyed_sources_and_reports_why(tmp_path, monkeypatch):
 
 # --- each source's request shape --------------------------------------------
 
+
 def test_doaj_parses_hits_and_quotes_the_query():
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["url"] = str(request.url)
-        return httpx.Response(200, json={"results": [{"bibjson": {
-            "title": "Soil 16S study", "year": "2019",
-            "identifier": [{"type": "doi", "id": "10.1/abc"}],
-            "journal": {"title": "Soil Journal"},
-            "link": [{"type": "fulltext", "url": "https://example.org/a.pdf"}],
-        }}]})
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "bibjson": {
+                            "title": "Soil 16S study",
+                            "year": "2019",
+                            "identifier": [{"type": "doi", "id": "10.1/abc"}],
+                            "journal": {"title": "Soil Journal"},
+                            "link": [{"type": "fulltext", "url": "https://example.org/a.pdf"}],
+                        }
+                    }
+                ]
+            },
+        )
 
     hits = registry.search_doaj(_client(handler), "petroleum soil")
     assert "petroleum%20soil" in seen["url"]
@@ -132,9 +150,22 @@ def test_elsevier_sends_the_api_key_header(tmp_path, monkeypatch):
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen["key"] = request.headers.get("x-els-apikey")
-        return httpx.Response(200, json={"search-results": {"entry": [
-            {"dc:title": "Paper", "prism:doi": "10.1/y", "prism:coverDate": "2025-04-01",
-             "pii": "S000", "prism:publicationName": "Env Poll"}]}})
+        return httpx.Response(
+            200,
+            json={
+                "search-results": {
+                    "entry": [
+                        {
+                            "dc:title": "Paper",
+                            "prism:doi": "10.1/y",
+                            "prism:coverDate": "2025-04-01",
+                            "pii": "S000",
+                            "prism:publicationName": "Env Poll",
+                        }
+                    ]
+                }
+            },
+        )
 
     hits = registry.search_elsevier(_client(handler), "query")
     assert seen["key"] == "els-key"
@@ -144,10 +175,17 @@ def test_elsevier_sends_the_api_key_header(tmp_path, monkeypatch):
 def test_unpaywall_resolves_the_best_location():
     def handler(request: httpx.Request) -> httpx.Response:
         assert "email=" in str(request.url)
-        return httpx.Response(200, json={
-            "title": "T", "doi": "10.1/z", "year": 2025, "is_oa": True,
-            "best_oa_location": {"url_for_pdf": "https://example.org/t.pdf"},
-            "oa_locations": [{"a": 1}, {"b": 2}]})
+        return httpx.Response(
+            200,
+            json={
+                "title": "T",
+                "doi": "10.1/z",
+                "year": 2025,
+                "is_oa": True,
+                "best_oa_location": {"url_for_pdf": "https://example.org/t.pdf"},
+                "oa_locations": [{"a": 1}, {"b": 2}],
+            },
+        )
 
     hits = registry.resolve_unpaywall(_client(handler), "10.1/z")
     assert hits[0].oa is True and hits[0].pdf == "https://example.org/t.pdf"
@@ -179,8 +217,9 @@ def test_a_failing_source_does_not_fail_the_fan_out(tmp_path, monkeypatch):
             return httpx.Response(500, text="boom")
         return httpx.Response(200, json={"message": {"items": [{"title": ["T"], "DOI": "10.1/a"}]}})
 
-    result = registry.search_all("q", sources=["doaj", "crossref"],
-                                 client=_client(handler), limiter=registry.RateLimiter())
+    result = registry.search_all(
+        "q", sources=["doaj", "crossref"], client=_client(handler), limiter=registry.RateLimiter()
+    )
     assert result["sources"]["doaj"]["ok"] is False
     assert "HTTPStatusError" in result["sources"]["doaj"]["error"]
     assert result["sources"]["crossref"]["ok"] is True
