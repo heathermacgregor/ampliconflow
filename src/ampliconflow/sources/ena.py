@@ -315,8 +315,13 @@ class ENASource:
                 "accession": study_accession,
                 "result": "read_run",
                 "format": "tsv",
+                # Every title/alias/description field the portal offers for a run: the
+                # experiment, the run and the sample each carry their own, and a submitter's
+                # identifier can be in any of them. (There is no `submission` result in the
+                # portal API: it answers 400. study_alias is the closest thing.)
                 "fields": "sample_accession,sample_title,sample_alias,sample_description,"
-                "description,library_name,location,country,collection_date",
+                "experiment_title,experiment_alias,run_alias,study_alias,description,"
+                "library_name,location,country,collection_date",
             },
         )
         lines = [line for line in text.splitlines() if line.strip()]

@@ -93,17 +93,23 @@ LABEL_MAX_LENGTH = 40
 def row_labels(row: dict[str, Any]) -> list[str]:
     """Every place an archive row can name a sample.
 
-    The portal's title, alias and description; the run's own description, where a submitter
-    often puts the paper's id when it is nowhere else; and every value of the sample's
-    submitted XML attributes, which is where the archive's custom columns live.
+    A sample has a title, alias and description; so does its experiment, and its run. A
+    submitter's own identifier can sit in any of them, and each is cheap to ask for, so all of
+    them are treated as labels. On top of that, every value of the sample's submitted XML
+    attributes, which is where the archive's custom columns live.
     """
     values: list[str] = []
     for field in (
         "sample_title",
         "sample_alias",
         "sample_description",
+        "experiment_title",
+        "experiment_alias",
+        "run_title",
+        "run_alias",
         "description",
         "run_description",
+        "library_name",
     ):
         text = str(row.get(field) or "").strip()
         if text and len(text) <= LABEL_MAX_LENGTH:

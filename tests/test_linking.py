@@ -153,3 +153,36 @@ def test_a_variant_key_never_crosses_to_a_different_sample():
     result = link_samples([table], samples)
 
     assert [link.sample_accession for link in result.links] == ["SAMN2"]
+
+
+def test_the_experiment_and_run_names_are_labels_too():
+    """A sample has a title; so has its experiment and its run, and the id can be in any."""
+    from ampliconflow.enrich.linking import link_samples
+    from ampliconflow.enrich.supplements import SupplementTable
+
+    table = SupplementTable(label="t", columns=["sample", "value"], rows=[["R_001", "3"]])
+    samples = {
+        "SAMD1": {"sample_title": "root sample one", "experiment_title": "R_001_16S"},
+        "SAMD2": {"description": "soil R_002 16S"},
+    }
+
+    result = link_samples([table], samples)
+
+    assert [link.sample_accession for link in result.links] == ["SAMD1"]
+
+
+def test_a_long_description_is_not_treated_as_a_label():
+    """A sentence is not a sample name, however often it mentions one."""
+    from ampliconflow.enrich.linking import link_samples
+    from ampliconflow.enrich.supplements import SupplementTable
+
+    table = SupplementTable(label="t", columns=["sample", "value"], rows=[["R_001", "3"]])
+    samples = {
+        "SAMD1": {
+            "sample_description": "root sample taken from soybean R_001 at the Kyoto field site"
+        }
+    }
+
+    result = link_samples([table], samples)
+
+    assert result.links == []
