@@ -21,7 +21,7 @@ def test_a_clear_winner_is_called_with_its_evidence():
     call = call_from_databases({"V1-V3": 0.02, "V3-V4": 0.03, "V3-V5": 0.04, "V4": 0.93})
     assert call.region == "V4" and call.source == DATABASE and call.known
     assert call.confidence == 0.93
-    assert call.evidence[0].region == "V4"          # strongest evidence first
+    assert call.evidence[0].region == "V4"  # strongest evidence first
     assert "93.0% of reads hit the V4 database" in call.note
 
 
@@ -29,7 +29,7 @@ def test_two_databases_close_together_are_not_decided():
     call = call_from_databases({"V3-V4": 0.71, "V4": 0.62, "V1-V3": 0.01, "V3-V5": 0.02})
     assert call.region is None and call.source != DATABASE
     assert "V3-V4 71.0% is within 20% of V4 62.0%" in call.note
-    assert len(call.evidence) == 4                  # every rate is kept, not just the winner
+    assert len(call.evidence) == 4  # every rate is kept, not just the winner
 
 
 def test_nothing_above_the_floor_is_unknown_not_a_guess():
@@ -57,7 +57,7 @@ def test_primers_win_and_a_disagreement_is_recorded_not_hidden():
     assert call.region == "V3-V4" and call.source == PRIMERS and call.confidence == 1.0
     assert call.conflict == "primers say V3-V4, database says V4"
     assert "primers kept" in call.note
-    assert call.evidence == database.evidence       # the database evidence is still attached
+    assert call.evidence == database.evidence  # the database evidence is still attached
 
 
 def test_primers_fill_a_gap_left_by_an_undecided_database():
@@ -85,9 +85,11 @@ def test_measure_regions_aligns_against_every_database(tmp_path: Path):
         database = Path(argv[argv.index("--db") + 1])
         out = Path(argv[argv.index("--uc") + 1])
         seen.append(database.stem)
-        hits = rates[by_stem[database.stem]]          # the fake db name is the real one
-        out.write_text("".join(f"H\t{i}\n" for i in range(hits))
-                       + "".join(f"N\t{i}\n" for i in range(100 - hits)))
+        hits = rates[by_stem[database.stem]]  # the fake db name is the real one
+        out.write_text(
+            "".join(f"H\t{i}\n" for i in range(hits))
+            + "".join(f"N\t{i}\n" for i in range(100 - hits))
+        )
         return 0, "", ""
 
     databases = {region: f"/refs/{REGION_DATABASES[region]}.udb" for region in rates}

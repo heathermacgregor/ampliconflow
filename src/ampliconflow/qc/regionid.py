@@ -57,8 +57,12 @@ class RegionEvidence:
     database: str = ""
 
     def as_dict(self) -> dict[str, object]:
-        return {"region": self.region, "rate": round(self.rate, 4), "reads": self.reads,
-                "database": self.database}
+        return {
+            "region": self.region,
+            "rate": round(self.rate, 4),
+            "reads": self.reads,
+            "database": self.database,
+        }
 
 
 @dataclass(frozen=True)
@@ -151,8 +155,12 @@ def resolve_region(primer_region: str | None, database_call: RegionCall) -> Regi
     if conflict:
         note = f"{note} ({conflict}; primers kept)"
     return replace(
-        database_call, region=primer_region, source=PRIMERS, confidence=1.0,
-        note=note, conflict=conflict,
+        database_call,
+        region=primer_region,
+        source=PRIMERS,
+        confidence=1.0,
+        note=note,
+        conflict=conflict,
     )
 
 
@@ -181,8 +189,11 @@ def measure_regions(
         )
         rates[region] = report.rate
         evidence.append(
-            RegionEvidence(region=region, rate=report.rate, reads=report.reads_examined,
-                           database=str(database))
+            RegionEvidence(
+                region=region, rate=report.rate, reads=report.reads_examined, database=str(database)
+            )
         )
-    return replace(call_from_databases(rates, min_hit=min_hit, margin=margin),
-                   evidence=tuple(sorted(evidence, key=lambda item: (-item.rate, item.region))))
+    return replace(
+        call_from_databases(rates, min_hit=min_hit, margin=margin),
+        evidence=tuple(sorted(evidence, key=lambda item: (-item.rate, item.region))),
+    )
