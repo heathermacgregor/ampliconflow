@@ -98,13 +98,21 @@ def load_index(path: str | Path) -> dict[str, dict[str, int | None]]:
         return json.load(handle)
 
 
-def reference_fasta(udb: str | Path) -> Path | None:
-    """The reference fasta beside a vsearch UDB, when it is there (`x.udb` -> `x.fasta`)."""
-    text = str(udb)
-    if not text.endswith(".udb"):
-        return None
-    candidate = Path(text[: -len(".udb")] + ".fasta")
-    return candidate if candidate.exists() else None
+def reference_fasta(reference: str | Path) -> Path | None:
+    """The reference fasta for a reference path.
+
+    Accepts either the UDB (`x.udb` -> the `x.fasta` beside it) or a fasta path, because a
+    caller that resolves "the identity reference" may hand over either one and must not get
+    a silently missing index out of it.
+    """
+    text = str(reference)
+    if text.endswith(".udb"):
+        candidate = Path(text[: -len(".udb")] + ".fasta")
+        return candidate if candidate.exists() else None
+    if text.endswith((".fasta", ".fa", ".fna", ".fasta.gz", ".fa.gz")):
+        candidate = Path(text)
+        return candidate if candidate.exists() else None
+    return None
 
 
 def ensure_index_for(udb: str | Path) -> dict[str, dict[str, int | None]] | None:

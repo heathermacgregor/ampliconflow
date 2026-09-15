@@ -1,11 +1,24 @@
 #!/bin/bash
 # One command to run the release batch on Lawrencium:
-#   bash tools/lawrencium-go.sh
+#   cd ~/amplicon/ampliconflow && git pull && bash tools/lawrencium-go.sh
 #
-# It does what a person would otherwise type by hand: finds a filesystem with room,
-# keeps runs/state/references OFF the quota'd $HOME, fetches the two taxonomy
-# references the worker needs, emits the batch and submits it. Safe to re-run: a
-# study that already has a release is skipped, and the references are reused.
+# It does everything a person would otherwise type by hand, in order:
+#   1. the repo (a fast-forward pull)
+#   2. the environment (tools/lawrencium-setup.sh, which installs only what is missing:
+#      the conda env, the package with [publish], vsearch, poppler, and the dada2 env)
+#   3. stale jobs from an earlier attempt, cancelled if they are still queued
+#   4. a filesystem with room, keeping state/runs/releases OFF the quota'd $HOME
+#   5. the references the worker cannot run without
+#   6. the batch, emitted and submitted
+#
+# Safe to re-run: a study that already has a release is skipped, the references are reused,
+# and every install step checks before it acts. A study that fails the publication gate is
+# refused (that is the point of the gate); the array keeps going.
+#
+# The full list:  bash tools/lawrencium-go.sh
+# One study:      SMOKE=1 bash tools/lawrencium-go.sh
+# Faster OTUs:    ENGINE=vsearch bash tools/lawrencium-go.sh
+# Looser gate:    PUBLISH_FLAGS= bash tools/lawrencium-go.sh
 set -euo pipefail
 
 WORK="${WORK:-$HOME/amplicon}"
@@ -21,9 +34,29 @@ THREADS="${THREADS:-4}"
 JOBS="${JOBS:-4}"
 WALLTIME="${WALLTIME:-24:00:00}"
 CONCURRENCY="${CONCURRENCY:-24}"
-ENGINE="${ENGINE:-vsearch}"
-PUBLISH_FLAGS="${PUBLISH_FLAGS:-}"
+# Publication-grade by default: DADA2 is the ASV standard (docs/build-vs-adopt.md) and the
+# strict release gate is what makes a release safe to combine.
+ENGINE="${ENGINE:-dada2}"
+PUBLISH_FLAGS="${PUBLISH_FLAGS---publication}"
 REFS="${REFS:-silva gsr-full}"
+# Leftovers from the 2026-09-14 attempt; cancelled only if they are still in the queue.
+STALE_JOBS="${STALE_JOBS:-25915684 25914067}"
+SKIP_SETUP="${SKIP_SETUP:-0}"
+
+# ---- 1. code ----------------------------------------------------------------
+[ -d "$REPO_DIR/.git" ] || { echo "ERROR: no repo at $REPO_DIR" >&2; exit 1; }
+cd "$REPO_DIR"
+git pull --ff-only
+git log --oneline -1
+
+# ---- 2. environment, one idempotent pass ------------------------------------
+# Before the checks below, because on a fresh login node they are exactly what is missing.
+if [ "$SKIP_SETUP" = "1" ]; then
+  echo "== setup == skipped (SKIP_SETUP=1)"
+else
+  echo "== setup =="
+  bash "$REPO_DIR/tools/lawrencium-setup.sh"
+fi
 
 # ---- conda + env -----------------------------------------------------------
 command -v conda >/dev/null 2>&1 || {
@@ -35,13 +68,29 @@ command -v conda >/dev/null 2>&1 || {
   echo "ERROR: conda not found. module load conda, then run this again." >&2; exit 1; }
 CONDA_BASE="$(conda info --base)"
 . "$CONDA_BASE/etc/profile.d/conda.sh"
-conda activate "$ENV_NAME" 2>/dev/null || {
-  echo "ERROR: no conda env '$ENV_NAME'. Run: bash $REPO_DIR/tools/lawrencium-setup.sh" >&2
-  exit 1; }
+conda activate "$ENV_NAME"
 command -v ampflow >/dev/null 2>&1 || {
-  echo "ERROR: ampflow missing from '$ENV_NAME'. Run tools/lawrencium-setup.sh" >&2; exit 1; }
+  echo "ERROR: ampflow missing from '$ENV_NAME'." >&2; exit 1; }
+ampflow --version
 
-# ---- a filesystem with room, never $HOME -----------------------------------
+DADA2_ENV="${DADA2_ENV:-dada2}"
+DADA2_RSCRIPT="${DADA2_RSCRIPT:-$CONDA_BASE/envs/$DADA2_ENV/bin/Rscript}"
+[ -x "$DADA2_RSCRIPT" ] || DADA2_RSCRIPT=""
+if [ "$ENGINE" = "dada2" ] && [ -z "$DADA2_RSCRIPT" ]; then
+  echo "ERROR: --engine dada2 needs an Rscript with dada2 installed; see tools/lawrencium-setup.sh" >&2
+  exit 1
+fi
+echo "engine: $ENGINE  dada2 Rscript: ${DADA2_RSCRIPT:-<none>}  publish flags: ${PUBLISH_FLAGS:-<none>}"
+
+# ---- 3. stale jobs ---------------------------------------------------------
+for job in $STALE_JOBS; do
+  if squeue -h -j "$job" -u "$USER" 2>/dev/null | grep -q .; then
+    echo "cancelling stale job $job"
+    scancel "$job"
+  fi
+done
+
+# ---- 4. a filesystem with room, never $HOME ---------------------------------
 pick_base() {
   for candidate in "${SCRATCH:-}" /global/scratch/users/"$USER" /global/scratch2/users/"$USER" \
                    /global/scratch/"$USER" /scratch/"$USER"; do
@@ -65,13 +114,7 @@ echo "state=$STATE"
 echo "runs=$RUNS_ROOT"
 echo "releases=$RELEASES_ROOT"
 
-# ---- code ------------------------------------------------------------------
-[ -d "$REPO_DIR/.git" ] || { echo "ERROR: no repo at $REPO_DIR" >&2; exit 1; }
-cd "$REPO_DIR"
-git pull --ff-only
-git log --oneline -1
-
-# ---- references (the worker cannot run without them) -----------------------
+# ---- 5. references (the worker cannot run without them) ---------------------
 # One reference at a time, on this login node. `srun` here is a trap: it rejects the
 # batch qos ("Invalid qos specification") and takes the whole run down with it.
 fetch_ref() {
@@ -85,17 +128,16 @@ ampflow refs taxonomy status || true
 # Taxonomy needs labels, so it takes SILVA (full-length, positional ranks): one common
 # full-length reference for the whole release.
 TAXONOMY_REF="$(ls "$STATE"/refs/silva-138.2.sintax.udb "$STATE"/refs/silva-138.2.sintax.fasta 2>/dev/null | head -1 || true)"
-# Identity only asks whether a read is 16S, so it takes the GSR full-length sequences
-# (90,231 of them, no labels needed) because they are far smaller than SILVA, and 24 tasks
-# align at once. SILVA is the fallback.
-IDENTITY_REF="$(ls "$STATE"/refs/gsr-full.udb "$STATE"/refs/gsr-full.fasta 2>/dev/null | head -1 || true)"
-if [ -z "$IDENTITY_REF" ]; then
-  IDENTITY_REF="$(ls "$STATE"/refs/silva-138.2.sintax.udb "$STATE"/refs/silva-138.2.sintax.fasta 2>/dev/null | head -1 || true)"
-fi
+# Identity only asks whether a read is 16S, and the region span anchors on the same file, so
+# it takes the GSR full-length UDB (90,231 sequences, no labels needed) because it is far
+# smaller than SILVA and 24 tasks align at once. SILVA is the fallback.
+IDENTITY_REF="$(ls "$STATE"/refs/gsr-full.udb 2>/dev/null | head -1 || true)"
+[ -n "$IDENTITY_REF" ] || IDENTITY_REF="$(ls "$STATE"/refs/gsr-full.fasta 2>/dev/null | head -1 || true)"
+[ -n "$IDENTITY_REF" ] || IDENTITY_REF="$(ls "$STATE"/refs/silva-138.2.sintax.udb "$STATE"/refs/silva-138.2.sintax.fasta 2>/dev/null | head -1 || true)"
 echo "taxonomy ref: ${TAXONOMY_REF:-<missing>}"
 echo "identity ref: ${IDENTITY_REF:-<missing>}"
 
-# Never submit a batch the worker cannot run: a missing reference fails 772 tasks in a row.
+# Never submit a batch the worker cannot run: a missing reference fails every task in a row.
 if [ -z "$TAXONOMY_REF" ] || [ -z "$IDENTITY_REF" ]; then
   echo "ERROR: a reference is missing, so the batch was NOT submitted." >&2
   echo "  taxonomy: ${TAXONOMY_REF:-<missing>}" >&2
@@ -104,21 +146,35 @@ if [ -z "$TAXONOMY_REF" ] || [ -z "$IDENTITY_REF" ]; then
   exit 1
 fi
 
-# ---- list ------------------------------------------------------------------
+# The anchored region span reads the primer offsets off the fasta beside the identity
+# reference (qc/ecframe.py). Without it the region comes back `unknown`, not wrong, but the
+# whole point of the wiring is lost, so say so loudly.
+case "$IDENTITY_REF" in
+  *.udb) SPAN_FASTA="${IDENTITY_REF%.udb}.fasta" ;;
+  *)     SPAN_FASTA="$IDENTITY_REF" ;;
+esac
+if [ -f "$SPAN_FASTA" ]; then
+  echo "span fasta:  $SPAN_FASTA"
+else
+  echo "WARNING: no reference fasta beside the identity reference ($SPAN_FASTA)" >&2
+  echo "         the anchored region span will come back unknown for this release" >&2
+fi
+
+# ---- 6. list ---------------------------------------------------------------
 if [ "$SMOKE" = "1" ]; then printf 'PRJEB69514\n' > "$WORK/smoke.txt"; LIST="$WORK/smoke.txt"; fi
 [ -f "$LIST" ] || { echo "ERROR: no study list at $LIST" >&2; exit 1; }
 echo "== list == $LIST ($(grep -cvE '^[[:space:]]*(#|$)' "$LIST" || true) accession(s))"
 
-# ---- emit ------------------------------------------------------------------
+# ---- 7. emit ---------------------------------------------------------------
 echo "== emit =="
 RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" \
 PARTITION="$PARTITION" ACCOUNT="$ACCOUNT" QOS="$QOS" MEM="$MEM" \
 THREADS="$THREADS" JOBS="$JOBS" WALLTIME="$WALLTIME" CONCURRENCY="$CONCURRENCY" \
-ENGINE="$ENGINE" PUBLISH_FLAGS="$PUBLISH_FLAGS" \
+ENGINE="$ENGINE" PUBLISH_FLAGS="$PUBLISH_FLAGS" DADA2_RSCRIPT="$DADA2_RSCRIPT" \
 TAXONOMY_REF="$TAXONOMY_REF" IDENTITY_REF="$IDENTITY_REF" \
 bash tools/lawrencium-run-batch.sh "$LIST"
 
-# ---- submit ----------------------------------------------------------------
+# ---- 8. submit -------------------------------------------------------------
 SUBMIT="$WORK/batch/submit.sh"
 [ -f "$SUBMIT" ] || { echo "ERROR: emit produced no $SUBMIT" >&2; exit 1; }
 echo "== submit header =="

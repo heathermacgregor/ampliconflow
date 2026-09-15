@@ -83,3 +83,11 @@ def test_a_udb_without_a_fasta_has_no_index(tmp_path):
     udb.write_text("placeholder")
     assert reference_fasta(udb) is None
     assert ensure_index_for(udb) is None
+
+
+def test_a_fasta_handed_over_as_the_reference_is_used_directly(tmp_path):
+    # the batch resolves "the identity reference" to whichever file it finds, so a fasta
+    # path has to work, or the span call comes back empty for no visible reason
+    fasta = _fasta(tmp_path, [("refA", "A" * 10 + "CCTACGGGAGGCAGCAG")])
+    assert reference_fasta(fasta) == fasta
+    assert ensure_index_for(fasta)["refA"]["341F"] == 10
