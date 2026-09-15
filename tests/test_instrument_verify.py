@@ -59,7 +59,8 @@ def test_chemistry_contradicts_the_model() -> None:
         chemistry="two-channel SBS (NextSeq/NovaSeq/MiniSeq class)",
     )
     assert any(
-        any(c["check"] == "chemistry_vs_model" and c["status"] == "warn" for c in verdict["checks"])
+        c["check"] == "chemistry_vs_model" and c["status"] == "warn"
+        for c in verdict["checks"]
     )
 
 
