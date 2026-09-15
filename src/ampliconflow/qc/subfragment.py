@@ -86,6 +86,11 @@ EXPECTED_AMPLICON: dict[str, tuple[int, int]] = {
 
 DEFAULT_TOLERANCE = 25
 
+# How far a primer pair's implied amplicon may sit from the fragment that was actually
+# sequenced (the merged read length) and still be that library's pair. Merging trims the
+# primers, so the observed length is a little shorter than the primer-to-primer span.
+DEFAULT_OBSERVED_SLACK = 60
+
 # Confidence of a subfragment call, by the basis of the call. A primer pair that fits
 # inside the fragment is strong evidence; one anchored end plus a read length is weaker,
 # and a direction the snapshot does not state is weaker still. The score travels with the
@@ -208,6 +213,8 @@ def identify_subfragment_scored(
     max_span: int | None = None,
     allow_single: bool = False,
     read_length: int | None = None,
+    observed_length: int | None = None,
+    observed_slack: int = DEFAULT_OBSERVED_SLACK,
 ) -> tuple[str | None, float]:
     """V-region label and a confidence for it, from a primer set.
 
@@ -216,6 +223,11 @@ def identify_subfragment_scored(
     direction is `SINGLE_PRIMER_CONFIDENCE`, an unstated one is lower still. Returns
     `(None, 0.0)` when nothing resolves. `max_span` guards against pairing two incidental
     hits whose span could not fit inside the sequenced fragment.
+
+    `observed_length` is the fragment that was actually sequenced (the merged read length).
+    A pair whose span is nowhere near it is not this library's pair, however plausible it
+    looks: measured on the Lawrencium run, a forward primer and a conserved-site reverse
+    primer voted "V3" over the real "V3-V4" pair simply because its span was narrower.
     """
     resolved = [bounds for bounds in (primer_position(name) for name in primers) if bounds]
     direction = primer_direction(primers)
@@ -237,6 +249,9 @@ def identify_subfragment_scored(
             high = max(first[1], second[1])
             span = high - low
             if max_span is not None and span > max_span:
+                continue
+            if observed_length is not None and abs(span - observed_length) > observed_slack:
+                # the fragment that was sequenced says this pair is not the library's pair
                 continue
             regions = region_for_positions(low, high, tolerance=tolerance)
             if not regions:

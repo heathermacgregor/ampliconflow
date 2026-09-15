@@ -88,3 +88,31 @@ def test_pair_confidence_is_higher_than_single() -> None:
     assert label == "V4"
     assert confidence == subfragment.PAIR_CONFIDENCE
     assert confidence > subfragment.SINGLE_PRIMER_CONFIDENCE
+
+
+def test_a_pair_must_match_the_fragment_that_was_sequenced():
+    """One fwd/rev set is definite, and a pair that cannot be the library's pair is dropped.
+
+    Measured on the Lawrencium run: a 341F read plus a conserved-site reverse hit voted "V3"
+    over the real V3-V4 pair, only because its span was narrower. The fragment that was
+    sequenced (the merged read) rules that pair out.
+    """
+    from ampliconflow.qc.subfragment import identify_subfragment_scored
+
+    names = ["341F", "806R", "515F"]
+
+    blind, _ = identify_subfragment_scored(names)
+    guarded, confidence = identify_subfragment_scored(names, observed_length=465)
+
+    assert blind == "V3"              # the spurious narrow pair wins the tie
+    assert guarded == "V3-V4"         # ruled out by the fragment that was sequenced
+    assert confidence >= 0.9
+
+
+def test_a_single_forward_reverse_set_is_the_call():
+    from ampliconflow.qc.subfragment import identify_subfragment_scored
+
+    label, confidence = identify_subfragment_scored(["341F", "806R"], observed_length=465)
+
+    assert label == "V3-V4"
+    assert confidence >= 0.9

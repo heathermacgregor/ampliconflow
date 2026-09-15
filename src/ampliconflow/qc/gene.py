@@ -114,6 +114,7 @@ def check_16s(
     max_mismatches: int = DEFAULT_MAX_MISMATCHES,
     error_rate: float = DEFAULT_ERROR_RATE,
     anchor_tolerance: int = DEFAULT_ANCHOR_TOLERANCE,
+    observed_length: int | None = None,
 ) -> QcVerdict:
     """Label a sequence as 16S or not, with the evidence that supports the call."""
     text = sequence.strip().upper()
@@ -166,12 +167,13 @@ def check_16s(
     basis: str | None = None
     if len(pair_names) == 2:
         sub, sub_confidence = subfragment.identify_subfragment_scored(
-            pair_names, max_span=int(length * 1.5)
+            pair_names, max_span=int(length * 1.5), observed_length=observed_length
         )
         basis = "pair" if sub else None
     if sub is None and len(names) >= 2:
+        # No clean pair: vote over the names, but only pairs consistent with the fragment.
         sub, sub_confidence = subfragment.identify_subfragment_scored(
-            names, max_span=int(length * 1.5)
+            names, max_span=int(length * 1.5), observed_length=observed_length
         )
         basis = "pair" if sub else None
     if sub is None and len(names) == 1:
@@ -250,6 +252,7 @@ def check_fastq(
     max_mismatches: int = DEFAULT_MAX_MISMATCHES,
     error_rate: float = DEFAULT_ERROR_RATE,
     anchor_tolerance: int = DEFAULT_ANCHOR_TOLERANCE,
+    observed_length: int | None = None,
 ) -> GeneReport:
     """Sample reads from a FASTQ file and report the share that look like 16S.
 
@@ -292,8 +295,12 @@ def check_fastq(
     sub = None
     sub_confidence: float | None = None
     if len(names) >= 2:
+        # observed_length, when the run was merged, is the fragment that was sequenced: a
+        # pair whose span is nowhere near it is not this library's pair.
         sub, sub_confidence = subfragment.identify_subfragment_scored(
-            names, max_span=int(mean_length * 1.5)
+            names,
+            max_span=int(mean_length * 1.5),
+            observed_length=observed_length or int(round(mean_length)),
         )
     if sub is None and len(names) == 1:
         sub, sub_confidence = subfragment.identify_subfragment_scored(

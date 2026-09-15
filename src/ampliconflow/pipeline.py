@@ -185,6 +185,13 @@ def _payload(
         max_mismatches=qc_mismatches,
         error_rate=qc_error_rate,
         anchor_tolerance=qc_anchor_tolerance,
+        # The merged reads are the fragment that was sequenced, so a primer pair can be
+        # checked against it. A 300 bp read is not: it is one mate of the amplicon.
+        observed_length=(
+            int(round(merge_stats.length_mean))
+            if merge_stats is not None and merge_stats.length_mean
+            else None
+        ),
     )
     stats = pre_stats or read_stats(primary, max_reads=max_reads)
     signature = identity.signature_report(primary, max_reads=min(max_reads, 1000))
