@@ -77,9 +77,12 @@ args=()
 # reference stays independent (detection full-length, assignment subregion).
 [ -n "${CONCURRENCY:-}" ] && args+=(--concurrency "$CONCURRENCY")
 [ -n "${IDENTITY_REF:-}" ] && args+=(--run-flags "--identity-ref $IDENTITY_REF")
+# Publication-grade publish: PUBLISH_FLAGS="--publication" turns on the strict gate.
+[ -n "${PUBLISH_FLAGS:-}" ] && args+=(--publish-flags "$PUBLISH_FLAGS")
 emit "${args[@]+"${args[@]}"}"
 echo "engine: ${ENGINE:-vsearch}  dada2 Rscript: ${DADA2_RSCRIPT:-<none>}"
 echo "concurrency: ${CONCURRENCY:-<24>}"
+echo "publish: ${PUBLISH_FLAGS:-<default lenient gate>}"
 echo "partition: ${PARTITION:-<slurm default>}  account: ${ACCOUNT:-<none>}  qos: ${QOS:-<none>}  mem: ${MEM:-<cluster default>}  taxonomy: ${TAXONOMY_REF:-<none>}  identity: ${IDENTITY_REF:-<none>}  time: ${WALLTIME:-24:00:00}"
 
 echo

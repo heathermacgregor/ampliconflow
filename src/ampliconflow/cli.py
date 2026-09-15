@@ -1239,6 +1239,11 @@ def batch():
 @click.option("--run-flags", default="", help="Extra flags for `ampflow run`")
 @click.option("--table-reads", "table_reads", default="full", show_default=True)
 @click.option("--taxonomy-ref", default=None)
+@click.option(
+    "--publish-flags",
+    default="",
+    help="Extra flags for `ampflow publish` (e.g. --publication for the strict gate)",
+)
 @click.pass_obj
 def batch_emit(
     cfg,
@@ -1263,6 +1268,7 @@ def batch_emit(
     run_flags,
     table_reads,
     taxonomy_ref,
+    publish_flags,
 ):
     """Write studies.txt, worker.sh and submit.sh for a study list."""
     from .batch import emit, read_studies
@@ -1293,6 +1299,7 @@ def batch_emit(
         engine=engine,
         dada2_rscript=dada2_rscript,
         run_flags=run_flags,
+        publish_flags=publish_flags,
         threads=threads,
         jobs=jobs,
         concurrency=concurrency,
