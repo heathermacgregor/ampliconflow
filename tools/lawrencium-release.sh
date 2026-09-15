@@ -27,6 +27,10 @@ ENGINE="${ENGINE:-vsearch}"
 TAXONOMY_REF="${TAXONOMY_REF:-gsr-full}"
 IDENTITY_REF="${IDENTITY_REF:-silva}"
 PUBLISH_FLAGS="${PUBLISH_FLAGS:-}"
+# Runs are the space hog (a 384-run study downloads a lot of FASTQ), and $HOME on
+# Lawrencium is a small quota'd filesystem. Point these at scratch/NFS, not at $HOME.
+RUNS_ROOT="${RUNS_ROOT:-$WORK/runs}"
+RELEASES_ROOT="${RELEASES_ROOT:-$WORK/releases}"
 
 # ---- 0. conda + env --------------------------------------------------------
 mkdir -p "$WORK"
@@ -60,11 +64,14 @@ if [ "$SMOKE" = "1" ]; then printf 'PRJEB69514\n' > "$WORK/smoke.txt"; LIST="$WO
 echo "== list == $LIST ($(grep -cvE '^[[:space:]]*(#|$)' "$LIST" || true) accession(s))"
 
 # ---- 3. emit ---------------------------------------------------------------
+case "$RUNS_ROOT" in
+  "$HOME"/*) echo "WARNING: RUNS_ROOT=$RUNS_ROOT is under \$HOME (quota'd). Use scratch." >&2 ;;
+esac
 echo "== emit =="
 PARTITION="$PARTITION" ACCOUNT="$ACCOUNT" QOS="$QOS" MEM="$MEM" \
 THREADS="$THREADS" JOBS="$JOBS" WALLTIME="$WALLTIME" CONCURRENCY="$CONCURRENCY" \
 ENGINE="$ENGINE" TAXONOMY_REF="$TAXONOMY_REF" IDENTITY_REF="$IDENTITY_REF" \
-PUBLISH_FLAGS="$PUBLISH_FLAGS" \
+PUBLISH_FLAGS="$PUBLISH_FLAGS" RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" \
 bash tools/lawrencium-run-batch.sh "$LIST"
 
 # ---- 4. header, then submit ------------------------------------------------
@@ -77,4 +84,4 @@ sbatch "$SUBMIT"
 echo
 echo "watch:    squeue -u $USER"
 echo "logs:     $WORK/batch/logs"
-echo "releases: $WORK/releases"
+echo "releases: $RELEASES_ROOT"

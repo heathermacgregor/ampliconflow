@@ -56,8 +56,8 @@ emit() {
   [ -n "$DADA2_RSCRIPT" ] && dada2=(--dada2-rscript "$DADA2_RSCRIPT")
   ampflow batch emit "$STUDIES" \
     --out "$WORK/batch" \
-    --runs-root "$WORK/runs" \
-    --releases-root "$WORK/releases" \
+    --runs-root "${RUNS_ROOT:-$WORK/runs}" \
+    --releases-root "${RELEASES_ROOT:-$WORK/releases}" \
     --activate "$CONDA_BASE" \
     --engine "${ENGINE:-vsearch}" \
     "${dada2[@]+"${dada2[@]}"}" \
@@ -82,6 +82,8 @@ args=()
 emit "${args[@]+"${args[@]}"}"
 echo "engine: ${ENGINE:-vsearch}  dada2 Rscript: ${DADA2_RSCRIPT:-<none>}"
 echo "concurrency: ${CONCURRENCY:-<24>}"
+echo "runs: ${RUNS_ROOT:-$WORK/runs}"
+echo "releases: ${RELEASES_ROOT:-$WORK/releases}"
 echo "publish: ${PUBLISH_FLAGS:-<default lenient gate>}"
 echo "partition: ${PARTITION:-<slurm default>}  account: ${ACCOUNT:-<none>}  qos: ${QOS:-<none>}  mem: ${MEM:-<cluster default>}  taxonomy: ${TAXONOMY_REF:-<none>}  identity: ${IDENTITY_REF:-<none>}  time: ${WALLTIME:-24:00:00}"
 
