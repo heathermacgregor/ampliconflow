@@ -702,6 +702,10 @@ def write_release(
     # original is recoverable where the pipeline no longer exists.
     if raw_root is not None and raw_root.is_dir():
         if (raw_root / "index.json").is_file():
+            # The metadata directory exists only when the run directory had metadata to copy
+            # above, and a run built from local reads has none: the index copy then failed with
+            # FileNotFoundError and took the whole release with it (found on thar, 2026-09-15).
+            (out / "metadata").mkdir(parents=True, exist_ok=True)
             shutil.copy2(raw_root / "index.json", out / "metadata" / "raw-index.json")
         for accession in [study_accession, *runs]:
             source_dir = raw_root / accession
