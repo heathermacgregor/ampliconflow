@@ -30,7 +30,11 @@ TREE_DIR = "tree"
 ALIGNED_SUFFIX = "features.aligned.fa"
 TREE_SUFFIX = "tree.nwk"
 METHOD = "mafft --auto + fasttree -nt"
-VERSION_RE = re.compile(r"(?:mafft\s+v?|FastTree(?: Version)?\s+)([\d.]+)", re.IGNORECASE)
+# mafft prints "v7.526 (2024/Oct/30)" with no program name, FastTree prints "FastTree Version
+# 2.1.11". The reported version should not be "?" because the tool is shy about naming itself.
+VERSION_RE = re.compile(
+    r"(?:mafft\s+v?|FastTree(?: Version)?\s+|^\s*v)([0-9][\d.]*)", re.IGNORECASE | re.MULTILINE
+)
 
 
 @dataclass(frozen=True)
