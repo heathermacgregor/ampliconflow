@@ -1003,6 +1003,26 @@ def write_release(
             )
             raise ConfigError(f"release fails the quality gate: {failed}")
 
+    # The alignment and the tree travel with the table. UniFrac and Faith's PD need a tree,
+    # and a consumer should not have to rebuild an alignment this pipeline already made with
+    # tools it recorded. Absent when the tools were not installed; the note says so.
+    tree_dir = run_dir / "tree"
+    if tree_dir.is_dir():
+        for name in ("features.aligned.fa", "tree.nwk"):
+            source = tree_dir / name
+            if source.is_file():
+                (out / "tree").mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, out / "tree" / name)
+        if (out / "tree" / "tree.nwk").is_file():
+            summary["tree"] = {
+                "tree": "tree/tree.nwk",
+                "alignment": "tree/features.aligned.fa",
+                "method": (run_manifest.processing or {}).get("tree", {}).get("method")
+                if isinstance((run_manifest.processing or {}).get("tree"), dict)
+                else None,
+            }
+            formats.write_json(out / "summary.json", summary)
+
     files = [
         {
             "path": str(item.relative_to(out)),

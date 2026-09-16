@@ -777,6 +777,7 @@ def run_pipeline(
             finder=engine_finder,
             threads=threads,
             filters=feature_filters,
+            with_tree=True,
         )
 
     # A study that mixes methods gets one feature run per method group, under `groups/`, so
@@ -836,6 +837,20 @@ def run_pipeline(
             )
     # Batch effects: everything that could make two runs differ for a technical reason.
     source_run = feature_run or next(iter(group_runs.values()), None)
+    if source_run is not None:
+        if source_run.tree:
+            notes.append(
+                f"tree: {source_run.tree_method} "
+                f"(mafft {source_run.tree_versions.get('mafft') or '?'}, "
+                f"fasttree {source_run.tree_versions.get('fasttree') or '?'})"
+            )
+        elif source_run.tree_skipped:
+            notes.append(
+                f"no tree: {source_run.tree_skipped} "
+                "(the table and the counts are unaffected; UniFrac-style analyses need one)"
+            )
+
+
     # The reference policy (RF-1): a comparability reference (full length, used for the
     # alignment identity check) is recorded separately from the region/taxonomy reference,
     # each with its hash, so a release states what it can be compared against.
@@ -867,6 +882,15 @@ def run_pipeline(
             accession: choice.as_dict() for accession, choice in feature_filters.items()
         },
         "region_unknown": region_missing or None,
+        "tree": None
+        if source_run is None or not source_run.tree
+        else {
+            "method": source_run.tree_method,
+            "versions": dict(source_run.tree_versions),
+            "alignment": source_run.alignment,
+            "tree": source_run.tree,
+        },
+        "tree_skipped": None if source_run is None else source_run.tree_skipped,
         "read_source": source_run.read_source if source_run else None,
         "thresholds": {
             "min_16s_rate": limits.min_16s_rate,

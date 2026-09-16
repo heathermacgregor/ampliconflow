@@ -210,12 +210,22 @@ else
   exit 1
 fi
 
-# ---- 7. list ---------------------------------------------------------------
+# ---- 7. tree tools (the release's alignment and phylogeny) ------------------
+# A release without a tree is still a release, but UniFrac-style work then needs one built by
+# hand, so the batch says up front whether it can ship one.
+if command -v mafft >/dev/null 2>&1 && command -v fasttree >/dev/null 2>&1; then
+  echo "tree tools: mafft $(mafft --version 2>&1 | head -1), fasttree $(fasttree -help 2>&1 | head -1)"
+else
+  echo "WARNING: mafft/fasttree are missing, so no release will carry a tree." >&2
+  echo "         bash tools/lawrencium-setup.sh installs them (bioconda)." >&2
+fi
+
+# ---- 8. list ---------------------------------------------------------------
 if [ "$SMOKE" = "1" ]; then printf 'PRJEB69514\n' > "$WORK/smoke.txt"; LIST="$WORK/smoke.txt"; fi
 [ -f "$LIST" ] || { echo "ERROR: no study list at $LIST" >&2; exit 1; }
 echo "== list == $LIST ($(grep -cvE '^[[:space:]]*(#|$)' "$LIST" || true) accession(s))"
 
-# ---- 8. emit ---------------------------------------------------------------
+# ---- 9. emit ---------------------------------------------------------------
 echo "== emit =="
 RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" \
 PARTITION="$PARTITION" ACCOUNT="$ACCOUNT" QOS="$QOS" MEM="$MEM" \
@@ -224,7 +234,7 @@ ENGINE="$ENGINE" PUBLISH_FLAGS="$PUBLISH_FLAGS" DADA2_RSCRIPT="$DADA2_RSCRIPT" \
 TAXONOMY_REF="$TAXONOMY_REF" IDENTITY_REF="$IDENTITY_REF" \
 bash tools/lawrencium-run-batch.sh "$LIST"
 
-# ---- 9. submit -------------------------------------------------------------
+# ---- 10. submit ------------------------------------------------------------
 SUBMIT="$WORK/batch/submit.sh"
 [ -f "$SUBMIT" ] || { echo "ERROR: emit produced no $SUBMIT" >&2; exit 1; }
 echo "== submit header =="

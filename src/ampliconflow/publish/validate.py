@@ -291,6 +291,12 @@ def validate_release(release_dir: str | Path) -> list[str]:
             if column not in table_columns:
                 problems.append(f"{name}: no {column} column")
 
+    tree_block = summary.get("tree") or {}
+    for key in ("tree", "alignment"):
+        named = str(tree_block.get(key) or "")
+        if named and not (root / named).is_file():
+            problems.append(f"tree: {key} names {named}, which is not in the release")
+
     dataset = str(manifest.get("dataset_id", ""))
     table_path = root / "tables" / f"{dataset}.parquet"
     if table_path.exists():

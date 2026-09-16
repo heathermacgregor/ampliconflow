@@ -11,9 +11,13 @@
 #   3. the ampliconflow env    - env exists; package + [publish] import; vsearch on PATH
 #   4. the dada2 env           - env exists and `dada2` loads under its Rscript
 #   5. poppler                 - `pdftotext` on PATH (enrich publications parses PDFs)
-#   6. a check                 - prints every version, plus the Rscript the worker needs
+#   6. tree tools              - `mafft` and `fasttree` on PATH (the release's alignment
+#                                and phylogeny; without them a release carries a table and
+#                                no tree, and says so)
+#   7. a check                 - prints every version, plus the Rscript the worker needs
 #
-# Knobs: REPO, WORK, ENV_NAME, DADA2_ENV, SKIP_DADA2=1, SKIP_PDF=1, AMPFLOW_REINSTALL=1
+# Knobs: REPO, WORK, ENV_NAME, DADA2_ENV, SKIP_DADA2=1, SKIP_PDF=1, SKIP_TREE=1,
+# AMPFLOW_REINSTALL=1
 # (the last one forces the pip install, for when pyproject dependencies have changed).
 set -euo pipefail
 
@@ -119,11 +123,24 @@ else
   fi
 fi
 
-echo "== 6/6 check =="
+# mafft aligns the ASVs and fasttree builds the tree; both are external tools, like vsearch.
+if [ "${SKIP_TREE:-0}" = "1" ]; then
+  echo "== tree tools == skipped (SKIP_TREE=1)"
+elif command -v mafft >/dev/null 2>&1 && command -v fasttree >/dev/null 2>&1; then
+  echo "== tree tools == present: $(mafft --version 2>&1 | head -1), $(fasttree -help 2>&1 | head -1)"
+else
+  echo "== tree tools == installing (mafft, fasttree)"
+  "${INSTALL[@]}" -n "$ENV_NAME" -c bioconda -c conda-forge mafft fasttree ||
+    echo "  WARNING: mafft/fasttree install failed; releases will carry a table without a tree" >&2
+fi
+
+echo "== check =="
 ampflow --version
 vsearch --version | head -1
 python -c "import pyarrow; print('pyarrow', pyarrow.__version__)"
 command -v pdftotext >/dev/null 2>&1 && pdftotext -v 2>&1 | head -1 || echo "pdftotext: absent"
+command -v mafft >/dev/null 2>&1 && mafft --version 2>&1 | head -1 || echo "mafft: absent (no tree in the release)"
+command -v fasttree >/dev/null 2>&1 && fasttree -help 2>&1 | head -1 || echo "fasttree: absent (no tree in the release)"
 if [ -x "$DADA2_RSCRIPT" ]; then
   printf 'dada2: '
   "$DADA2_RSCRIPT" -e "cat(as.character(packageVersion('dada2')), '\n')" 2>/dev/null || echo "Rscript present, dada2 not loadable"

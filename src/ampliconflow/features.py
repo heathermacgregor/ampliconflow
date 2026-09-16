@@ -20,7 +20,7 @@ from pathlib import Path
 
 import dnaio
 
-from . import engines, table
+from . import engines, table, tree
 from .engines.dada2 import Dada2
 from .engines.vsearch import Vsearch
 from .errors import EngineError, EngineNotAvailable
@@ -61,6 +61,13 @@ class FeatureRun:
     chimeras: int | None = None
     chimera_rate: float | None = None
     chimera_method: str | None = None
+    # The alignment and phylogeny that travel with the table, and why they are absent when
+    # they are (mafft or fasttree not installed, or a tree that failed).
+    alignment: str | None = None
+    tree: str | None = None
+    tree_method: str | None = None
+    tree_versions: dict[str, str] = field(default_factory=dict)
+    tree_skipped: str | None = None
     artifacts: dict[str, str] = field(default_factory=dict)
 
     def to_json(self) -> dict:
@@ -81,6 +88,11 @@ class FeatureRun:
             "chimeras": self.chimeras,
             "chimera_rate": self.chimera_rate,
             "chimera_method": self.chimera_method,
+            "alignment": self.alignment,
+            "tree": self.tree,
+            "tree_method": self.tree_method,
+            "tree_versions": dict(self.tree_versions),
+            "tree_skipped": self.tree_skipped,
             "artifacts": self.artifacts,
         }
 
@@ -157,6 +169,48 @@ def _restore_sample_names(
     return renamed
 
 
+def _tree_stage(
+    run: FeatureRun,
+    features_path: Path,
+    out_dir: Path,
+    *,
+    do_tree: bool,
+    runner: engines.Runner | None,
+    finder,
+    threads: int,
+    force: bool,
+) -> None:
+    """Align the features and build the tree, or record why that did not happen.
+
+    A missing aligner is not a failed study: the table is the product, and a run without a
+    tree still releases. It says so in `tree_skipped`, so the absence is visible rather than
+    silent.
+    """
+    if not do_tree:
+        run.tree_skipped = "tree not requested"
+        return
+    try:
+        result = tree.build_tree(
+            features_path,
+            out_dir / tree.TREE_DIR,
+            runner=runner,
+            finder=finder,
+            threads=threads,
+            force=force,
+        )
+    except EngineError as error:
+        run.tree_skipped = f"tree failed: {error}"
+        return
+    if result is None:
+        run.tree_skipped = f"{tree.ALIGNER} and {tree.BUILDER} are not installed"
+        return
+    run.alignment = result.alignment
+    run.tree = result.tree
+    run.tree_method = result.method
+    run.tree_versions = dict(result.versions)
+    run.stages.append("tree")
+
+
 def _params(mode: str, identity: float, min_feature_size: int, reference: str | None) -> dict:
     return {
         "mode": mode,
@@ -197,6 +251,7 @@ def run_feature_stages(
     finder=engines.which,
     threads: int = 2,
     filters: Mapping[str, Any] | None = None,
+    with_tree: bool = True,
 ) -> FeatureRun:
     """Run the four stages over per-sample reads and write a feature table.
 
@@ -229,6 +284,7 @@ def run_feature_stages(
             runner=runner,
             finder=finder,
             threads=threads,
+            do_tree=with_tree,
         )
     backend = _backend(engine, runner=runner, finder=finder, threads=threads)
     version = engines.version("vsearch", runner=runner, finder=finder)
@@ -331,6 +387,16 @@ def run_feature_stages(
     run.stages.append("table")
 
     _summarise(run, feature_table, features_path, counts_path, taxonomy_path, reference)
+    _tree_stage(
+        run,
+        features_path,
+        out_dir,
+        do_tree=with_tree,
+        runner=runner,
+        finder=finder,
+        threads=threads,
+        force=force,
+    )
     if not keep_intermediates:
         _cleanup(
             [*fastas.values(), *uniques.values(), *uc_paths, cluster_dir / "pooled.uniques.fa"]
@@ -344,6 +410,7 @@ def _run_dada2(
     out_dir: Path,
     *,
     filters: Mapping[str, Any] | None = None,
+    do_tree: bool = True,
     mode: str,
     identity: float,
     min_feature_size: int,
@@ -451,6 +518,16 @@ def _run_dada2(
     run.stages.append("table")
 
     _summarise(run, feature_table, features_path, counts_path, taxonomy_path, reference)
+    _tree_stage(
+        run,
+        features_path,
+        out_dir,
+        do_tree=do_tree,
+        runner=runner,
+        finder=finder,
+        threads=threads,
+        force=force,
+    )
     if not keep_intermediates:
         _cleanup([denoise_dir / "samples.tsv"])
     _write_state(out_dir, params, run.stages)
