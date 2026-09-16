@@ -8,17 +8,27 @@
 #      the conda env, the package with [publish], vsearch, poppler, and the dada2 env)
 #   3. stale jobs from an earlier attempt, cancelled if they are still queued
 #   4. a filesystem with room, keeping state/runs/releases OFF the quota'd $HOME
-#   5. the references the worker cannot run without
-#   6. the batch, emitted and submitted
+#   5. a restart's old batch: when the commit changed since the last submit (or RESET=1), the
+#      old array is cancelled and the old releases and cached qc/feature artifacts are
+#      quarantined under _stale-<stamp>/ (see tools/lawrencium-reset.sh). The downloaded reads
+#      stay, so nothing is re-downloaded from ENA
+#   6. the references the worker cannot run without
+#   7. the batch, emitted and submitted
 #
 # Safe to re-run: a study that already has a release is skipped, the references are reused,
 # and every install step checks before it acts. A study that fails the publication gate is
 # refused (that is the point of the gate); the array keeps going.
 #
+# Which is why a restart has to clear the old outputs itself: skip-if-released and
+# reuse-if-present are only safe when the code that produced them is the code running now. Do
+# that by pulling first (step 5 notices the commit changed), or with RESET=1 to force it.
+#
 # The full list:  bash tools/lawrencium-go.sh
 # One study:      SMOKE=1 bash tools/lawrencium-go.sh
 # Faster OTUs:    ENGINE=vsearch bash tools/lawrencium-go.sh
 # Looser gate:    PUBLISH_FLAGS= bash tools/lawrencium-go.sh
+# Force a reset:  RESET=1 bash tools/lawrencium-go.sh
+# Spare newer:    SINCE='2026-09-15 16:42' RESET=1 bash tools/lawrencium-go.sh
 set -euo pipefail
 
 WORK="${WORK:-$HOME/amplicon}"
@@ -114,7 +124,24 @@ echo "state=$STATE"
 echo "runs=$RUNS_ROOT"
 echo "releases=$RELEASES_ROOT"
 
-# ---- 5. references (the worker cannot run without them) ---------------------
+# ---- 5. a restart clears the previous batch first --------------------------
+# The array skips a study that already has a release, and the pipeline reuses a cached qc
+# report or feature table, so a code change would leave the old results in place. When the
+# commit changed since the last submit (or RESET=1), cancel the old array and quarantine the
+# old releases and cached artifacts. Reads are kept, so nothing is re-downloaded.
+MARKER="$WORK/batch/.last-commit"
+HEAD_NOW="$(git rev-parse --short HEAD)"
+PREV="$(cat "$MARKER" 2>/dev/null || true)"
+if [ "${RESET:-0}" = "1" ] || { [ -n "$PREV" ] && [ "$PREV" != "$HEAD_NOW" ]; }; then
+  echo "== reset =="
+  echo "code changed since the last submit: ${PREV:-<none recorded>} -> $HEAD_NOW"
+  WORK="$WORK" RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" \
+    SINCE="${SINCE:-}" bash "$REPO_DIR/tools/lawrencium-reset.sh" --yes
+else
+  echo "== reset == not needed (commit ${HEAD_NOW} unchanged; RESET=1 to force)"
+fi
+
+# ---- 6. references (the worker cannot run without them) ---------------------
 # One reference at a time, on this login node. `srun` here is a trap: it rejects the
 # batch qos ("Invalid qos specification") and takes the whole run down with it.
 fetch_ref() {
@@ -160,12 +187,12 @@ else
   echo "         the anchored region span will come back unknown for this release" >&2
 fi
 
-# ---- 6. list ---------------------------------------------------------------
+# ---- 7. list ---------------------------------------------------------------
 if [ "$SMOKE" = "1" ]; then printf 'PRJEB69514\n' > "$WORK/smoke.txt"; LIST="$WORK/smoke.txt"; fi
 [ -f "$LIST" ] || { echo "ERROR: no study list at $LIST" >&2; exit 1; }
 echo "== list == $LIST ($(grep -cvE '^[[:space:]]*(#|$)' "$LIST" || true) accession(s))"
 
-# ---- 7. emit ---------------------------------------------------------------
+# ---- 8. emit ---------------------------------------------------------------
 echo "== emit =="
 RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" \
 PARTITION="$PARTITION" ACCOUNT="$ACCOUNT" QOS="$QOS" MEM="$MEM" \
@@ -174,13 +201,17 @@ ENGINE="$ENGINE" PUBLISH_FLAGS="$PUBLISH_FLAGS" DADA2_RSCRIPT="$DADA2_RSCRIPT" \
 TAXONOMY_REF="$TAXONOMY_REF" IDENTITY_REF="$IDENTITY_REF" \
 bash tools/lawrencium-run-batch.sh "$LIST"
 
-# ---- 8. submit -------------------------------------------------------------
+# ---- 9. submit -------------------------------------------------------------
 SUBMIT="$WORK/batch/submit.sh"
 [ -f "$SUBMIT" ] || { echo "ERROR: emit produced no $SUBMIT" >&2; exit 1; }
 echo "== submit header =="
 sed -n '1,20p' "$SUBMIT"
 echo "== submit =="
 sbatch "$SUBMIT"
+# Remember which code this batch was submitted with: the next run compares it and resets the
+# old outputs when it changed.
+mkdir -p "$WORK/batch"
+echo "$HEAD_NOW" > "$MARKER"
 echo
 echo "watch:    squeue -u $USER"
 echo "logs:     $WORK/batch/logs"
