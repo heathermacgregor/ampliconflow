@@ -8,6 +8,23 @@ Evidence base: repo `~/ampliconflow` @ `8c48614`; `docs/lawrencium.md`,
 `tools/lawrencium-*.sh`, `docs/pipeline-quality-review.md`, `docs/build-vs-adopt.md`,
 `docs/engines-plan.md`, `docs/dada2-plan.md`, `CHANGELOG.md`, git state, CI config.
 
+## Status — 2026-09-16
+
+- **B (the software release): done.** `pyproject.toml` is `0.1.0`, the tag
+  `v0.1.0` exists, `CITATION.cff` is present, and `origin/main` is in sync.
+- **C.1-C.8: done.** The DADA2 engine, the common-reference policy, chimera
+  removal, controls/contamination, the depth floor, the unclassified-taxonomy
+  report, amplicon-length sanity, quality trimming, the fingerprint gate checks,
+  the instrument in the method group and the region-coverage report have all
+  shipped. The rows are in `PROVENANCE.md`, and `docs/pipeline-quality-review.md`
+  now carries the closed-ticket status.
+- **Still open:** C.9 (a taxonomy TSV export and a MIxS-lite controlled sample
+  vocabulary), C.10 (the Zenodo DOI), and `PERF-1` (the pre-feature stage budget).
+- **Cluster-only, needs Lawrencium access:** A.2 compute-node egress, A.3 the
+  scheduler values, and the one-study smoke test. A.1 (the stale
+  `tools/run_lawrencium.sh`, already gone) and A.4 (DADA2 in
+  `tools/lawrencium-setup.sh`, step 5/6) are done.
+
 ## Bottom line
 
 The cluster plumbing already exists and is close. The gap is not "make it run on

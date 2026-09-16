@@ -3,9 +3,41 @@
 Status: draft, 2026-09-14. Author: Clade.
 Scope: `ampliconflow` (pipeline + contract). Ordered contract/quality first.
 
-## Verdict
+## Status — 2026-09-16
 
-The pipeline is strong as a harmonization and provenance engine, and not yet at
+Every ticket below is implemented and tested on `main`. The rows are in
+`PROVENANCE.md`; key commits are named so a later reader does not re-plan closed
+work (a stale reading of this file on 2026-09-16 proposed `QG-0` and `EN-1` as
+open when both had shipped).
+
+| Ticket | Status | Where |
+|---|---|---|
+| QG-0 release quality gate | done | `publish/validate.py::quality_checks`/`quality_gate`; `publish/release.py` writes `manifest.quality` and calls `require_valid_release` (2d51b5d) |
+| EN-1 DADA2 ASV backend | done | `engines/dada2.py` (bb012d3, 2724468, f34836d) |
+| EN-2 engine decision | done | `docs/build-vs-adopt.md` is the authority; `docs/engines-plan.md` restates it (7adebe6) |
+| PV-1 `engine_version` | done | `engines/__init__.py::_parse_version` reads the version from both streams (7adebe6) |
+| IN-1 instrument cross-check | done | `qc/instrument.py::verify_instrument` (4501ca7) |
+| IN-2 instrument in the method group | done | `qc/cohorts.py::MethodKey.chemistry` (09cbdd8) |
+| QC-1 chimera removal | done | `engines/vsearch.py` `uchime*_argv`; `features.py` chimera step; gate rate (09cbdd8) |
+| QC-2 controls and contamination | done | `publish/release.py` `_is_control`, `flagged_contaminant`, `summary.controls` |
+| QC-3 quality-aware trimming | done | `qc/trim.py::trim_quality_tail`; `--max-ee`/`--min-quality` |
+| QC-4 amplicon-length sanity | done | `qc/gate.py` region/length check (47ef8dc) |
+| QC-5 taxonomy unclassified rate | done | `publish/release.py` `summary.taxonomy` |
+| QC-6 depth floor | done | `--publication-min-reads`; `summary.excluded_samples` (55452ec) |
+| QC-7 fingerprint checks in the gate | done | `qc/gate.py` poly-G; `qc/fingerprint.py` (09cbdd8) |
+| QC-8 versioned per-run QC contract | done | `pipeline.py::QC_SCHEMA_VERSION` (09cbdd8) |
+| RF-1 reference policy | done | `publish/validate.py::comparability_reference`; the reference identity is the FASTA's (a3308c6) |
+| RG-1 region coverage | done | `qc/cohorts.py::region_coverage`; the anchored span fills a silent primer call (66e1358) |
+| PERF-1 pre-feature speed | open | the primer matcher is cached and thar measured 2.5-3.4x, but the 5,000 reads/s/core budget is not met; profiling remains |
+
+Open beyond these tickets, from `docs/lawrencium-readiness.md`: the C.9 exchange
+items (a taxonomy TSV export and a MIxS-lite controlled sample vocabulary) and
+the C.10 Zenodo DOI. The cluster-only steps (compute-node egress, scheduler
+values, the one-study smoke test) need Lawrencium access.
+
+## Verdict (2026-09-14, historical — the status above supersedes this)
+
+The pipeline was strong as a harmonization and provenance engine, and not yet at
 the quality bar its own docs set. Two structural problems: the ASV engine is
 vsearch UNOISE3 while `docs/build-vs-adopt.md` requires DADA2, and there is no
 release-level quality gate. The tickets below close that gap, add instrument
