@@ -182,7 +182,8 @@ fi
 # three restarts left four arrays running at once, because the reset only acts when the commit
 # changes, and two arrays on the same list can only duplicate work (the study lock stops the
 # double processing, not the duplicate scheduling). Outputs are untouched here.
-WORK="$WORK" BATCH_DIR="$BATCH_DIR" JOB_NAME="$JOB_NAME" \
+WORK="$WORK" RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" LOCKS_ROOT="$BATCH_DIR/locks" \
+  BATCH_DIR="$BATCH_DIR" JOB_NAME="$JOB_NAME" \
   bash "$REPO_DIR/tools/lawrencium-reset.sh" --jobs-only
 
 # ---- 6. references (the worker cannot run without them) ---------------------

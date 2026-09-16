@@ -80,10 +80,16 @@ fi
 if [ -z "$JOBS" ]; then
   say "no queued jobs named $JOB_NAME"
 else
-  say "queued: $(echo "$JOBS" | tr '\n' ' ')"
+  # squeue prints a pending array task as "<base>_[<range>%<throttle>]", e.g.
+  # 26038592_[173-771%24], and scancel rejects that form ("Invalid range: 173-771%24"), so
+  # a reset could report it acted while the array survived and went on holding the user's
+  # submit limit. Reduce every id to its base (everything before the first "_") and cancel
+  # the unique set: scancel takes the base and cancels the whole array, which is the point.
+  BASES="$(printf '%s\n' "$JOBS" | sed 's/_.*$//' | sort -u)"
+  say "queued: $(printf '%s' "$BASES" | tr '\n' ' ')"
   if [ "$DO" = 1 ]; then
     # shellcheck disable=SC2086
-    scancel $JOBS && say "cancelled $(echo "$JOBS" | wc -w) job(s)"
+    scancel $BASES && say "cancelled $(printf '%s\n' "$BASES" | wc -l) array(s)"
   fi
 fi
 
