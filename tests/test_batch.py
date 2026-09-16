@@ -47,6 +47,10 @@ def test_emit_writes_a_job_array(tmp_path):
     assert f"--site {tmp_path / 'site'}" in worker
     assert 'mkdir "$LOCK"' in worker
     assert "already released" in worker
+    # The count table is kept: only the bulky intermediates are dropped, so a run directory
+    # stays re-publishable after a publish-side change.
+    assert 'rm -rf "$RUNDIR"/reads "$RUNDIR"/trimmed "$RUNDIR"/merged' in worker
+    assert '"$RUNDIR"/table' not in worker
 
 
 def test_slurm_allocation_drives_the_preset(monkeypatch):

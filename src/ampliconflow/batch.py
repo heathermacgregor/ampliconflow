@@ -86,8 +86,12 @@ log "enrich done (${{SECONDS}}s)"
 RELEASE={releases_root}/"$ACC"-$(date +%Y%m%d)
 log "publish -> $RELEASE"
 {ampflow} publish "$RUNDIR" --out "$RELEASE" {publish_flags}
-# Keep the evidence (qc reports, ingest tables, manifest); drop only the bulk reads/tables.
-rm -rf "$RUNDIR"/reads "$RUNDIR"/trimmed "$RUNDIR"/merged "$RUNDIR"/table
+# Keep the evidence (qc reports, ingest tables, the run manifest) and the count table.
+# Only the bulky intermediates go: reads/, trimmed/ and merged/. The table is the small
+# parquet `publish` reads (a few MB against GB of reads), so keeping it means a
+# publish-side change can be re-applied to this run directory without redoing the
+# pipeline. `ca6b4c5` swept it in with the bulk, and losing it cost a re-run.
+rm -rf "$RUNDIR"/reads "$RUNDIR"/trimmed "$RUNDIR"/merged
 log "published $RELEASE"
 if [ -d "$RELEASE" ]; then
   log "release files: $(find "$RELEASE" -type f | wc -l)"
