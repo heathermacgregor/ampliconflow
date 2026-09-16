@@ -31,6 +31,7 @@ from pathlib import Path
 import dnaio
 
 from . import primers as primer_qc
+from .span import read_uc
 from .primer_data import primers as snapshot_primers
 
 DEFAULT_SIGNATURE_MAX_READS = 1_000
@@ -146,6 +147,76 @@ class AlignmentReport:
     hits: int
     rate: float
     min_identity: float
+
+
+# The identity a read needs to be kept as 16S, matching `alignment_report`'s own default.
+DEFAULT_MIN_IDENTITY = 0.8
+
+
+def filter_reads_to_16s(
+    reads: str | Path,
+    *,
+    udb: str | Path,
+    out_path: str | Path,
+    min_identity: float = DEFAULT_MIN_IDENTITY,
+    threads: int = 1,
+    runner: object | None = None,
+    binary: str = "vsearch",
+) -> dict[str, object]:
+    """Keep the reads that align to 16S and drop the rest, and say how many of each.
+
+    A run-level check answers "is this run 16S", not "is this read 16S". A multilocus library
+    passes the run check while carrying ITS, 18S or COI reads (the legacy tree said exactly
+    this), and a mostly-16S run can still hold a minority of something else. Those reads
+    become features of their own if they reach the denoiser, so they are removed here, before
+    the feature stages: the run is aligned whole, the hits are read off the UC file, and the
+    original reads are re-streamed so the FASTQ (and its qualities) is preserved for the
+    engine.
+
+    The whole file is aligned, so this is the most expensive step in the pipeline; it is
+    opt-in (`run --read-filter`) and the batch turns it on.
+    """
+    import gzip
+    import tempfile
+
+    import dnaio
+
+    with tempfile.TemporaryDirectory() as folder:
+        uc = Path(folder) / "filter.uc"
+        report = alignment_report(
+            reads,
+            udb=udb,
+            min_identity=min_identity,
+            max_reads=None,
+            threads=threads,
+            runner=runner,
+            binary=binary,
+            keep_uc=uc,
+        )
+        # vsearch writes an H record only for a hit that passed `--id`, but the filter does
+        # not rely on that: the identity is on the record, so it is checked here too and the
+        # function is correct on its own terms.
+        matched = {
+            hit.query for hit in read_uc(uc) if hit.identity >= min_identity * 100
+        }
+    target = Path(out_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    opener = gzip.open if str(target).endswith(".gz") else open
+    kept = total = 0
+    with dnaio.open(str(reads)) as source, opener(target, "wt") as sink:
+        for record in source:
+            total += 1
+            if record.name in matched:
+                kept += 1
+                sink.write(f"@{record.name}\n{record.sequence}\n+\n{record.qualities}\n")
+    return {
+        "reads": total,
+        "kept": kept,
+        "share": (kept / total) if total else 0.0,
+        "method": f"{binary} --usearch_global --id {min_identity:.2f}",
+        "output": str(target),
+        "identity_rate": report.rate,
+    }
 
 
 def alignment_report(

@@ -212,3 +212,37 @@ def test_the_identity_check_reads_both_strands(tmp_path: Path) -> None:
     identity.alignment_report(reads, udb=udb, runner=runner)
 
     assert seen and seen[0][seen[0].index("--strand") + 1] == "both"
+
+
+def test_the_read_level_filter_keeps_only_reads_that_align(tmp_path):
+    """A run-level check says "is this run 16S"; this one says "is this read 16S"."""
+    reads = tmp_path / "reads.fastq.gz"
+    import gzip
+
+    with gzip.open(reads, "wt") as handle:
+        for name in ("r1", "r2", "r3"):
+            handle.write(f"@{name}\nACGTACGTAC\n+\nIIIIIIIIII\n")
+    udb = tmp_path / "ref.udb"
+    udb.write_text("placeholder")
+
+    def runner(argv):
+        uc = Path(argv[argv.index("--uc") + 1])
+        # r1 aligns, r3 aligns worse than the cutoff, r2 does not align at all
+        uc.write_text(
+            "H\t1\t10\t99.0\t+\t0\t0\t10M\tr1\tref\n"
+            "H\t2\t10\t70.0\t+\t0\t0\t10M\tr3\tref\n"
+        )
+        return 0, "", ""
+
+    from ampliconflow.qc.identity import filter_reads_to_16s
+
+    stats = filter_reads_to_16s(
+        reads, udb=udb, out_path=tmp_path / "kept.fastq.gz", min_identity=0.8, runner=runner
+    )
+
+    assert stats["reads"] == 3 and stats["kept"] == 1
+    assert abs(float(stats["share"]) - 1 / 3) < 1e-6
+    with gzip.open(tmp_path / "kept.fastq.gz", "rt") as handle:
+        kept = [line for line in handle if line.startswith("@")]
+    assert kept == ["@r1\n"]  # r3 is in the UC but below the identity, so the run-level id drops it
+    assert "usearch_global" in stats["method"]

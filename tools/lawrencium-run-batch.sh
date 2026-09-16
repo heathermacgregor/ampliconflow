@@ -76,7 +76,14 @@ args=()
 # A full-length reference for the identity check goes through the run flags; the taxonomy
 # reference stays independent (detection full-length, assignment subregion).
 [ -n "${CONCURRENCY:-}" ] && args+=(--concurrency "$CONCURRENCY")
-[ -n "${IDENTITY_REF:-}" ] && args+=(--run-flags "--identity-ref $IDENTITY_REF")
+# READ_FILTER=1 (the default in lawrencium-go.sh) keeps only the reads that align to the
+# identity reference, which drops the ITS/18S/COI reads a multilocus run can carry into a
+# 16S table. It aligns every read, so it is the most expensive step in the pipeline.
+if [ -n "${IDENTITY_REF:-}" ]; then
+  run_flags="--identity-ref $IDENTITY_REF"
+  [ "${READ_FILTER:-0}" = "1" ] && run_flags="$run_flags --read-filter"
+  args+=(--run-flags "$run_flags")
+fi
 # Publication-grade publish: PUBLISH_FLAGS="--publication" turns on the strict gate.
 [ -n "${PUBLISH_FLAGS:-}" ] && args+=(--publish-flags "$PUBLISH_FLAGS")
 emit "${args[@]+"${args[@]}"}"

@@ -258,6 +258,12 @@ def find(
 )
 @click.option("--force", is_flag=True, default=False, help="Re-run stages whose artifacts exist")
 @click.option(
+    "--read-filter",
+    is_flag=True,
+    default=False,
+    help="Keep only reads that align to the identity reference (drops ITS/18S/COI reads)",
+)
+@click.option(
     "--method",
     "s16_method",
     type=click.Choice(["auto", "primer", "signature", "alignment"]),
@@ -360,6 +366,7 @@ def run(
     max_ee,
     min_quality,
     force,
+    read_filter,
     s16_method,
     window,
     mismatches,
@@ -585,6 +592,7 @@ def run(
             method=settings.method,
             identity_ref=identity_ref_value,
             identity_min=identity_min,
+            read_filter=read_filter,
             thresholds=Thresholds(
                 min_16s_rate=settings.min_16s_rate,
                 min_reads=settings.min_reads,

@@ -48,6 +48,10 @@ CONCURRENCY="${CONCURRENCY:-24}"
 # strict release gate is what makes a release safe to combine.
 ENGINE="${ENGINE:-dada2}"
 PUBLISH_FLAGS="${PUBLISH_FLAGS---publication}"
+# Keep only the reads that align to the identity reference: a multilocus run passes the
+# run-level 16S check while carrying ITS/18S/COI reads, and those become features of their own
+# if they reach the denoiser. READ_FILTER=0 to turn it off (it aligns every read).
+READ_FILTER="${READ_FILTER:-1}"
 REFS="${REFS:-silva gsr-full}"
 # Leftovers from the 2026-09-14 attempt; cancelled only if they are still in the queue.
 STALE_JOBS="${STALE_JOBS:-25915684 25914067}"
@@ -231,6 +235,7 @@ RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" \
 PARTITION="$PARTITION" ACCOUNT="$ACCOUNT" QOS="$QOS" MEM="$MEM" \
 THREADS="$THREADS" JOBS="$JOBS" WALLTIME="$WALLTIME" CONCURRENCY="$CONCURRENCY" \
 ENGINE="$ENGINE" PUBLISH_FLAGS="$PUBLISH_FLAGS" DADA2_RSCRIPT="$DADA2_RSCRIPT" \
+READ_FILTER="$READ_FILTER" \
 TAXONOMY_REF="$TAXONOMY_REF" IDENTITY_REF="$IDENTITY_REF" \
 bash tools/lawrencium-run-batch.sh "$LIST"
 

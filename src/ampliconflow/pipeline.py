@@ -492,6 +492,8 @@ def run_pipeline(
     method: str = "auto",
     identity_ref: str | Path | None = None,
     identity_min: float = 0.8,
+    read_filter: bool = False,
+    read_filter_runner: Runner | None = None,
     thresholds: gate_module.Thresholds | None = None,
     feature_reads_mode: str = "auto",
     qc_window: int = 100,
@@ -682,6 +684,53 @@ def run_pipeline(
     # The run-level notes are collected from here on, so the region and figure blocks below
     # can add to them.
     notes: list[str] = list(evidence_lines(cohort)) if cohort.total_runs > 1 else []
+
+    # The read-level 16S filter (opt-in; the batch turns it on). A run-level check answers
+    # "is this run 16S", not "is this read 16S": a multilocus library passes the run check
+    # while carrying ITS, 18S or COI reads, and those become features of their own if they
+    # reach the denoiser. The legacy tree removed them for exactly this reason.
+    read_filter_summary: dict[str, Any] | None = None
+    if read_filter and identity_ref is not None and reads_by_run:
+        filtered_stats: dict[str, dict[str, object]] = {}
+        for accession, path in list(reads_by_run.items()):
+            target = out_dir / "filtered" / f"{accession}.16s.fastq.gz"
+            try:
+                filtered_stats[accession] = identity.filter_reads_to_16s(
+                    path,
+                    udb=identity_ref,
+                    out_path=target,
+                    min_identity=identity_min,
+                    threads=threads,
+                    runner=read_filter_runner,
+                )
+            except Exception as error:  # noqa: BLE001 - unfiltered reads beat no run
+                notes.append(
+                    f"{accession}: the read-level 16S filter failed ({type(error).__name__}); "
+                    "the unfiltered reads were kept"
+                )
+                continue
+            reads_by_run[accession] = target
+        if filtered_stats:
+            kept = sum(int(stats["kept"]) for stats in filtered_stats.values())
+            total = sum(int(stats["reads"]) for stats in filtered_stats.values())
+            lost = sorted(
+                accession
+                for accession, stats in filtered_stats.items()
+                if float(stats["share"]) < 1.0
+            )
+            notes.append(
+                f"read-level 16S filter: {kept} of {total} read(s) kept ({kept / total:.1%}); "
+                f"{len(lost)} run(s) lost reads that are not 16S"
+            )
+            read_filter_summary = {
+                "method": "vsearch --usearch_global, reads kept when they align at "
+                f"{identity_min:.2f} identity",
+                "reference": str(identity_ref),
+                "reads": total,
+                "kept": kept,
+                "share": round(kept / total, 4) if total else 0.0,
+                "runs": {accession: stats for accession, stats in sorted(filtered_stats.items())},
+            }
 
     # Region coverage, said out loud. A run whose region came back unknown carries the reason
     # in its `region_span` note, but nothing surfaced it, which is how a study reached a
@@ -882,6 +931,7 @@ def run_pipeline(
             accession: choice.as_dict() for accession, choice in feature_filters.items()
         },
         "region_unknown": region_missing or None,
+        "read_filter": read_filter_summary,
         "tree": None
         if source_run is None or not source_run.tree
         else {
