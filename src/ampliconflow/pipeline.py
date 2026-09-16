@@ -709,6 +709,16 @@ def run_pipeline(
                     "the unfiltered reads were kept"
                 )
                 continue
+            stats = filtered_stats[accession]
+            if int(stats["kept"]) == 0:
+                # Nothing survived the filter, so the unfiltered reads stay: a run that is
+                # 16S by the run-level check but not by a per-read one is a run we cannot
+                # denoise, and an empty file would fail the engine instead of being recorded.
+                notes.append(
+                    f"{accession}: read-level 16S filter kept no reads "
+                    f"({stats.get('note', 'no reads aligned')}); the unfiltered reads were kept"
+                )
+                continue
             reads_by_run[accession] = target
         if filtered_stats:
             kept = sum(int(stats["kept"]) for stats in filtered_stats.values())

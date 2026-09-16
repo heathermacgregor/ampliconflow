@@ -70,6 +70,41 @@ def _smoothed(profile: tuple[float, ...], window: int = SMOOTH_WINDOW) -> list[f
     return out
 
 
+def _cap_to_reads(
+    base: int, stats: ReadStats, min_trunc_len: int
+) -> tuple[int, str]:
+    """The truncation a file can actually take, and the reason for the limit.
+
+    DADA2's filter runs per file, and a truncation past the end of a read is a hard error
+    there, reported once per file inside a function that names itself rather than the file
+    (measured on Lawrencium). So the length is capped by the shortest read in the file when
+    that is still sane, then by the 10th percentile, and if the reads vary below the floor
+    truncation is dropped entirely: cutting to a junk length would remove real sequence from
+    the short reads, which is worse than keeping a low-quality tail.
+    """
+    if stats.length_min >= min_trunc_len:
+        cap, note = int(stats.length_min), "capped by the shortest read in the file"
+    elif stats.length_p10 >= min_trunc_len:
+        cap, note = int(stats.length_p10), "capped by the 10th-percentile read length"
+    else:
+        return 0, (
+            f"read lengths vary below the {min_trunc_len}-base floor "
+            f"(shortest {int(stats.length_min)}, 10th percentile {stats.length_p10:.0f})"
+        )
+    if base <= 0:
+        # Quality is below the floor from the first base: there is no good region to keep, so
+        # the read is cut at the floor rather than kept whole. Short reads are already capped
+        # by the line above, so this cannot cut past the end of one.
+        return min(min_trunc_len, cap), (
+            f"floored at {min_trunc_len} bases, quality is below the floor from the start"
+        )
+    if base > cap:
+        return cap, note
+    if base < min_trunc_len:
+        return min(min_trunc_len, cap), f"floored at {min_trunc_len} bases"
+    return base, ""
+
+
 def choose_filter(
     stats: ReadStats,
     *,
@@ -80,12 +115,12 @@ def choose_filter(
     trunc_q: int = DEFAULT_TRUNC_Q,
     min_len: int = DEFAULT_MIN_LEN,
 ) -> FilterChoice:
-    """Truncate where this run's quality actually ends, and keep the expected-error cutoff.
+    """Truncate where this run's quality actually ends, and never past the reads themselves.
 
     The rule: the last position whose smoothed mean quality clears `quality_floor`, less
-    `margin` bases, and never past the median read. A run with no quality scores in the
-    sample read is left untruncated and says so, rather than receiving a length nobody
-    measured.
+    `margin` bases, then capped by what the file can take (see `_cap_to_reads`). A run with no
+    quality scores in the sample read is left untruncated and says so, rather than receiving a
+    length nobody measured.
     """
     profile = stats.quality_profile
     evidence: dict[str, Any] = {
@@ -93,6 +128,8 @@ def choose_filter(
         "margin": margin,
         "reads_examined": stats.reads_examined,
         "length_median": stats.length_median,
+        "length_min": stats.length_min,
+        "length_p10": stats.length_p10,
         "position_count": len(profile),
     }
     if not profile:
@@ -105,39 +142,30 @@ def choose_filter(
             evidence=evidence,
         )
     smooth = _smoothed(profile)
-    crossing = next(
-        (index for index, value in enumerate(smooth) if value < quality_floor), None
-    )
+    crossing = next((index for index, value in enumerate(smooth) if value < quality_floor), None)
     if crossing is None:
-        # The profile never drops below the floor inside the window that was read: keep the
-        # reads whole, up to the median length, so a longer read is never invented.
-        chosen = int(min(len(profile), max(stats.length_median, 1)))
+        base = int(min(len(profile), max(stats.length_median, 1)))
+        basis = f"quality stays at or above Q{quality_floor:g} for the {len(profile)} positions read"
         evidence["crossing"] = None
         evidence["quality_at_crossing"] = None
-        reason = (
-            f"quality stays at or above Q{quality_floor:g} for the {len(profile)} positions "
-            f"read, so the reads are kept whole"
-        )
-        trunc_len = chosen if chosen >= min_trunc_len else 0
-        if trunc_len == 0:
-            reason = (
-                f"quality stays above Q{quality_floor:g} but the reads are shorter than "
-                f"{min_trunc_len}, so no truncation"
-            )
-        return FilterChoice(trunc_len, max_ee, trunc_q, min_len, reason, evidence)
-
-    trunc_len = crossing - margin
-    evidence["crossing"] = crossing
-    evidence["quality_at_crossing"] = round(profile[crossing], 2)
-    if trunc_len < min_trunc_len:
-        trunc_len = min_trunc_len
-        reason = (
-            f"mean quality drops below Q{quality_floor:g} at position {crossing}, so the "
-            f"reads are truncated to the floor of {min_trunc_len} bases"
-        )
     else:
-        reason = (
-            f"mean quality drops below Q{quality_floor:g} at position {crossing}, so the "
-            f"reads are truncated to {trunc_len} bases"
+        base = crossing - margin
+        basis = f"mean quality drops below Q{quality_floor:g} at position {crossing}"
+        evidence["crossing"] = crossing
+        evidence["quality_at_crossing"] = round(profile[crossing], 2)
+
+    trunc_len, note = _cap_to_reads(base, stats, min_trunc_len)
+    evidence["capped_by"] = note or None
+    if trunc_len == 0:
+        return FilterChoice(
+            trunc_len=0,
+            max_ee=max_ee,
+            trunc_q=trunc_q,
+            min_len=min_len,
+            reason=f"{basis}, and {note}, so the reads are not truncated",
+            evidence=evidence,
         )
+    reason = f"{basis}, so the reads are truncated to {trunc_len} bases"
+    if note:
+        reason = f"{reason} ({note})"
     return FilterChoice(trunc_len, max_ee, trunc_q, min_len, reason, evidence)

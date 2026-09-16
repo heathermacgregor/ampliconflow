@@ -246,3 +246,26 @@ def test_the_read_level_filter_keeps_only_reads_that_align(tmp_path):
         kept = [line for line in handle if line.startswith("@")]
     assert kept == ["@r1\n"]  # r3 is in the UC but below the identity, so the run-level id drops it
     assert "usearch_global" in stats["method"]
+
+
+def test_an_empty_filter_is_not_handed_to_the_engine(tmp_path):
+    """An empty FASTQ fails inside the engine; the caller is left the unfiltered reads."""
+    import gzip
+
+    from ampliconflow.qc.identity import filter_reads_to_16s
+
+    reads = tmp_path / "reads.fastq.gz"
+    with gzip.open(reads, "wt") as handle:
+        handle.write("@r1\nACGTACGTAC\n+\nIIIIIIIIII\n")
+    udb = tmp_path / "ref.udb"
+    udb.write_text("placeholder")
+
+    def runner(argv):
+        Path(argv[argv.index("--uc") + 1]).write_text("")
+        return 0, "", ""
+
+    stats = filter_reads_to_16s(reads, udb=udb, out_path=tmp_path / "kept.fastq.gz", runner=runner)
+
+    assert stats["kept"] == 0 and stats["share"] == 0.0
+    assert "note" in stats
+    assert not (tmp_path / "kept.fastq.gz").exists()

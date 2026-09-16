@@ -157,3 +157,27 @@ def test_dada2_table_samples_are_named_by_accession(tmp_path) -> None:
 
     counts = table.read_count_table(out / "table" / "counts.parquet").counts
     assert list(counts) == ["run1"]
+
+
+def test_the_engine_validates_its_inputs_and_names_the_file():
+    """dada2 words a per-file failure inside its own function, so the checks come first."""
+    from ampliconflow.engines.dada2 import SCRIPT
+
+    assert "input file missing:" in SCRIPT
+    assert "input file is empty:" in SCRIPT
+    assert "input is not FASTQ" in SCRIPT
+    assert "no reads passed the filter for:" in SCRIPT
+    assert "too few to learn errors" in SCRIPT
+    assert "filtered_counts.tsv" in SCRIPT
+
+
+def test_the_engine_validates_its_inputs_and_names_the_file():
+    """dada2 words a per-file failure inside its own function, so the checks come first."""
+    from ampliconflow.engines.dada2 import SCRIPT
+
+    assert "input file missing:" in SCRIPT
+    assert "input file is empty:" in SCRIPT
+    assert "input is not FASTQ" in SCRIPT
+    assert "no reads passed the filter for:" in SCRIPT
+    assert "too few to learn errors" in SCRIPT
+    assert "filtered_counts.tsv" in SCRIPT

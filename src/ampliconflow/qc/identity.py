@@ -203,13 +203,21 @@ def filter_reads_to_16s(
     target.parent.mkdir(parents=True, exist_ok=True)
     opener = gzip.open if str(target).endswith(".gz") else open
     kept = total = 0
+    missing_quality = 0
     with dnaio.open(str(reads)) as source, opener(target, "wt") as sink:
         for record in source:
             total += 1
-            if record.name in matched:
-                kept += 1
-                sink.write(f"@{record.name}\n{record.sequence}\n+\n{record.qualities}\n")
-    return {
+            if record.name not in matched:
+                continue
+            if not record.qualities:
+                # A FASTQ record without qualities is not a FASTQ the engine can read. Rare
+                # (an archive occasionally serves a file with empty quality strings), and it
+                # is recorded rather than written out as an invalid record.
+                missing_quality += 1
+                continue
+            kept += 1
+            sink.write(f"@{record.name}\n{record.sequence}\n+\n{record.qualities}\n")
+    result = {
         "reads": total,
         "kept": kept,
         "share": (kept / total) if total else 0.0,
@@ -217,6 +225,16 @@ def filter_reads_to_16s(
         "output": str(target),
         "identity_rate": report.rate,
     }
+    if missing_quality:
+        result["records_without_qualities"] = missing_quality
+    if kept == 0:
+        # An empty FASTQ is a file the engine cannot denoise (measured: dada2 fails per core
+        # with a message that names its own function, not the file). Better to leave the
+        # caller with the unfiltered reads than to hand over nothing, so the file is removed
+        # and the result says what happened.
+        target.unlink(missing_ok=True)
+        result["note"] = "no reads aligned to the reference; the unfiltered reads were kept"
+    return result
 
 
 def alignment_report(

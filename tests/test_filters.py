@@ -39,11 +39,12 @@ def test_a_quality_drop_shortens_the_read():
     assert (choice.max_ee, choice.trunc_q, choice.min_len) == (2.0, 2, 20)
 
 
-def test_a_good_run_is_kept_whole_up_to_its_median_length():
+def test_a_good_run_is_kept_whole_up_to_its_shortest_read():
     choice = filters.choose_filter(_stats(tuple([36.0] * 300)))
 
-    assert choice.trunc_len == 253  # never longer than the reads
-    assert "kept whole" in choice.reason
+    assert choice.trunc_len == 250  # never longer than the shortest read in the file
+    assert choice.evidence["capped_by"] == "capped by the shortest read in the file"
+    assert "quality stays at or above" in choice.reason
 
 
 def test_no_quality_scores_is_not_guessed_at():
@@ -85,3 +86,24 @@ def test_the_profile_and_the_histogram_come_out_of_one_pass(tmp_path):
     assert stats.quality_profile[0] == Q30
     assert len(stats.length_histogram) == 2  # 80 and 100
     assert sum(count for _, count in stats.length_histogram) == 10
+
+
+def test_truncation_never_passes_the_shortest_read():
+    """DADA2 filters per file, and a truncation past the end of a read is a hard error there."""
+    profile = tuple([36.0] * 300)
+
+    choice = filters.choose_filter(_stats(profile, length_min=250, length_p10=250.0))
+
+    assert choice.trunc_len == 250
+    assert choice.evidence["capped_by"] == "capped by the shortest read in the file"
+
+
+def test_reads_that_vary_below_the_floor_are_not_truncated():
+    """Better no truncation than a length that cuts real sequence off the short reads."""
+    profile = tuple([36.0] * 300)
+
+    choice = filters.choose_filter(_stats(profile, length_min=40, length_p10=60.0))
+
+    assert choice.trunc_len == 0
+    assert "not truncated" in choice.reason
+    assert choice.evidence["capped_by"].startswith("read lengths vary below")

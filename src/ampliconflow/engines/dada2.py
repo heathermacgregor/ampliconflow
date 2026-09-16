@@ -50,11 +50,59 @@ samples <- m[[1]]; fq <- m[[2]]
 # works: the values then fall back to the same constants the pipeline would have chosen.
 trunc_len <- if (ncol(m) >= 3) as.integer(m[[3]]) else rep(0L, length(fq))
 max_ee <- if (ncol(m) >= 4) as.numeric(m[[4]]) else rep(2, length(fq))
-trunc_q <- if (ncol(m) >= 5) as.integer(m[[5]]) else rep(2L, length(fq))
-min_len <- if (ncol(m) >= 6) as.integer(m[[6]]) else rep(20L, length(fq))
+# truncQ and minLen are policy, not per-sample measurements, so they stay scalar: the fewer
+# arguments that vary by sample, the fewer ways the call can be wrong.
+trunc_q <- if (ncol(m) >= 5) as.integer(m[[5]][1]) else 2L
+min_len <- if (ncol(m) >= 6) as.integer(m[[6]][1]) else 20L
+if (any(is.na(trunc_len)) || any(is.na(max_ee))) {
+  stop("the manifest carries a missing filter value (truncLen or maxEE)")
+}
+if (any(max_ee <= 0)) stop("maxEE must be greater than zero")
+if (any(trunc_len < 0)) stop("truncLen cannot be negative")
 filt <- file.path(out_dir, paste0(samples, ".filt.fastq.gz"))
-filterAndTrim(fq, filt, truncLen=trunc_len, maxEE=max_ee, truncQ=trunc_q, minLen=min_len,
-              multithread=threads, compress=TRUE)
+# Validate the inputs first. dada2 reports a per-core error that names its own function rather
+# than the file, so a missing, empty or non-FASTQ input is unreadable in a batch log (measured:
+# "These are the errors (up to 5) encountered in individual cores ..."). Naming it here costs
+# nothing and turns that into an actionable message.
+for (i in seq_along(fq)) {
+  if (!file.exists(fq[i])) stop(paste("input file missing:", fq[i]))
+  if (file.info(fq[i])$size == 0) stop(paste("input file is empty:", fq[i]))
+  con <- if (grepl("\\.gz$", fq[i])) gzfile(fq[i], "rt") else file(fq[i], "rt")
+  first <- readLines(con, n=1, warn=FALSE)
+  close(con)
+  if (length(first) == 0 || !startsWith(first, "@")) {
+    # filterAndTrim needs FASTQ; a FASTA input, or a truncated one, fails inside its own
+    # per-file function with a message that names that function rather than the file.
+    stop(paste("input is not FASTQ (first line does not start with '@'):", fq[i]))
+  }
+}
+# One call per sample. dada2 requires length-1 filtering arguments for single-end data
+# ("Filtering and trimming arguments should be of length 1 when processing single-end
+# (rather than paired-end) data"), and this pipeline feeds one file per sample, so per-sample
+# parameters mean per-sample calls. Passing vectors instead failed every core with a message
+# that named dada2's own function rather than the sample: the Lawrencium error of 2026-09-15.
+filter_one <- function(i) {
+  tryCatch(
+    filterAndTrim(fq[i], filt[i], truncLen=trunc_len[i], maxEE=max_ee[i], truncQ=trunc_q,
+                  minLen=min_len, multithread=FALSE, compress=TRUE),
+    error = function(e) structure(conditionMessage(e), class="try-error")
+  )
+}
+if (threads > 1) {
+  results <- parallel::mclapply(seq_along(fq), filter_one, mc.cores=threads,
+                                mc.preschedule=TRUE)
+} else {
+  results <- lapply(seq_along(fq), filter_one)
+}
+failed <- vapply(results, function(x) inherits(x, "try-error") || is.null(x), logical(1))
+if (any(failed)) {
+  reasons <- vapply(results[failed], function(x) as.character(x)[1], character(1))
+  stop(paste("filterAndTrim failed for", paste(samples[failed], collapse=", "),
+             "|", paste(reasons, collapse=" | ")))
+}
+filtered <- do.call(rbind, results)
+rownames(filtered) <- samples
+write.table(filtered, file.path(out_dir, "filtered_counts.tsv"), sep="\t", quote=FALSE)
 derep <- derepFastq(filt)
 err <- learnErrors(derep, multithread=threads)
 dadas <- dada(derep, err=err, multithread=threads)
@@ -158,4 +206,8 @@ class Dada2:
     def denoise(self, manifest: str | PathLike[str], out_dir: str | PathLike[str]) -> None:
         code, out, err = (self.runner or subprocess_runner)(self.denoise_argv(manifest, out_dir))
         if code != 0:
-            raise EngineError(f"dada2 failed ({code}): {(err or out).strip()[:200]}")
+            # dada2 words a per-file failure inside its own function, so the pipeline keeps
+            # more of what it said: the file name and the reason are usually past the first
+            # two hundred characters.
+            detail = (err or out).strip()
+            raise EngineError(f"dada2 failed ({code}): {detail[:1200]}")
