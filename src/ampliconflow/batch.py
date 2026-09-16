@@ -51,7 +51,19 @@ trap 'rm -rf "$LOCK" 2>/dev/null || true' EXIT
 if ls {releases_root}/"$ACC"-*/manifest.json >/dev/null 2>&1; then
   log "already released; skip"; exit 0
 fi
-export TMPDIR="${{SLURM_TMPDIR:-${{TMPDIR:-/tmp}}}}"
+# Node-local temp fills up: twenty-four tasks writing alignment intermediates exhausted it and
+# the failure was Errno 28 at a temp write, which names no filesystem (2026-09-15). The node's
+# temp dir is used only when it has room; otherwise a directory on the same filesystem as the
+# outputs is used, and removed on exit either way.
+TMP_ROOT="${{SLURM_TMPDIR:-${{TMPDIR:-/tmp}}}}"
+TMP_FREE=$(df -Pk "$TMP_ROOT" 2>/dev/null | awk 'NR==2 {{print $4}}')
+if [ -z "$TMP_FREE" ] || [ "$TMP_FREE" -lt 2097152 ]; then
+  TMP_ROOT="{runs_root}/.tmp/${{SLURM_JOB_ID:-$$}}_${{SLURM_ARRAY_TASK_ID:-0}}"
+  mkdir -p "$TMP_ROOT" 2>/dev/null || TMP_ROOT=/tmp
+  trap 'rm -rf "$TMP_ROOT" 2>/dev/null || true' EXIT
+  log "node temp has ${{TMP_FREE:-unknown}} KB free; using $TMP_ROOT"
+fi
+export TMPDIR="$TMP_ROOT"
 {dada2_env}{activate}ENA_PROBE="https://www.ebi.ac.uk/ena/portal/api/filereport?accession=PRJEB69514&result=read_run&format=tsv&limit=1"
 EGRESS=$(python3 -c "
 import urllib.request as u, urllib.error as e

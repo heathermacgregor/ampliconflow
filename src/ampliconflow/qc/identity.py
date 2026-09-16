@@ -162,6 +162,7 @@ def filter_reads_to_16s(
     threads: int = 1,
     runner: object | None = None,
     binary: str = "vsearch",
+    tmp_dir: str | Path | None = None,
 ) -> dict[str, object]:
     """Keep the reads that align to 16S and drop the rest, and say how many of each.
 
@@ -181,7 +182,9 @@ def filter_reads_to_16s(
 
     import dnaio
 
-    with tempfile.TemporaryDirectory() as folder:
+    with (
+        tempfile.TemporaryDirectory(dir=tmp_dir) if tmp_dir else tempfile.TemporaryDirectory()
+    ) as folder:
         uc = Path(folder) / "filter.uc"
         report = alignment_report(
             reads,
@@ -192,6 +195,7 @@ def filter_reads_to_16s(
             runner=runner,
             binary=binary,
             keep_uc=uc,
+            tmp_dir=tmp_dir,
         )
         # Read the hits straight off the UC file. Two reasons not to go through the placement
         # parser: it needs a CIGAR it can turn into coordinates (measured on PRJEB102573, only
@@ -241,6 +245,13 @@ def filter_reads_to_16s(
     }
     if missing_quality:
         result["records_without_qualities"] = missing_quality
+    if kept == total and total:
+        # Nothing was dropped, so the copy is just a copy: hand back the original and save the
+        # disk. On PRJEB102573 this was a full second copy of every study's reads.
+        target.unlink(missing_ok=True)
+        result["output"] = str(reads)
+        result["note"] = "nothing was dropped, so the unfiltered reads are used as they are"
+        return result
     if kept == 0:
         # An empty FASTQ is a file the engine cannot denoise (measured: dada2 fails per core
         # with a message that names its own function, not the file). Better to leave the
@@ -261,6 +272,7 @@ def alignment_report(
     runner: object | None = None,
     binary: str = "vsearch",
     keep_uc: str | Path | None = None,
+    tmp_dir: str | Path | None = None,
 ) -> AlignmentReport:
     """Align the reads to a reference UDB and measure the hit rate.
 
@@ -280,7 +292,11 @@ def alignment_report(
     from ..errors import EngineError
 
     run = runner or subprocess_runner
-    with tempfile.TemporaryDirectory() as folder:
+    # Where the intermediates go. The default (the process temp dir) is node-local on a cluster
+    # and twenty-four tasks filled it: the error was Errno 28 at a temp write, which says
+    # nothing about which filesystem ran out. A caller that knows a bigger filesystem (the one
+    # holding the run) passes it here.
+    with (tempfile.TemporaryDirectory(dir=tmp_dir) if tmp_dir else tempfile.TemporaryDirectory()) as folder:
         hits_path = Path(folder) / "alignment.uc"
         source = reads
         if max_reads is not None:

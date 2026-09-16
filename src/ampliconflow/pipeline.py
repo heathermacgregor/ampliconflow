@@ -31,6 +31,7 @@ import dnaio
 
 from . import __version__, features, metadata
 from .engines import Runner, which
+from .errors import EngineError
 from .qc import ecframe as ecframe_module
 from .qc import regionid as regionid_module
 from .qc.span import read_uc as read_uc_placements
@@ -134,6 +135,7 @@ def _region_from_span(
     min_identity: float,
     max_reads: int,
     threads: int,
+    tmp_dir: Path | None = None,
 ):
     """The region from the anchored E. coli span of the placements, or None.
 
@@ -142,20 +144,28 @@ def _region_from_span(
     """
     if udb is None or reads is None:
         return None
+    if not Path(reads).exists():
+        # No file, no span: the region stays unknown and the study's summary says so. A missing
+        # intermediate must never take a study down.
+        return None
     index = ecframe_module.ensure_index_for(udb)
     if not index:
         return None
-    with tempfile.TemporaryDirectory() as folder:
-        kept = Path(folder) / "span.uc"
-        identity.alignment_report(
-            reads,
-            udb=udb,
-            min_identity=min_identity,
-            max_reads=max_reads,
-            threads=threads,
-            keep_uc=kept,
-        )
-        placements = read_uc_placements(kept)
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            kept = Path(folder) / "span.uc"
+            identity.alignment_report(
+                reads,
+                udb=udb,
+                min_identity=min_identity,
+                max_reads=max_reads,
+                threads=threads,
+                keep_uc=kept,
+                tmp_dir=tmp_dir,
+            )
+            placements = read_uc_placements(kept)
+    except (OSError, EngineError) as error:  # a broken intermediate, not a broken study
+        return None
     return regionid_module.call_from_span(placements, index)
 
 
@@ -179,6 +189,7 @@ def _payload(
     merge_stats: merge_module.MergeStats | None,
     pre_primers: object | None = None,
     pre_stats: object | None = None,
+    tmp_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Everything measured for one run, in one JSON document."""
     primary = files.files[0]
@@ -215,17 +226,31 @@ def _payload(
             min_identity=identity_min,
             max_reads=max_reads,
             threads=threads,
+            tmp_dir=tmp_dir,
         )
     # The region, from where the reads sit on the gene. Anchored primers say nothing for most
     # runs (79% of the pilot came back unknown), and the alignment coordinates do know: once
     # each hit is put in its reference's own frame, the span names the region. The amplicon is
     # the merged file when there is one, because a single mate covers only half of it.
+    # The span alignment needs a file that exists. A merge that produced nothing (no pair met
+    # the overlap rule) leaves `merged_path` set and empty on disk, and before this guard the
+    # span call handed that path to dnaio, which raised FileNotFoundError and killed the task
+    # (measured on Lawrencium: PRJEB104123, ERR15933456.merged.fastq.gz missing).
+    span_source = next(
+        (
+            candidate
+            for candidate in (merged_path, trimmed_path, primary)
+            if candidate is not None and Path(candidate).exists()
+        ),
+        None,
+    )
     span_call = _region_from_span(
-        merged_path or trimmed_path or primary,
+        span_source,
         udb=identity_ref,
         min_identity=identity_min,
         max_reads=max_reads,
         threads=threads,
+        tmp_dir=tmp_dir,
     )
     call = identity.identity_call(
         primer_report=primer_report,
@@ -346,6 +371,9 @@ class _RunJob:
     merge_min_overlap: int
     merge_mismatches: int
     merge_error_rate: float
+    # Where this run's alignment intermediates go: the run's own directory, which sits on the
+    # filesystem sized for the job. The node's temp dir filled up under twenty-four tasks.
+    tmp_dir: Path | None = None
 
 
 def _process_run(job: _RunJob) -> dict[str, Any]:
@@ -423,6 +451,7 @@ def _process_run(job: _RunJob) -> dict[str, Any]:
             merge_stats=merge_stats,
             pre_primers=pre_primers,
             pre_stats=pre_stats,
+            tmp_dir=job.tmp_dir,
         )
         formats.write_json(report_path, payload)
     else:
@@ -702,6 +731,7 @@ def run_pipeline(
                     min_identity=identity_min,
                     threads=threads,
                     runner=read_filter_runner,
+                    tmp_dir=out_dir / "tmp" / accession,
                 )
             except Exception as error:  # noqa: BLE001 - unfiltered reads beat no run
                 notes.append(
@@ -999,6 +1029,16 @@ def run_pipeline(
         if feature_run is None
         else FeatureTable.model_validate(feature_run.to_json()),
     )
+    # The alignment scratch (UC files and sampled reads for the identity and span checks) lives
+    # in the run directory now, so it is on the filesystem that was sized for the job. It is
+    # scratch: removed unless the caller asked to keep intermediates.
+    if not keep_intermediates:
+        scratch = out_dir / "tmp"
+        if scratch.is_dir():
+            import shutil as _shutil
+
+            _shutil.rmtree(scratch, ignore_errors=True)
+
     formats.write_text(out_dir / MANIFEST_NAME, manifest.model_dump_json(indent=2))
     formats.write_json(out_dir / FOOTPRINT_NAME, {"bytes": formats.footprint(out_dir)})
     return PipelineResult(out=out_dir, bundle=bundle, manifest=manifest, outcomes=tuple(outcomes))

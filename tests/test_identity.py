@@ -304,3 +304,33 @@ def test_the_read_filter_matches_labels_that_carry_an_illumina_suffix(tmp_path):
         text = handle.read()
     assert text.startswith("@ERR1.1 1:N:0:ATCACG")  # the header is preserved in full
     assert "ERR1.2" not in text
+
+
+def test_the_alignment_writes_its_scratch_where_it_is_told(tmp_path):
+    """The node's temp dir filled up under twenty-four tasks; the caller can redirect it."""
+    import gzip
+
+    from ampliconflow.qc import identity
+
+    reads = tmp_path / "reads.fastq.gz"
+    with gzip.open(reads, "wt") as handle:
+        for i in range(5):
+            handle.write(f"@r{i}\nACGTACGTAC\n+\nIIIIIIIIII\n")
+    udb = tmp_path / "ref.udb"
+    udb.write_text("placeholder")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    seen: list[str] = []
+
+    def runner(argv):
+        uc = Path(argv[argv.index("--uc") + 1])
+        seen.append(str(uc))
+        Path(uc).write_text("H\t1\t10\t99.0\t+\t0\t0\t10M\tr1\tref\n")
+        return 0, "", ""
+
+    report = identity.alignment_report(
+        reads, udb=udb, max_reads=5, runner=runner, tmp_dir=scratch
+    )
+
+    assert report.hits >= 1
+    assert seen and str(scratch) in seen[0]
