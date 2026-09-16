@@ -1,6 +1,9 @@
 #!/bin/bash
 # One command to run the release batch on Lawrencium:
-#   cd ~/amplicon/ampliconflow && git pull && bash tools/lawrencium-go.sh
+#   cd ~/amplicon/ampliconflow && git pull --ff-only && bash tools/lawrencium-go.sh
+#
+# Pull before you run: the pull replaces this script, and a shell that reads a script
+# while the file changes under it is a footgun. It is still one command after the pull.
 #
 # It does everything a person would otherwise type by hand, in order:
 #   1. the repo (a fast-forward pull)
@@ -8,10 +11,11 @@
 #      the conda env, the package with [publish], vsearch, poppler, and the dada2 env)
 #   3. stale jobs from an earlier attempt, cancelled if they are still queued
 #   4. a filesystem with room, keeping state/runs/releases OFF the quota'd $HOME
-#   5. a restart's old batch: when the commit changed since the last submit (or RESET=1), the
-#      old array is cancelled and the old releases and cached qc/feature artifacts are
-#      quarantined under _stale-<stamp>/ (see tools/lawrencium-reset.sh). The downloaded reads
-#      stay, so nothing is re-downloaded from ENA
+#   5. a restart's old batch: when the commit changed since the last submit, when output
+#      exists with no commit recorded, or with RESET=1, the old array is cancelled and the
+#      old releases and cached qc/feature artifacts are quarantined under _stale-<stamp>/
+#      (see tools/lawrencium-reset.sh). The downloaded reads stay, so nothing is
+#      re-downloaded from ENA
 #   6. the references the worker cannot run without
 #   7. the batch, emitted and submitted
 #
@@ -36,6 +40,10 @@ WORK="${WORK:-$HOME/amplicon}"
 # files, and the first place anyone looks when a task fails); set it to scratch if the home
 # quota is the thing that hurts: BATCH_DIR=/global/scratch/users/$USER/amplicon-batch
 BATCH_DIR="${BATCH_DIR:-$WORK/batch}"
+# The Slurm job name the array is submitted under; the reset cancels by it, and the
+# worker names its locks under it. Must be set: the reset call below expands it under
+# `set -u`, and an unset name stopped the script right there, before the references.
+JOB_NAME="${JOB_NAME:-ampflow-batch}"
 REPO_DIR="${REPO_DIR:-$WORK/ampliconflow}"
 ENV_NAME="${ENV_NAME:-ampliconflow}"
 LIST="${LIST:-$WORK/release_01.txt}"
@@ -58,7 +66,9 @@ PUBLISH_FLAGS="${PUBLISH_FLAGS---publication}"
 READ_FILTER="${READ_FILTER:-1}"
 REFS="${REFS:-silva gsr-full}"
 # Leftovers from the 2026-09-14 attempt; cancelled only if they are still in the queue.
-STALE_JOBS="${STALE_JOBS:-25915684 25914067}"
+# Extra job ids to cancel, for leftovers whose job name is not $JOB_NAME. The reset
+# below already cancels every job named $JOB_NAME, so this starts empty.
+STALE_JOBS="${STALE_JOBS:-}"
 SKIP_SETUP="${SKIP_SETUP:-0}"
 
 # ---- 1. code ----------------------------------------------------------------
@@ -140,13 +150,33 @@ echo "releases=$RELEASES_ROOT"
 MARKER="$BATCH_DIR/.last-commit"
 HEAD_NOW="$(git rev-parse --short HEAD)"
 PREV="$(cat "$MARKER" 2>/dev/null || true)"
-if [ "${RESET:-0}" = "1" ] || { [ -n "$PREV" ] && [ "$PREV" != "$HEAD_NOW" ]; }; then
+# What a previous run left on disk, ignoring the quarantine. A release pins its study
+# ("already released; skip") and a cached qc report or feature table pins the rest, so
+# anything on disk that this code did not make must be cleared rather than skipped.
+EXISTING=""
+for root in "$RELEASES_ROOT" "$RUNS_ROOT"; do
+  [ -d "$root" ] || continue
+  [ -n "$(find "$root" -maxdepth 1 -mindepth 1 -not -name '_stale-*' -print -quit 2>/dev/null)" ] \
+    && EXISTING="${EXISTING} ${root##*/}"
+done
+# Reset when asked, when the code changed, or when there is output on disk whose producer
+# was never recorded: the last case is a batch emitted by hand (no marker), and skipping
+# it would leave the old results in place forever.
+RESET_REASON=""
+if [ "${RESET:-0}" = "1" ]; then
+  RESET_REASON="RESET=1"
+elif [ -n "$PREV" ] && [ "$PREV" != "$HEAD_NOW" ]; then
+  RESET_REASON="the code changed: $PREV -> $HEAD_NOW"
+elif [ -z "$PREV" ] && [ -n "$EXISTING" ]; then
+  RESET_REASON="no commit recorded for the output on disk (${EXISTING# }); rebuilding it on $HEAD_NOW"
+fi
+if [ -n "$RESET_REASON" ]; then
   echo "== reset =="
-  echo "code changed since the last submit: ${PREV:-<none recorded>} -> $HEAD_NOW"
+  echo "$RESET_REASON"
   WORK="$WORK" RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" LOCKS_ROOT="$BATCH_DIR/locks" \
     SINCE="${SINCE:-}" bash "$REPO_DIR/tools/lawrencium-reset.sh" --yes
 else
-  echo "== reset == outputs kept (commit ${HEAD_NOW} unchanged; RESET=1 to force a rebuild)"
+  echo "== reset == outputs kept (commit ${HEAD_NOW} recorded and unchanged; RESET=1 to rebuild)"
 fi
 # Cancelling our own queued array is always right before submitting another one: the last
 # three restarts left four arrays running at once, because the reset only acts when the commit
