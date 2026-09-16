@@ -102,6 +102,15 @@ if (any(failed)) {
 }
 filtered <- do.call(rbind, results)
 rownames(filtered) <- samples
+# A sample with nothing left after filtering breaks the error model rather than the filter, so
+# say which sample and how many reads it had, while the reason is still visible.
+empty <- rownames(filtered)[filtered[, 2] == 0]
+if (length(empty) > 0) {
+  stop(paste("no reads passed the filter for:", paste(empty, collapse=", ")))
+}
+if (sum(filtered[, 2]) < 100) {
+  stop(paste("only", sum(filtered[, 2]), "read(s) passed the filter; too few to learn errors"))
+}
 write.table(filtered, file.path(out_dir, "filtered_counts.tsv"), sep="\t", quote=FALSE)
 derep <- derepFastq(filt)
 err <- learnErrors(derep, multithread=threads)
