@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ampliconflow.tree import METHOD, build_tree
+from ampliconflow.tree import METHOD, build_tree, faith_pd, tree_length
 
 
 def _runner(calls: list[list[str]]):
