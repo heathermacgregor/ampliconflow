@@ -663,11 +663,17 @@ def test_release_ships_biom_v21_ro_crate_and_mixs(tmp_path):
     assert {"@id": "tables/PRJTEST.biom.gz"} in root["hasPart"]
     assert any(item.get("sha256") for item in crate["@graph"] if item["@type"] == "File")
 
-    # MIxS-lite: the standards' names for environment, date and coordinates.
+    # MIxS-lite: the standards' names for environment, date and coordinates, and the
+    # controlled term the vocabulary recognised (seawater is an alias of ENVO sea water).
     samples = pq.read_table(out / "samples.parquet").to_pydict()
     assert samples["env_medium"] == ["seawater"]
+    assert samples["env_term"] == ["sea water"]
+    assert samples["env_term_id"] == ["ENVO:00002149"]
     assert samples["collection_date"] == ["2019-06"]
-    assert json.loads((out / "summary.json").read_text())["mixs"]["profile"] == "MIxS-lite"
+    mixs = json.loads((out / "summary.json").read_text())["mixs"]
+    assert mixs["profile"] == "MIxS-lite"
+    assert mixs["vocabulary"]["mapped"] == 1
+    assert mixs["vocabulary"]["samples"] == 1
 
     # C.9: the taxonomy as a plain TSV too (QIIME 2 import, mothur, a spreadsheet read this).
     with gzip.open(out / "taxonomy.tsv.gz", "rt", encoding="utf-8") as handle:

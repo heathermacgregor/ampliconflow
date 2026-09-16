@@ -25,7 +25,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from .. import __version__
+from .. import __version__, vocab
 from ..errors import ConfigError
 from ..models import QcVerdict, RunManifest
 from ..qc import cohorts
@@ -687,6 +687,10 @@ def write_release(
         "env_broad_scale": [],
         "env_local_scale": [],
         "env_medium": [],
+        # The controlled MIxS-lite term and its ENVO id, filled only when the text is
+        # recognisable; the raw value stays in environment_term.
+        "env_term": [],
+        "env_term_id": [],
         "geo_loc_name": [],
         "depth": [],
     }
@@ -749,6 +753,18 @@ def write_release(
                 ),
             )
         )
+        # C.9: the controlled term for the environment, from the same candidates the
+        # standard fields use. `vocab` matches exactly or on a whole-word phrase and
+        # returns None otherwise, so an unrecognised sample keeps null columns rather
+        # than a guess (the raw text stays in environment_term either way).
+        controlled = vocab.match(
+            sample_columns["environment_term"][-1],
+            sample_columns["env_broad_scale"][-1],
+            sample_columns["env_local_scale"][-1],
+            sample_columns["env_medium"][-1],
+        )
+        sample_columns["env_term"].append(controlled.label if controlled else None)
+        sample_columns["env_term_id"].append(controlled.curie if controlled else None)
         sample_columns["geo_loc_name"].append(_text(row.get("country")))
         sample_columns["depth"].append(_text(row.get("depth")))
         sample_columns["collection_date"].append(
@@ -1130,7 +1146,24 @@ def write_release(
             "latitude": "latitude (archive or paper)",
             "longitude": "longitude (archive or paper)",
         },
-        "note": "terms as carried by the source; not remapped to ENVO identifiers",
+        "note": (
+            "environment_term is the source text; env_term/env_term_id carry the ENVO term "
+            "when the text is recognised, and stay null when it is not"
+        ),
+    }
+    # The controlled vocabulary applied: how many samples it recognised and how many it
+    # left unknown. The unknown count is the point of the block: it says how far the
+    # vocabulary reaches, rather than hiding the gap behind a guess.
+    recognised = sum(1 for value in sample_columns["env_term"] if value)
+    summary["mixs"]["vocabulary"] = {
+        "source": "ENVO, by exact label resolved against EBI OLS on 2026-09-16",
+        "terms": len(vocab.TERMS),
+        "samples": len(sample_columns["env_term"]),
+        "mapped": recognised,
+        "share": round(recognised / len(sample_columns["env_term"]), 4)
+        if sample_columns["env_term"]
+        else 0.0,
+        "note": "recognised text only; anything else is left unknown, never guessed",
     }
     shared_features = len(control_features & kept_features)
     summary["controls"] = {
