@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .identity import IdentityCall
+from .subfragment import expected_amplicon
 from .primers import PrimerReport
 from .reads import ReadStats
 
@@ -38,6 +39,11 @@ class Check:
     name: str
     status: str
     detail: str
+
+
+# How far a median read may pass the region's expected maximum before the check warns. An
+# amplicon length is a range, and merging or trimming moves the observed length by a little.
+AMPLICON_READ_SLACK = 50
 
 
 @dataclass(frozen=True)
@@ -109,6 +115,31 @@ def evaluate(
             f"{identity.call} via {identity.method} ({identity.rate:.1%})",
         )
     )
+
+    # The region call and the reads have to agree about how long the fragment is. A read
+    # cannot be longer than the fragment it was cut from, so a median length above the region's
+    # expected maximum means one of the two is wrong (a region called for a fragment these
+    # reads cannot be). The other direction is not an error: a single-end read is shorter than
+    # its amplicon, which is normal.
+    region = getattr(gene_report, "subfragment", None) if gene_report is not None else None
+    if read_stats is not None and region:
+        bounds = expected_amplicon(region)
+        if bounds is not None:
+            ceiling = bounds[1] + AMPLICON_READ_SLACK
+            over = float(read_stats.length_median) > ceiling
+            checks.append(
+                Check(
+                    "amplicon length",
+                    WARN if over else PASS,
+                    f"{region} expects {bounds[0]}-{bounds[1]} bp; median read "
+                    f"{read_stats.length_median:.0f} bp"
+                    + (
+                        " (longer than the fragment: the region call and the reads disagree)"
+                        if over
+                        else ""
+                    ),
+                )
+            )
 
     if identity.method == "primer" and primer_report is not None:
         state = primer_report.primer_state

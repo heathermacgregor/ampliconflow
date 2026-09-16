@@ -859,3 +859,81 @@ def test_features_more_prevalent_in_the_controls_are_flagged(tmp_path):
     # the counts are untouched: the flag is information, not an edit
     table = pq.read_table(out / "tables" / "PRJTEST.parquet").to_pydict()
     assert sum(table["count"]) == 14
+
+
+def test_the_release_states_its_methods_from_its_own_record(tmp_path):
+    """A methods paragraph a reader can check against the manifest, not a claim."""
+    run_dir = tmp_path / "run"
+    (run_dir / "metadata").mkdir(parents=True)
+    formats.write_table(
+        run_dir / "table" / "counts.parquet",
+        {"feature_id": ["F1"], "sequence": ["ACGT"], "taxonomy": ["d:Bacteria,p:A"], "R1": [1200]},
+    )
+    reference = tmp_path / "ref.udb"
+    reference.write_text("reference")
+    digest = formats.sha256_file(reference)
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "study_accession": "PRJTEST",
+                "created_at": "2026-09-12T00:00:00+00:00",
+                "tool_versions": {"ampliconflow": "0.1.0"},
+                "counts": {"R1": 1200},
+                "excluded_runs": {"R9": "not 16S by alignment (0.0% of reads matched)"},
+                "verdicts": {"R1": {"run_accession": "R1", "target_gene": "16S", "subfragment": "V4"}},
+                "processing": {
+                    "pipeline_version": "0.1.0",
+                    "engine": "dada2",
+                    "engine_version": "1.38.0",
+                    "mode": "asv",
+                    "read_source": "merged reads",
+                    "chimera_method": "removeBimeraDenovo",
+                    "reference": str(reference),
+                    "reference_sha256": digest,
+                    "sintax_cutoff": 0.8,
+                    "filters": {
+                        "R1": {
+                            "trunc_len": 253,
+                            "max_ee": 2.0,
+                            "trunc_q": 2,
+                            "min_len": 20,
+                        }
+                    },
+                    "tree": {"method": "mafft --auto + fasttree -nt"},
+                    "read_filter": {
+                        "method": "vsearch --usearch_global",
+                        "reads": 1000,
+                        "kept": 990,
+                        "share": 0.99,
+                    },
+                },
+            }
+        )
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.runs.json",
+        {"R1": {"run_accession": "R1", "sample_accession": "S1", "library_layout": "PAIRED"}},
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.samples.json",
+        {"S1": {"sample_accession": "S1"}},
+    )
+    (run_dir / "qc").mkdir(parents=True, exist_ok=True)
+    formats.write_json(
+        run_dir / "qc" / "R1.json",
+        {"identity": {"call": "16S", "method": "alignment"}, "gate": {"passed": True, "checks": []}},
+    )
+
+    write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST")
+
+    summary = json.loads((tmp_path / "release" / "summary.json").read_text())
+    methods = summary["methods"]
+    text = methods["text"]
+    assert "dada2 1.38.0" in text
+    assert "truncLen per run" in text and "253" in text
+    assert "expected errors" in text
+    assert str(reference) in text and "0.8" in text
+    assert "mafft --auto + fasttree -nt" in text
+    assert "990 of 1000 reads" in text
+    assert "excluded as not 16S" in text
+    assert "no model wrote this" in methods["source"]
