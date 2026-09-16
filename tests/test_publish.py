@@ -94,7 +94,7 @@ def test_write_release_layout_and_counts(tmp_path):
     )
     out = tmp_path / "release"
 
-    manifest = write_release(run_dir, out, dataset_id="PRJTEST", title="Test study")
+    manifest = write_release(run_dir, out, dataset_id="PRJTEST", title="Test study", publication_min_reads=1)
 
     assert manifest["counts"] == {
         "studies": 1,
@@ -173,7 +173,7 @@ def test_runs_of_one_sample_aggregate(tmp_path):
         samples={"SRR1_1": "ERS1", "SRR1_2": "ERS2"},
     )
     out = tmp_path / "release"
-    manifest = write_release(run_dir, out)
+    manifest = write_release(run_dir, out, publication_min_reads=1)
 
     assert manifest["counts"]["samples"] == 2
     samples = pq.read_table(out / "samples.parquet").to_pydict()
@@ -200,7 +200,8 @@ def test_manifest_carries_provenance_and_license(tmp_path):
         license_id="CC0-1.0",
         citation="Someone 2026",
         pipeline_version="9.9.9",
-    )
+        publication_min_reads=1,
+        )
     assert manifest["license"]["id"] == "CC0-1.0"
     assert manifest["pipeline_version"] == "9.9.9"
     assert manifest["schema_version"] == "0.1"
@@ -211,7 +212,7 @@ def test_missing_manifest_is_an_error(tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()
     try:
-        write_release(empty, tmp_path / "release")
+        write_release(empty, tmp_path / "release", publication_min_reads=1)
     except ConfigError as error:
         assert "manifest" in str(error)
     else:  # pragma: no cover - the call must raise
@@ -226,7 +227,7 @@ def test_install_release_copies_only_the_site_files(tmp_path):
         samples={"SRR1_1": "ERS1", "SRR1_2": "ERS1"},
     )
     out = tmp_path / "release"
-    write_release(run_dir, out, dataset_id="PRJTEST")
+    write_release(run_dir, out, dataset_id="PRJTEST", publication_min_reads=1)
 
     site = tmp_path / "site"
     destination = install_release(out, site)
@@ -297,7 +298,7 @@ def test_a_paper_fills_the_gaps_and_the_release_says_so(tmp_path):
     )
     out = tmp_path / "release"
 
-    manifest = write_release(run_dir, out)
+    manifest = write_release(run_dir, out, publication_min_reads=1)
 
     samples = pq.read_table(out / "samples.parquet").to_pydict()
     assert samples["geo_source"] == ["publication"]
@@ -370,7 +371,7 @@ def test_per_sample_paper_values_reach_the_release(tmp_path):
     )
     out = tmp_path / "release"
 
-    manifest = write_release(run_dir, out)
+    manifest = write_release(run_dir, out, publication_min_reads=1)
 
     samples = pq.read_table(out / "samples.parquet").to_pydict()
     assert samples["geo_source"] == ["publication"]
@@ -429,7 +430,7 @@ def test_a_mixed_study_ships_one_table_per_method_group(tmp_path):
     )
     out = tmp_path / "release"
 
-    manifest = write_release(run_dir, out, dataset_id="PRJTEST")
+    manifest = write_release(run_dir, out, dataset_id="PRJTEST", publication_min_reads=1)
 
     # one table per group, keyed by the group slug, so unlike runs never share a feature
     names = sorted(path.name for path in (out / "tables").glob("*.parquet"))
@@ -472,18 +473,35 @@ def test_summary_reports_taxonomy_and_the_depth_floor(tmp_path):
     }
 
 
-def test_samples_below_the_publication_floor_are_named(tmp_path):
+def test_samples_below_the_publication_floor_are_excluded_and_named(tmp_path):
+    """A shallow sample is dropped from the release and named with the reason, not silently
+    kept, and it does not refuse the study: that is what kept whole studies out before.
+
+    Measured: PRJEB102573 has runs with 2, 3 and 5 reads, and PRJEB100783 tossed 40 runs and
+    was still refused at the gate.
+    """
     run_dir = _run_dir(
         tmp_path,
         matrix=[[5, 0, 3], [0, 7, 0]],
         runs=["SRR1_1", "SRR1_2"],
-        samples={"SRR1_1": "ERS1", "SRR1_2": "ERS1"},
+        samples={"SRR1_1": "ERS1", "SRR1_2": "ERS2"},
     )
     out = tmp_path / "release"
-    write_release(run_dir, out, dataset_id="PRJTEST", publication_min_reads=1000)
+
+    manifest = write_release(run_dir, out, dataset_id="PRJTEST", publication_min_reads=8)
 
     summary = json.loads((out / "summary.json").read_text())
-    assert summary["excluded_samples"] == [{"sample_accession": "ERS1", "reads": 15}]
+    assert summary["excluded_samples"] == [
+        {
+            "sample_accession": "ERS2",
+            "reads": 7,
+            "reason": "below the 8-read depth floor",
+        }
+    ]
+    # the shallow sample is not in the release, the deep one is
+    samples = pq.read_table(out / "samples.parquet").to_pydict()["sample_accession"]
+    assert "ERS2" not in samples and "ERS1" in samples
+    assert summary["counts"]["samples"] == 1
 
 
 def test_a_blank_control_is_labelled_and_excluded(tmp_path):
@@ -529,7 +547,7 @@ def test_a_blank_control_is_labelled_and_excluded(tmp_path):
     )
     out = tmp_path / "release"
 
-    write_release(run_dir, out, dataset_id="PRJTEST")
+    write_release(run_dir, out, dataset_id="PRJTEST", publication_min_reads=1)
 
     samples = pq.read_table(out / "samples.parquet").to_pydict()
     flags = dict(zip(samples["sample_accession"], samples["is_control"], strict=True))
@@ -594,7 +612,7 @@ def test_release_surfaces_gate_warnings(tmp_path):
     )
     out = tmp_path / "release"
 
-    write_release(run_dir, out, dataset_id="PRJTEST")
+    write_release(run_dir, out, dataset_id="PRJTEST", publication_min_reads=1)
 
     runs = pq.read_table(out / "runs.parquet").to_pydict()
     assert runs["qc_warned"] == [1]
@@ -615,7 +633,7 @@ def test_release_ships_biom_v21_ro_crate_and_mixs(tmp_path):
     )
     out = tmp_path / "release"
 
-    manifest = write_release(run_dir, out, dataset_id="PRJTEST", title="Test study")
+    manifest = write_release(run_dir, out, dataset_id="PRJTEST", title="Test study", publication_min_reads=1)
 
     # BIOM v2.1: gzipped JSON, the shape QIIME 2, phyloseq and mothur read.
     with gzip.open(out / "tables" / "PRJTEST.biom.gz", "rt", encoding="utf-8") as handle:
@@ -681,7 +699,7 @@ def test_the_release_says_which_runs_were_excluded_as_not_16s(tmp_path):
         {"S1": {"sample_accession": "S1"}},
     )
 
-    write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST")
+    write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST", publication_min_reads=1)
 
     summary = json.loads((tmp_path / "release" / "summary.json").read_text())
     assert summary["excluded_runs"] == {"R2": "not 16S by primer (0.0% of reads matched)"}
@@ -727,7 +745,7 @@ def test_the_release_reports_per_sample_diversity(tmp_path):
         {"S1": {"sample_accession": "S1"}, "S2": {"sample_accession": "S2"}},
     )
 
-    write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST")
+    write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST", publication_min_reads=1)
 
     summary = json.loads((tmp_path / "release" / "summary.json").read_text())
     diversity = summary["diversity"]["samples"]
@@ -790,13 +808,19 @@ def test_the_release_reports_qc_per_method_group(tmp_path):
         {"S1": {"sample_accession": "S1"}, "S2": {"sample_accession": "S2"}},
     )
 
-    manifest = write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST")
+    manifest = write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST", publication_min_reads=1)
 
     summary = json.loads((tmp_path / "release" / "summary.json").read_text())
     by_group = summary["qc_by_group"]
-    assert len(by_group) == 2
-    assert {entry["qc_pass_rate"] for entry in by_group.values()} == {0.0, 1.0}
+    # A sample whose only run failed its own gate is excluded from the release, so its group is
+    # not there: what remains is the group that passed, and the exclusion is named.
+    assert len(by_group) == 1
+    assert {entry["qc_pass_rate"] for entry in by_group.values()} == {1.0}
     assert all(entry["not_16S"] == 0 for entry in by_group.values())
+    excluded = {(item["sample_accession"], item["reason"]) for item in summary["excluded_samples"]}
+    assert excluded == {("S2", "every run of this sample failed its own quality gate")}
+    samples = pq.read_table(tmp_path / "release" / "samples.parquet").to_pydict()
+    assert "S2" not in samples["sample_accession"]
 
 
 def test_features_more_prevalent_in_the_controls_are_flagged(tmp_path):
@@ -840,7 +864,7 @@ def test_features_more_prevalent_in_the_controls_are_flagged(tmp_path):
     )
     out = tmp_path / "release"
 
-    write_release(run_dir, out, dataset_id="PRJTEST")
+    write_release(run_dir, out, dataset_id="PRJTEST", publication_min_reads=1)
 
     summary = json.loads((out / "summary.json").read_text())
     block = summary["contamination_by_feature"]
@@ -924,7 +948,7 @@ def test_the_release_states_its_methods_from_its_own_record(tmp_path):
         {"identity": {"call": "16S", "method": "alignment"}, "gate": {"passed": True, "checks": []}},
     )
 
-    write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST")
+    write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST", publication_min_reads=1)
 
     summary = json.loads((tmp_path / "release" / "summary.json").read_text())
     methods = summary["methods"]

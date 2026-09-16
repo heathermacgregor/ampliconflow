@@ -107,7 +107,8 @@ def test_publish_labels_the_old_pipeline(tmp_path):
     import_legacy_h5ad(h5ad, run_dir)
     out = tmp_path / "release"
 
-    manifest = write_release(run_dir, out)
+    # the fixture's counts are tiny, and the depth floor excludes what it cannot carry
+    manifest = write_release(run_dir, out, publication_min_reads=1)
     assert manifest["producer"] == LEGACY_PRODUCER
     # the data were not made by this pipeline, so the version is the producer's
     assert manifest["pipeline_version"] == LEGACY_PRODUCER

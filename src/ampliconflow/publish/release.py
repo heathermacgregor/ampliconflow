@@ -439,7 +439,7 @@ def write_release(
         for fid, value in counts.items():
             totals[position[fid]] += int(value)
     reads = sum(sample_totals)
-    kept_samples = [sample for sample in samples if sample not in control_set]
+    non_control_samples = [sample for sample in samples if sample not in control_set]
 
     runs = sorted(feature_table.samples)
     verdicts = run_manifest.verdicts
@@ -453,6 +453,61 @@ def write_release(
     if qc_dir.is_dir():
         for report_path in sorted(qc_dir.glob("*.json")):
             qc_reports[report_path.stem] = formats.read_json(report_path)
+
+    # Which samples this release carries, and which it drops. A sample below the publication
+    # depth floor, or one whose every run failed its own quality gate, is excluded and named
+    # with the reason; the rest of the study still releases. Refusing the whole study over one
+    # stub run kept studies out of the release set entirely: PRJEB102573 has runs with 2, 3 and
+    # 5 reads, and PRJEB100783 tossed 40 runs and was still refused at the gate.
+    failed_runs = {
+        run
+        for run, report in qc_reports.items()
+        if (report.get("gate") or {}).get("passed") is False
+    }
+    runs_of_sample: dict[str, list[str]] = {}
+    for run in sorted(feature_table.samples):
+        runs_of_sample.setdefault(sample_of.get(run, run), []).append(run)
+    kept_samples: list[str] = []
+    kept_totals: list[int] = []
+    excluded_samples: list[dict[str, Any]] = []
+    for sample, total in zip(non_control_samples, sample_totals, strict=True):
+        if total < publication_min_reads:
+            excluded_samples.append(
+                {
+                    "sample_accession": sample,
+                    "reads": total,
+                    "reason": f"below the {publication_min_reads}-read depth floor",
+                }
+            )
+            continue
+        runs_here = runs_of_sample.get(sample, [])
+        if runs_here and all(run in failed_runs for run in runs_here):
+            excluded_samples.append(
+                {
+                    "sample_accession": sample,
+                    "reads": total,
+                    "reason": "every run of this sample failed its own quality gate",
+                }
+            )
+            continue
+        kept_samples.append(sample)
+        kept_totals.append(total)
+    released_set = set(kept_samples)
+    released_runs = [
+        run for run in sorted(feature_table.samples) if sample_of.get(run, run) in released_set
+    ]
+    # samples.parquet carries the released samples and the controls (they are evidence, labelled),
+    # and the contract compares summary counts against those rows, so the count is the rows.
+    release_sample_rows = [
+        sample for sample in samples if sample in released_set or sample in control_set
+    ]
+    # The summary's totals are compared against the tables by the contract, so they are rebuilt
+    # over the released samples: a sample the depth floor excluded is not in the tables.
+    totals = [0] * len(feature_ids)
+    for sample in kept_samples:
+        for fid, value in per_sample[samples.index(sample)].items():
+            totals[position[fid]] += int(value)
+    reads = sum(kept_totals)
 
     def run_field(run: str, field: str) -> str | None:
         return _text(run_rows.get(run, {}).get(field))
@@ -570,6 +625,8 @@ def write_release(
         verdict = verdicts.get(run)
         report = qc_reports.get(run, {})
         identity = report.get("identity") or {}
+        if sample_of.get(run, MATE_SUFFIX.sub("", run)) not in released_set:
+            continue
         run_columns["run_accession"].append(run)
         run_columns["source"].append(_text(row.get("source")))
         run_columns["sample_accession"].append(sample_of.get(run, MATE_SUFFIX.sub("", run)))
@@ -629,6 +686,10 @@ def write_release(
     extra_values: dict[str, list[Any]] = {name: [] for name in extra_names}
 
     for sample in samples:
+        # Controls stay (they are evidence, labelled), released samples stay, and a sample the
+        # depth floor or a failed run excluded is not in the release at all.
+        if sample not in released_set and sample not in control_set:
+            continue
         row = sample_rows.get(sample, {})
         paper = linked_samples.get(sample, {})
         lat, lon = _point(row)
@@ -735,7 +796,7 @@ def write_release(
     cols_index: list[int] = []
     values: list[int] = []
     for sample_position, counts in enumerate(per_sample):
-        if samples[sample_position] in control_set:
+        if samples[sample_position] not in released_set:
             continue
         for fid, value in counts.items():
             if not value:
@@ -752,7 +813,7 @@ def write_release(
             group_cols: list[int] = []
             group_values: list[int] = []
             for sample_position, sample in enumerate(feature_table.samples):
-                if sample_of.get(sample, MATE_SUFFIX.sub("", sample)) in control_set:
+                if sample_of.get(sample, MATE_SUFFIX.sub("", sample)) not in released_set:
                     continue
                 for fid, value in table.counts.get(sample, {}).items():
                     if not value:
@@ -849,8 +910,8 @@ def write_release(
         else date.today().isoformat(),
         "counts": {
             "studies": 1,
-            "samples": len(samples),
-            "runs": len(runs),
+            "samples": len(release_sample_rows),
+            "runs": len(released_runs),
             "features": len(feature_ids),
             "reads": reads,
         },
@@ -863,7 +924,7 @@ def write_release(
         "sample_reads": [
             {"sample_accession": sample, "reads": total}
             for sample, total in sorted(
-                zip(kept_samples, sample_totals, strict=True), key=lambda kv: (-kv[1], kv[0])
+                zip(kept_samples, kept_totals, strict=True), key=lambda kv: (-kv[1], kv[0])
             )
         ],
         "rank_abundance": [
@@ -936,7 +997,7 @@ def write_release(
     diversity: dict[str, dict[str, float]] = {}
     for sample_position, counts in enumerate(per_sample):
         sample = samples[sample_position]
-        if sample in control_set:
+        if sample not in released_set:
             continue
         observed = [value for value in counts.values() if value]
         reads_here = sum(observed)
@@ -969,7 +1030,7 @@ def write_release(
             total_tree = 0.0
         for sample_position, counts in enumerate(per_sample):
             sample = samples[sample_position]
-            if sample in control_set or sample not in diversity:
+            if sample not in released_set or sample not in diversity:
                 continue
             present = {fid: value for fid, value in counts.items() if value}
             try:
@@ -996,7 +1057,7 @@ def write_release(
     released_totals: list[int] = []
     for sample_position, counts in enumerate(per_sample):
         sample = samples[sample_position]
-        if sample in control_set:
+        if sample not in released_set:
             continue
         observed = [value for value in counts.values() if value]
         total_here = sum(observed)
@@ -1088,11 +1149,7 @@ def write_release(
             ],
         }
 
-    summary["excluded_samples"] = [
-        {"sample_accession": sample, "reads": total}
-        for sample, total in zip(kept_samples, sample_totals, strict=True)
-        if total < publication_min_reads
-    ]
+    summary["excluded_samples"] = excluded_samples
     # Runs the identity check called not 16S, dropped before the feature stages, so a reader
     # can see why a study ships fewer runs than the archive holds.
     if run_manifest.excluded_runs:
