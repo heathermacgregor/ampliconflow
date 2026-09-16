@@ -181,3 +181,11 @@ def test_the_engine_validates_its_inputs_and_names_the_file():
     assert "no reads passed the filter for:" in SCRIPT
     assert "too few to learn errors" in SCRIPT
     assert "filtered_counts.tsv" in SCRIPT
+
+
+def test_the_engine_pins_the_sample_names_it_reports():
+    """The table's column names become the release's run keys; R must not invent them."""
+    from ampliconflow.engines.dada2 import SCRIPT
+
+    assert "names(filt) <- samples" in SCRIPT
+    assert "names(derep) <- samples" in SCRIPT

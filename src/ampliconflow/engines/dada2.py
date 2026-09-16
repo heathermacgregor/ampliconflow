@@ -60,6 +60,11 @@ if (any(is.na(trunc_len)) || any(is.na(max_ee))) {
 if (any(max_ee <= 0)) stop("maxEE must be greater than zero")
 if (any(trunc_len < 0)) stop("truncLen cannot be negative")
 filt <- file.path(out_dir, paste0(samples, ".filt.fastq.gz"))
+# The names of `filt` become the names of the sequence table's columns, and dada2 takes them
+# from this vector. Without them the matrix comes back with no column names and R invents
+# "V1", "V2", ... which the pipeline then cannot map back to runs (measured on thar: the
+# release read a sample named V1 and refused at qc_pass_rate 0/1).
+names(filt) <- samples
 # Validate the inputs first. dada2 reports a per-core error that names its own function rather
 # than the file, so a missing, empty or non-FASTQ input is unreadable in a batch log (measured:
 # "These are the errors (up to 5) encountered in individual cores ..."). Naming it here costs
@@ -113,6 +118,7 @@ if (sum(filtered[, 2]) < 100) {
 }
 write.table(filtered, file.path(out_dir, "filtered_counts.tsv"), sep="\t", quote=FALSE)
 derep <- derepFastq(filt)
+names(derep) <- samples
 err <- learnErrors(derep, multithread=threads)
 dadas <- dada(derep, err=err, multithread=threads)
 seqtab <- makeSequenceTable(dadas)
