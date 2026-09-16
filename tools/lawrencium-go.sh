@@ -32,6 +32,10 @@
 set -euo pipefail
 
 WORK="${WORK:-$HOME/amplicon}"
+# Where the emitted batch, its logs and its locks live. Under the repo by default (tiny text
+# files, and the first place anyone looks when a task fails); set it to scratch if the home
+# quota is the thing that hurts: BATCH_DIR=/global/scratch/users/$USER/amplicon-batch
+BATCH_DIR="${BATCH_DIR:-$WORK/batch}"
 REPO_DIR="${REPO_DIR:-$WORK/ampliconflow}"
 ENV_NAME="${ENV_NAME:-ampliconflow}"
 LIST="${LIST:-$WORK/release_01.txt}"
@@ -133,13 +137,13 @@ echo "releases=$RELEASES_ROOT"
 # report or feature table, so a code change would leave the old results in place. When the
 # commit changed since the last submit (or RESET=1), cancel the old array and quarantine the
 # old releases and cached artifacts. Reads are kept, so nothing is re-downloaded.
-MARKER="$WORK/batch/.last-commit"
+MARKER="$BATCH_DIR/.last-commit"
 HEAD_NOW="$(git rev-parse --short HEAD)"
 PREV="$(cat "$MARKER" 2>/dev/null || true)"
 if [ "${RESET:-0}" = "1" ] || { [ -n "$PREV" ] && [ "$PREV" != "$HEAD_NOW" ]; }; then
   echo "== reset =="
   echo "code changed since the last submit: ${PREV:-<none recorded>} -> $HEAD_NOW"
-  WORK="$WORK" RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" \
+  WORK="$WORK" RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" LOCKS_ROOT="$BATCH_DIR/locks" \
     SINCE="${SINCE:-}" bash "$REPO_DIR/tools/lawrencium-reset.sh" --yes
 else
   echo "== reset == not needed (commit ${HEAD_NOW} unchanged; RESET=1 to force)"
@@ -231,7 +235,7 @@ echo "== list == $LIST ($(grep -cvE '^[[:space:]]*(#|$)' "$LIST" || true) access
 
 # ---- 9. emit ---------------------------------------------------------------
 echo "== emit =="
-RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" \
+RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" BATCH_DIR="$BATCH_DIR" \
 PARTITION="$PARTITION" ACCOUNT="$ACCOUNT" QOS="$QOS" MEM="$MEM" \
 THREADS="$THREADS" JOBS="$JOBS" WALLTIME="$WALLTIME" CONCURRENCY="$CONCURRENCY" \
 ENGINE="$ENGINE" PUBLISH_FLAGS="$PUBLISH_FLAGS" DADA2_RSCRIPT="$DADA2_RSCRIPT" \
@@ -240,7 +244,7 @@ TAXONOMY_REF="$TAXONOMY_REF" IDENTITY_REF="$IDENTITY_REF" \
 bash tools/lawrencium-run-batch.sh "$LIST"
 
 # ---- 10. submit ------------------------------------------------------------
-SUBMIT="$WORK/batch/submit.sh"
+SUBMIT="$BATCH_DIR/submit.sh"
 [ -f "$SUBMIT" ] || { echo "ERROR: emit produced no $SUBMIT" >&2; exit 1; }
 echo "== submit header =="
 sed -n '1,20p' "$SUBMIT"
@@ -248,9 +252,9 @@ echo "== submit =="
 sbatch "$SUBMIT"
 # Remember which code this batch was submitted with: the next run compares it and resets the
 # old outputs when it changed.
-mkdir -p "$WORK/batch"
+mkdir -p "$BATCH_DIR"
 echo "$HEAD_NOW" > "$MARKER"
 echo
 echo "watch:    squeue -u $USER"
-echo "logs:     $WORK/batch/logs"
+echo "logs:     $BATCH_DIR/logs"
 echo "releases: $RELEASES_ROOT"

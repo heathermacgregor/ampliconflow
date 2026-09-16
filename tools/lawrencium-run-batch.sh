@@ -8,6 +8,9 @@
 set -euo pipefail
 
 WORK="${WORK:-$HOME/amplicon}"
+# The batch directory (submit.sh, logs, locks); see lawrencium-go.sh for why it defaults to
+# the repo rather than to scratch.
+BATCH_DIR="${BATCH_DIR:-$WORK/batch}"
 REPO="$WORK/ampliconflow"
 STUDIES="${1:-$WORK/studies.txt}"
 
@@ -55,7 +58,7 @@ emit() {
   local dada2=()
   [ -n "$DADA2_RSCRIPT" ] && dada2=(--dada2-rscript "$DADA2_RSCRIPT")
   ampflow batch emit "$STUDIES" \
-    --out "$WORK/batch" \
+    --out "$BATCH_DIR" \
     --runs-root "${RUNS_ROOT:-$WORK/runs}" \
     --releases-root "${RELEASES_ROOT:-$WORK/releases}" \
     --activate "$CONDA_BASE" \
