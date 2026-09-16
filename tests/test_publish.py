@@ -797,3 +797,65 @@ def test_the_release_reports_qc_per_method_group(tmp_path):
     assert len(by_group) == 2
     assert {entry["qc_pass_rate"] for entry in by_group.values()} == {0.0, 1.0}
     assert all(entry["not_16S"] == 0 for entry in by_group.values())
+
+
+def test_features_more_prevalent_in_the_controls_are_flagged(tmp_path):
+    """The decontam prevalence signature, flagged and counted, never removed."""
+    run_dir = tmp_path / "run"
+    (run_dir / "table").mkdir(parents=True)
+    (run_dir / "metadata").mkdir()
+    formats.write_table(
+        run_dir / "table" / "counts.parquet",
+        {
+            "feature_id": FEATURES,
+            "sequence": SEQUENCES,
+            "taxonomy": [TAXONOMY[fid] for fid in FEATURES],
+            "R1": [0, 10, 4],   # the sample: F2 and F3 only
+            "R2": [5, 0, 1],    # the control: F1 and F3
+        },
+    )
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "study_accession": "PRJTEST",
+                "created_at": "2026-09-12T00:00:00+00:00",
+                "tool_versions": {"ampliconflow": "0.1.0"},
+                "counts": {"R1": 14, "R2": 6},
+            }
+        )
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.runs.json",
+        {
+            "R1": {"run_accession": "R1", "sample_accession": "S1"},
+            "R2": {"run_accession": "R2", "sample_accession": "NEG1"},
+        },
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.samples.json",
+        {
+            "S1": {"sample_accession": "S1"},
+            "NEG1": {"sample_accession": "NEG1", "sample_title": "negative control"},
+        },
+    )
+    out = tmp_path / "release"
+
+    write_release(run_dir, out, dataset_id="PRJTEST")
+
+    summary = json.loads((out / "summary.json").read_text())
+    block = summary["contamination_by_feature"]
+    # F1 is in the control and not the sample: the classic signature. F3 is in both at equal
+    # prevalence, and F2 is only in the sample, so neither is flagged.
+    assert block["features_flagged"] == 1
+    assert block["top"][0]["feature_id"] == FEATURES[0]
+    assert block["top"][0]["control_prevalence"] == 1.0
+    assert block["top"][0]["sample_prevalence"] == 0.0
+    assert "never removed" in block["rule"]
+
+    features = pq.read_table(out / "features.parquet").to_pydict()
+    flags = dict(zip(features["feature_id"], features["flagged_contaminant"], strict=True))
+    assert flags[FEATURES[0]] is True
+    assert flags[FEATURES[1]] is False and flags[FEATURES[2]] is False
+    # the counts are untouched: the flag is information, not an edit
+    table = pq.read_table(out / "tables" / "PRJTEST.parquet").to_pydict()
+    assert sum(table["count"]) == 14

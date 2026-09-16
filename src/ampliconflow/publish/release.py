@@ -79,6 +79,11 @@ def _point(row: dict[str, Any]) -> tuple[float | None, float | None]:
     )
 
 
+# A feature present in at least this share of the controls, and more prevalent there than in
+# the samples, carries the classic contaminant signature (the decontam prevalence rule).
+CONTAMINANT_PREVALENCE = 0.5
+
+
 def _is_control(row: dict[str, Any]) -> bool:
     """Whether a sample row reads as a negative/blank control.
 
@@ -485,6 +490,46 @@ def write_release(
     else:
         single = cohort.dominant.label if cohort.dominant else None
         feature_columns["method_group"] = [single] * len(feature_ids)
+    # A feature that is more prevalent in the controls than in the samples is the classic
+    # contaminant signature (the decontam prevalence rule). It is flagged and counted, never
+    # removed: the counts stay exactly as the pipeline produced them, and the release says
+    # which features a consumer may want to reconsider. A study with no controls gets two
+    # zero columns and no flags, rather than a claim either way.
+    control_positions = [index for index, sample in enumerate(samples) if sample in control_set]
+    sample_positions = [index for index, sample in enumerate(samples) if sample not in control_set]
+    control_prevalence = [
+        round(
+            sum(1 for index in control_positions if per_sample[index].get(fid))
+            / len(control_positions),
+            4,
+        )
+        if control_positions
+        else 0.0
+        for fid in feature_ids
+    ]
+    sample_prevalence = [
+        round(
+            sum(1 for index in sample_positions if per_sample[index].get(fid))
+            / len(sample_positions),
+            4,
+        )
+        if sample_positions
+        else 0.0
+        for fid in feature_ids
+    ]
+    contaminant_flags = [
+        position
+        for position in range(len(feature_ids))
+        if control_positions
+        and control_prevalence[position] >= CONTAMINANT_PREVALENCE
+        and control_prevalence[position] > sample_prevalence[position]
+    ]
+    contaminant_set = set(contaminant_flags)
+    feature_columns["control_prevalence"] = control_prevalence
+    feature_columns["sample_prevalence"] = sample_prevalence
+    feature_columns["flagged_contaminant"] = [
+        position in contaminant_set for position in range(len(feature_ids))
+    ]
     _write_parquet(out / "features.parquet", feature_columns)
 
     # runs.parquet: one row per run. read_count is the mapped reads the table carries.
@@ -932,6 +977,32 @@ def write_release(
         if (control_reads + reads)
         else 0.0,
     }
+    if control_positions:
+        summary["contamination_by_feature"] = {
+            "rule": f"prevalence in the controls >= {CONTAMINANT_PREVALENCE} and greater than "
+            "in the samples (the decontam prevalence rule); flagged, never removed",
+            "controls": len(control_positions),
+            "features": len(feature_ids),
+            "features_flagged": len(contaminant_flags),
+            "features_flagged_share": round(len(contaminant_flags) / len(feature_ids), 4)
+            if feature_ids
+            else 0.0,
+            "reads_in_flagged": sum(totals[position] for position in contaminant_flags),
+            "top": [
+                {
+                    "feature_id": feature_ids[position],
+                    "control_prevalence": control_prevalence[position],
+                    "sample_prevalence": sample_prevalence[position],
+                    "reads": totals[position],
+                    "genus": (taxonomy.get(feature_ids[position]) or {}).get("genus"),
+                }
+                for position in sorted(
+                    contaminant_flags, key=lambda position: (-control_prevalence[position],
+                                                              -totals[position])
+                )[:20]
+            ],
+        }
+
     summary["excluded_samples"] = [
         {"sample_accession": sample, "reads": total}
         for sample, total in zip(kept_samples, sample_totals, strict=True)
