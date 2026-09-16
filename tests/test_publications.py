@@ -849,3 +849,42 @@ def test_a_search_that_could_not_run_is_a_failure_not_an_empty_answer(monkeypatc
     # raised, so a blocked search is never recorded as "this study has no paper"
     assert "unavailable" in str(refusal.value)
     assert finder.failures == []
+
+
+def test_a_blocked_page_is_read_from_an_open_copy_of_the_same_paper(monkeypatch):
+    """A 403 is a bot wall as often as a paywall: an open Data in Brief article did it."""
+    rows = [{"url": "https://www.sciencedirect.com/science/article/pii/S2352340923008892", "title": "A dataset"}]
+    pages = {
+        "https://www.sciencedirect.com/science/article/pii/S2352340923008892": {
+            "kind": "unread",
+            "status": 403,
+            "note": "paywall or bot wall",
+            "text": "",
+        },
+        "https://example.org/oa.pdf": {
+            "kind": "pdf",
+            "status": 200,
+            "text": "Data availability: PRJEB104219 in ENA. " * 5,
+        },
+    }
+    finder, pub = _web_finder(monkeypatch, rows, pages)
+    monkeypatch.setattr(pub, "PII_RE", pub.PII_RE)
+    monkeypatch.setattr(
+        finder, "_oa_locations", lambda doi, *, accession: ["https://example.org/oa.pdf"]
+    )
+
+    # the PII in the URL resolves to a DOI, which is what finds the copy
+    monkeypatch.setattr(
+        finder,
+        "crossref_identifier",
+        lambda value, *, accession: pub.Publication(
+            source="crossref", id="10.1016/j.dib.2023.109", doi="10.1016/j.dib.2023.109",
+            title="A dataset",
+        ),
+    )
+
+    found = finder.web_search("PRJEB104219", accession="PRJEB104219")
+
+    assert len(found) == 1 and found[0].match == "accession"
+    assert found[0].full_text_source == "web:pdf"
+    assert found[0].evidence["via"] == "https://www.sciencedirect.com/science/article/pii/S2352340923008892"

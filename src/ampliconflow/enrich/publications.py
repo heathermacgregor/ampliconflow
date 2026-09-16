@@ -281,8 +281,19 @@ class PublicationFinder:
             if position:
                 time.sleep(WEB_PACE)  # one page at a time, and not a burst of them
             read = fulltext.fetch_text(link)
+            copied_from: str | None = None
+            if not read.readable and doi:
+                # The publisher blocked us (a bot wall is as likely as a paywall), so read a
+                # copy of the same paper elsewhere before giving up on it.
+                for candidate_url in self._oa_locations(doi, accession=accession):
+                    copy = fulltext.fetch_text(candidate_url)
+                    if copy.readable:
+                        copied_from, read = link, copy
+                        break
             said = fulltext.evidence_in(read.text, accession=accession, title=title)
             publication.evidence = {**read.as_dict(), "match": said, "backend": backend}
+            if copied_from:
+                publication.evidence["via"] = copied_from
             if read.readable:
                 publication.full_text_source = f"web:{read.kind}"
             if said["accession"]:
@@ -295,23 +306,40 @@ class PublicationFinder:
         self.candidates.extend(leads)
         return found
 
+    def _oa_locations(self, doi: str, *, accession: str) -> list[str]:
+        """Where else a DOI is hosted, an open copy first (OpenAlex), the PDF before a page.
+
+        Used twice: to point a record at a free copy, and to read a paper whose publisher
+        refused us. A publisher 403 is a bot wall as often as a paywall (measured: an open
+        Data in Brief article answered 403 to us), so a block is not the end of the read.
+        """
+        work = self._try_value(
+            "openalex oa",
+            lambda doi=doi: self.openalex_work(doi, accession=accession),
+            None,
+        )
+        if not work:
+            return []
+        urls: list[str] = []
+        best = work.get("best_oa_location") or {}
+        for location in [best, *(work.get("locations") or [])]:
+            if not isinstance(location, dict):
+                continue
+            for key in ("pdf_url", "landing_page_url"):
+                url = location.get(key)
+                if url and url not in urls:
+                    urls.append(str(url))
+        return urls
+
     def _prefer_open_access(self, publication: Publication, *, accession: str) -> None:
         """Point a publication at an open-access copy when one exists (OpenAlex), so a
         release links a non-paywalled source where possible. Leaves it alone otherwise."""
         if not publication.doi or publication.open_access:
             return
-        work = self._try_value(
-            "openalex oa",
-            lambda doi=publication.doi: self.openalex_work(doi, accession=accession),
-            None,
-        )
-        if not work:
-            return
-        best = work.get("best_oa_location") or {}
-        oa_url = best.get("pdf_url") or best.get("landing_page_url")
-        if oa_url:
+        locations = self._oa_locations(publication.doi, accession=accession)
+        if locations:
             publication.open_access = True
-            publication.url = oa_url
+            publication.url = locations[0]
 
     def crossref_identifier(self, value: str, *, accession: str) -> Publication | None:
         """A work by DOI, or by an Elsevier PII (`alternative-id`), as the DOI of record."""
