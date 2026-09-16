@@ -235,8 +235,17 @@ class _DuckResults(HTMLParser):
             self._pending["title"] += data
 
 
+class SearchUnavailable(RuntimeError):
+    """The search could not run (blocked, offline, markup changed). Not "no results"."""
+
+
 def duckduckgo(query: str, *, limit: int = 5, timeout: float = DEFAULT_TIMEOUT) -> list[dict[str, str]]:
-    """Result URLs and titles for a query, from DuckDuckGo's keyless HTML endpoint."""
+    """Result URLs and titles for a query, from DuckDuckGo's keyless HTML endpoint.
+
+    A search that could not run raises `SearchUnavailable`; an empty list means the search
+    ran and the index held nothing. The two must not be conflated: one is a study without a
+    paper, the other is a study we have not looked for yet.
+    """
     body = urllib.parse.urlencode({"q": query}).encode()
     request = urllib.request.Request(
         DUCKDUCKGO_HTML,
@@ -250,8 +259,8 @@ def duckduckgo(query: str, *, limit: int = 5, timeout: float = DEFAULT_TIMEOUT) 
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             page = _decode(response.read(DEFAULT_MAX_BYTES))
-    except Exception:  # noqa: BLE001 - a search that fails is not a study that has no paper
-        return []
+    except Exception as error:  # noqa: BLE001 - the caller records it as a source failure
+        raise SearchUnavailable(f"{type(error).__name__}: {error}") from error
     parser = _DuckResults()
     parser.feed(page)
     seen: set[str] = set()

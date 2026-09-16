@@ -719,6 +719,18 @@ def test_web_search_finds_a_paywalled_paper_by_accession(monkeypatch):
         )
         mock.get(pub.CROSSREF).mock(return_value=httpx.Response(200, json=crossref))
         mock.post(pub.WEB_SEARCH).mock(return_value=httpx.Response(200, json=web))
+        # the page is fetched and read: the data-availability statement is what names it
+        monkeypatch.setattr(
+            pub.fulltext,
+            "fetch_text",
+            lambda url, **kw: pub.fulltext.FetchResult(
+                url=url,
+                kind="html",
+                status=200,
+                text="Data availability: the reads are deposited under PRJTEST in ENA.",
+            ),
+        )
+        monkeypatch.setattr(pub, "WEB_PACE", 0)
 
         finder = PublicationFinder()
         found = finder.find(
@@ -733,7 +745,107 @@ def test_web_search_finds_a_paywalled_paper_by_accession(monkeypatch):
     assert found[0].url == "https://example.org/oa.pdf"
 
 
-def test_web_search_is_skipped_without_a_key(monkeypatch):
+def test_the_keyless_backend_is_used_when_there_is_no_key(monkeypatch):
+    """No key is not no search: DuckDuckGo's HTML endpoint is the backend then."""
     monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+    from ampliconflow.enrich import publications as pub
+
+    asked: list[str] = []
+    monkeypatch.setattr(pub, "WEB_PACE", 0)
+    monkeypatch.setattr(
+        pub.fulltext, "duckduckgo", lambda query, **kw: asked.append(query) or []
+    )
+
     finder = PublicationFinder()
     assert finder.web_search("PRJTEST", accession="PRJTEST") == []
+    assert asked == ["PRJTEST"]
+
+
+def _web_finder(monkeypatch, rows, pages):
+    """A finder whose web search returns fixed rows and whose pages read as fixed texts."""
+    from ampliconflow.enrich import publications as pub
+
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+    monkeypatch.setattr(pub, "WEB_PACE", 0)
+    monkeypatch.setattr(pub.fulltext, "duckduckgo", lambda query, **kw: rows)
+
+    def fetch(url, **kw):
+        page = pages[url]
+        return pub.fulltext.FetchResult(url=url, **page)
+
+    monkeypatch.setattr(pub.fulltext, "fetch_text", fetch)
+    return PublicationFinder(), pub
+
+
+def test_a_web_candidate_is_a_match_only_if_the_page_names_the_accession(monkeypatch):
+    """A search result is a title and a snippet; the accession is in the page, or nowhere."""
+    rows = [
+        {"url": "https://example.org/names-it", "title": "Soil fungi of the Sierra"},
+        {"url": "https://example.org/flavonoid", "title": "Flavonoid biosynthesis in rice"},
+    ]
+    pages = {
+        "https://example.org/names-it": {
+            "kind": "html",
+            "status": 200,
+            "text": "Data are available in ENA under PRJEB100783. " * 5,
+        },
+        "https://example.org/flavonoid": {
+            "kind": "html",
+            "status": 200,
+            "text": "Rice flavonoid biosynthesis was studied in this work. " * 5,
+        },
+    }
+    finder, _ = _web_finder(monkeypatch, rows, pages)
+
+    found = finder.web_search("PRJEB100783 soil fungi", accession="PRJEB100783")
+
+    assert [publication.url for publication in found] == ["https://example.org/names-it"]
+    assert found[0].match == "accession"
+    assert found[0].full_text_source == "web:html"
+    assert "PRJEB100783" in found[0].evidence["match"]["snippet"]
+    assert found[0].evidence["backend"] == "duckduckgo"
+    # the paper it was not: a lead, visible for review, never returned as a match
+    assert [lead.url for lead in finder.candidates] == ["https://example.org/flavonoid"]
+    assert finder.candidates[0].match == "candidate"
+    assert finder.candidates[0].evidence["match"]["title_share"] is not None
+
+
+def test_a_web_candidate_that_cannot_be_read_is_a_lead_not_a_match(monkeypatch):
+    """A paywall is not evidence that the study is absent, nor that this is its paper."""
+    rows = [{"url": "https://www.sciencedirect.com/science/article/pii/S000", "title": "Closed"}]
+    pages = {
+        "https://www.sciencedirect.com/science/article/pii/S000": {
+            "kind": "unread",
+            "status": 403,
+            "note": "paywall or bot wall",
+            "text": "",
+        }
+    }
+    finder, _ = _web_finder(monkeypatch, rows, pages)
+
+    found = finder.web_search("PRJEB104219", accession="PRJEB104219")
+
+    assert found == []
+    assert len(finder.candidates) == 1
+    evidence = finder.candidates[0].evidence
+    assert evidence["kind"] == "unread" and evidence["status"] == 403
+    assert finder.candidates[0].full_text_source is None
+
+
+def test_a_search_that_could_not_run_is_a_failure_not_an_empty_answer(monkeypatch):
+    from ampliconflow.enrich import publications as pub
+
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+    monkeypatch.setattr(
+        pub.fulltext,
+        "duckduckgo",
+        lambda query, **kw: (_ for _ in ()).throw(pub.fulltext.SearchUnavailable("blocked")),
+    )
+    finder = PublicationFinder()
+
+    with pytest.raises(SourceError) as refusal:
+        finder.web_search("PRJTEST", accession="PRJTEST")
+
+    # raised, so a blocked search is never recorded as "this study has no paper"
+    assert "unavailable" in str(refusal.value)
+    assert finder.failures == []

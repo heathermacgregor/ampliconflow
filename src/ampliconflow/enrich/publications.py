@@ -38,6 +38,7 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 
 from ..cache import MetadataCache, cache_key
 from ..errors import SourceError
+from . import fulltext
 from ..sources.raw import RawStore
 from .pdf import extract_text
 from .protocols import ArticleFacts, article_facts, methods_from_text
@@ -59,6 +60,9 @@ CROSSREF = "https://api.crossref.org/works"
 UNPAYWALL = "https://api.unpaywall.org/v2/{doi}"
 # A short pause between live calls to the open APIs: a burst is answered with 429.
 DEFAULT_PACE = 0.25
+# And a longer one between reading web candidates: those are publishers, not APIs, and the
+# search engine that found them rate-limits quickly.
+WEB_PACE = 1.0
 
 
 MAILTO = "macgregor@berkeley.edu"  # a polite contact for the open APIs that ask for one
@@ -88,6 +92,7 @@ class Publication(BaseModel):
     abstract: str | None = None
     methods: str | None = None  # the methods text, when a full text was read
     full_text_source: str | None = None  # jats, or pdf:pdftotext / pdf:pypdf
+    evidence: dict[str, Any] = Field(default_factory=dict)  # what the page said, and where
     article: ArticleFacts | None = None  # captions, tables, links, supplement pointers
     supplement: SupplementFacts | None = None  # what the supplementary files held
     open_access: bool = False
@@ -132,6 +137,10 @@ class PublicationFinder:
         )
         self.cache = cache
         self.pace = pace
+        # Set per search by `find`, and here too so a single `web_search` call has somewhere
+        # to leave the leads it will not assert and the sources that did not answer.
+        self.failures: list[str] = []
+        self.candidates: list[Publication] = []
         self.raw = raw
         self.failures: list[str] = []
 
@@ -183,27 +192,70 @@ class PublicationFinder:
             self.cache.put(key, response.text, url=str(response.request.url))
         return response.text, str(response.request.url)
 
+    def _web_candidates(
+        self, query: str, *, accession: str, limit: int, key: str | None
+    ) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
+        """Candidate URLs for a query, from the keyed API when there is a key, then keyless."""
+        if key:
+            text, url = self._post(
+                WEB_SEARCH, {"query": query, "limit": limit}, {"Authorization": f"Bearer {key}"}
+            )
+            payload = self._json(text, url)
+            provenance = self._keep(accession, f"web_{_slug(query)}", payload, url)
+            rows = [
+                {
+                    "url": str(row.get("url") or ""),
+                    "title": row.get("title"),
+                    "snippet": row.get("description") or "",
+                }
+                for row in payload.get("data") or []
+            ]
+            return rows, provenance, "firecrawl"
+        try:
+            results = fulltext.duckduckgo(query, limit=limit)
+        except fulltext.SearchUnavailable as error:
+            raise SourceError(f"web search unavailable: {error}") from error
+        # The backend and the query are kept, so a match is traceable to how it was found
+        # (Rue's rule for the keyless path, 2026-09-15).
+        provenance = self._keep(
+            accession,
+            f"web_{_slug(query)}",
+            {"backend": "duckduckgo", "query": query, "results": results},
+            fulltext.DUCKDUCKGO_HTML,
+        )
+        return (
+            [{"url": row["url"], "title": row.get("title"), "snippet": ""} for row in results],
+            provenance,
+            "duckduckgo",
+        )
+
     def web_search(self, query: str, *, accession: str, limit: int = 5) -> list[Publication]:
-        """A general web search, the only index that sees a paywalled data statement.
+        """A general web search, read. The index that sees a paywalled data statement.
 
         A paywalled paper names its accession only in its data-availability section, which
-        Europe PMC, OpenAlex and Crossref do not hold, but a web index does. Needs a search
-        API key (`FIRECRAWL_API_KEY`); with no key the search is skipped, not failed. A
-        ScienceDirect PII in the result is resolved to the DOI of record through Crossref.
+        Europe PMC, OpenAlex and Crossref do not hold, but a web index does. A search
+        result is not that statement, though: it is a title and a snippet, and a web index
+        will return a paper that merely shares a word with the query. So every candidate is
+        fetched and read (`enrich.fulltext`, HTML or PDF, whatever the URL turns out to be),
+        and it is a **match only when the accession is in the text that was read**, with the
+        snippet recorded. A candidate that could not be read (a paywall, a bot wall, a
+        scanned PDF) or that does not name the study is kept as a lead on `self.candidates`:
+        visible for review, never asserted as the study's paper.
+
+        Needs no key: the backend is DuckDuckGo's HTML endpoint unless a Firecrawl key is
+        set. A ScienceDirect PII in a result is resolved to its DOI through Crossref.
         """
         key = os.environ.get(WEB_SEARCH_KEY_ENV)
-        if not key:
-            return []
-        text, url = self._post(
-            WEB_SEARCH, {"query": query, "limit": limit}, {"Authorization": f"Bearer {key}"}
+        accession = accession or query
+        rows, provenance, backend = self._web_candidates(
+            query, accession=accession, limit=limit, key=key
         )
-        payload = self._json(text, url)
-        provenance = self._keep(accession, f"web_{_slug(query)}", payload, url)
         found: list[Publication] = []
-        for row in payload.get("data") or []:
-            link = str(row.get("url") or "")
+        leads: list[Publication] = []
+        for position, row in enumerate(rows):
+            link = row["url"]
             title = row.get("title")
-            snippet = row.get("description") or ""
+            snippet = row.get("snippet") or ""
             doi = _first(DOI_RE, link) or _first(DOI_RE, snippet)
             pii = _first(PII_RE, link) or _first(PII_RE, snippet)
             if pii and not doi:
@@ -215,18 +267,33 @@ class PublicationFinder:
                 if resolved is not None:
                     doi = resolved.doi or doi
                     title = resolved.title or title
-            found.append(
-                Publication(
-                    source="web",
-                    id=doi or pii or link or str(title or ""),
-                    doi=doi,
-                    title=title,
-                    url=link or None,
-                    abstract=snippet or None,
-                    provenance=provenance,
-                )
+            publication = Publication(
+                source="web",
+                id=doi or pii or link or str(title or ""),
+                doi=doi,
+                title=title,
+                url=link or None,
+                abstract=snippet or None,
+                provenance=provenance,
             )
-        return [publication for publication in found if publication.id]
+            if not link:
+                continue
+            if position:
+                time.sleep(WEB_PACE)  # one page at a time, and not a burst of them
+            read = fulltext.fetch_text(link)
+            said = fulltext.evidence_in(read.text, accession=accession, title=title)
+            publication.evidence = {**read.as_dict(), "match": said, "backend": backend}
+            if read.readable:
+                publication.full_text_source = f"web:{read.kind}"
+            if said["accession"]:
+                publication.match = "accession"
+                found.append(publication)
+            else:
+                # A lead, not a match: the page did not name the study in the text read.
+                publication.match = "candidate"
+                leads.append(publication)
+        self.candidates.extend(leads)
+        return found
 
     def _prefer_open_access(self, publication: Publication, *, accession: str) -> None:
         """Point a publication at an open-access copy when one exists (OpenAlex), so a
@@ -702,7 +769,8 @@ class PublicationFinder:
 
         # Last resort, and the one that matches a plain web search: a paywalled paper names
         # its accession only in its data-availability statement, which the open indexes do
-        # not hold but a web index does. Needs a search key; without one this is a no-op.
+        # not hold but a web index does. Keyless by default; every candidate is read, and
+        # only a page that names the accession is returned (the rest are kept as leads).
         if accession and not found and not declared_pmids:
             # Not counted as a primary source: a missing search key must not make an
             # otherwise-all-failed search look like it had an answer (it is a no-op).
