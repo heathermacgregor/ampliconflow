@@ -24,6 +24,7 @@ the protocol extraction that consumes it is a later increment.
 from __future__ import annotations
 
 import os
+import time
 import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -56,6 +57,10 @@ NCBI_EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 OPENALEX = "https://api.openalex.org/works"
 CROSSREF = "https://api.crossref.org/works"
 UNPAYWALL = "https://api.unpaywall.org/v2/{doi}"
+# A short pause between live calls to the open APIs: a burst is answered with 429.
+DEFAULT_PACE = 0.25
+
+
 MAILTO = "macgregor@berkeley.edu"  # a polite contact for the open APIs that ask for one
 # A web search is the only index that sees a paywalled paper's data-availability statement,
 # where the accession usually lives. Firecrawl is the search API; the key is read from the
@@ -120,11 +125,13 @@ class PublicationFinder:
         raw: RawStore | None = None,
         user_agent: str = USER_AGENT,
         timeout: float = 30.0,
+        pace: float = DEFAULT_PACE,
     ):
         self.client = client or httpx.Client(
             headers={"User-Agent": user_agent}, timeout=timeout, follow_redirects=True
         )
         self.cache = cache
+        self.pace = pace
         self.raw = raw
         self.failures: list[str] = []
 
@@ -134,13 +141,21 @@ class PublicationFinder:
     # caller move on to the other source rather than failing the whole search.
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, max=5), reraise=True)
     def _get(self, url: str, params: dict[str, Any]) -> tuple[str, str]:
-        """One GET as text, through the cache. Returns (text, canonical url)."""
+        """One GET as text, through the cache. Returns (text, canonical url).
+
+        The open APIs answer a burst with 429 (measured: a release sweep running alongside a
+        relink did exactly that to OpenAlex and Crossref), so a live call is paced. A retry
+        with backoff is deliberately left out: it made a suite run hang for minutes, and the
+        pace removes the cause.
+        """
         key = cache_key(url, params)
         canonical = f"{url}?{urlencode(sorted(params.items()))}"
         if self.cache is not None:
             cached = self.cache.get(key)
             if cached is not None:
                 return cached, canonical
+        if self.pace:
+            time.sleep(self.pace)
         try:
             response = self.client.get(url, params=params)
             response.raise_for_status()

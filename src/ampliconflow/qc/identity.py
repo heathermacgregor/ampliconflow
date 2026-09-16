@@ -198,8 +198,11 @@ def alignment_report(
             f"{min_identity:.2f}",
             "--uc",
             str(hits_path),
+            # Both strands: the question here is "is this read 16S at all", and a library whose
+            # reads come back reverse-complemented (an R1/R2 swap, a differently oriented
+            # prep) is still 16S. Searching one strand called those runs not_16S.
             "--strand",
-            "plus",
+            "both",
             "--threads",
             str(threads),
             "--quiet",

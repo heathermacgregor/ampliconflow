@@ -195,3 +195,20 @@ def test_alignment_keeps_the_uc_when_asked(tmp_path: Path) -> None:
     identity.alignment_report(reads, udb=udb, runner=runner, keep_uc=kept)
 
     assert kept.read_text().startswith("H\t")
+
+
+def test_the_identity_check_reads_both_strands(tmp_path: Path) -> None:
+    """A reverse-oriented library is still 16S; one strand called those runs not_16S."""
+    reads = write_fastq(tmp_path / "r.fastq", [CORE])
+    udb = tmp_path / "ref.udb"
+    udb.write_text("placeholder")
+    seen: list[list[str]] = []
+
+    def runner(argv: list[str]) -> tuple[int, str, str]:
+        seen.append(argv)
+        Path(argv[argv.index("--uc") + 1]).write_text("H\t1\t*\t*\t*\t*\t*\t*\tref\n")
+        return 0, "", ""
+
+    identity.alignment_report(reads, udb=udb, runner=runner)
+
+    assert seen and seen[0][seen[0].index("--strand") + 1] == "both"
