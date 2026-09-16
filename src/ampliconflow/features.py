@@ -64,6 +64,8 @@ class FeatureRun:
     # The alignment and phylogeny that travel with the table, and why they are absent when
     # they are (mafft or fasttree not installed, or a tree that failed).
     taxonomy_confidence: dict[str, dict[str, float]] = field(default_factory=dict)
+    # Columns the engine named something we could not map, matched by position instead.
+    sample_names_unmapped: int = 0
     alignment: str | None = None
     tree: str | None = None
     tree_method: str | None = None
@@ -90,6 +92,7 @@ class FeatureRun:
             "chimera_rate": self.chimera_rate,
             "chimera_method": self.chimera_method,
             "taxonomy_confidence": {k: dict(v) for k, v in self.taxonomy_confidence.items()},
+            "sample_names_unmapped": self.sample_names_unmapped,
             "alignment": self.alignment,
             "tree": self.tree,
             "tree_method": self.tree_method,
@@ -160,15 +163,26 @@ def _restore_sample_names(
     `qc_pass_rate 0/2`. The sample keys are known here, so the names are mapped back.
     """
     known = {f"{sample}.filt": sample for sample in samples}
+    ordered = list(samples)
     renamed: dict[str, dict[str, int]] = {}
-    for name, counts in per_sample.items():
+    unmapped = 0
+    for position, (name, counts) in enumerate(per_sample.items()):
         stem = Path(name).name
         if stem.endswith(".gz"):
             stem = stem[: -len(".gz")]
         if stem.endswith((".fastq", ".fq")):
             stem = stem.rsplit(".", 1)[0]
-        renamed[known.get(stem, name)] = counts
-    return renamed
+        sample = known.get(stem)
+        if sample is None:
+            # A name we cannot map must not break every join in the release: measured on thar,
+            # the engine returned a column called "V1" (it invented names for an unnamed input
+            # vector) and the release could not match a single run, refusing at qc_pass_rate
+            # 0/1. The manifest order is known here and the table's columns come back in it, so
+            # the position is the fallback, and the caller records how often it was needed.
+            sample = ordered[position] if position < len(ordered) else name
+            unmapped += 1
+        renamed[sample] = counts
+    return renamed, unmapped
 
 
 def _tree_stage(
@@ -517,7 +531,8 @@ def _run_dada2(
     # DADA2 removes chimeras inside the engine (removeBimeraDenovo), so there is no
     # separate rate; record that it happened so the step is never silently absent.
     run.chimera_method = "removeBimeraDenovo"
-    per_sample = _restore_sample_names(table.read_dada2_seqtab(seqtab_path), samples)
+    per_sample, unmapped = _restore_sample_names(table.read_dada2_seqtab(seqtab_path), samples)
+    run.sample_names_unmapped = unmapped
     feature_table = table.build_table(
         features, per_sample, taxonomy, taxonomy_confidence
     )

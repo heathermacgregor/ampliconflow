@@ -926,6 +926,11 @@ def run_pipeline(
             )
     # Batch effects: everything that could make two runs differ for a technical reason.
     source_run = feature_run or next(iter(group_runs.values()), None)
+    if source_run is not None and getattr(source_run, "sample_names_unmapped", 0):
+        notes.append(
+            f"{source_run.sample_names_unmapped} table column(s) carried a name the engine "
+            "invented; they were matched to runs by position"
+        )
     if source_run is not None:
         if source_run.tree:
             notes.append(

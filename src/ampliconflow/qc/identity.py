@@ -182,6 +182,8 @@ def filter_reads_to_16s(
 
     import dnaio
 
+    if tmp_dir is not None:
+        Path(tmp_dir).mkdir(parents=True, exist_ok=True)
     with (
         tempfile.TemporaryDirectory(dir=tmp_dir) if tmp_dir else tempfile.TemporaryDirectory()
     ) as folder:
@@ -292,6 +294,8 @@ def alignment_report(
     from ..errors import EngineError
 
     run = runner or subprocess_runner
+    if tmp_dir is not None:
+        Path(tmp_dir).mkdir(parents=True, exist_ok=True)
     # Where the intermediates go. The default (the process temp dir) is node-local on a cluster
     # and twenty-four tasks filled it: the error was Errno 28 at a temp write, which says
     # nothing about which filesystem ran out. A caller that knows a bigger filesystem (the one
