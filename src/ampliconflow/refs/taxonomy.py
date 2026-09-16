@@ -441,17 +441,24 @@ def fetch(
                 raise
             # auto: the FASTA is canonical and the UDB only a speedup, so keep going
 
-    primary = udb if udb.is_file() else dest
-    current = identity(primary, clock=clock) or {}
-    formats.write_json(
-        dest.with_name(dest.name + ".provenance.json"),
-        {
-            **current,
-            "source_url": reference.url,
-            "sequences": count,
-            "sintax_fasta": str(dest),
-            "udb": str(udb) if udb.is_file() else None,
-            "retrieved_at": clock(),
-        },
-    )
-    return current
+    canonical = identity(dest, clock=clock) or {}
+    # The UDB is a derived speedup of the same reference, so the reference's own identity is
+    # the sintax FASTA's. The UDB's hash is recorded as its own field: a consumer must not
+    # read the derived artifact's hash as the reference's. Before this, `fetch` returned the
+    # UDB hash when vsearch was present and the FASTA hash when it was not, so the value the
+    # release records depended on whether vsearch happened to be installed (found on thar,
+    # 2026-09-16).
+    udb_sha256 = identity(udb, clock=clock)["sha256"] if udb.is_file() else None
+    payload = {
+        **canonical,
+        "source_url": reference.url,
+        "sequences": count,
+        "sintax_fasta": str(dest),
+        "udb": str(udb) if udb.is_file() else None,
+        "udb_sha256": udb_sha256,
+        "retrieved_at": clock(),
+    }
+    formats.write_json(dest.with_name(dest.name + ".provenance.json"), payload)
+    # Return the recorded document, so a rebuild returns exactly what a fresh read of the
+    # sidecar returns (the fresh path returns `identity`, i.e. this same payload).
+    return payload

@@ -117,7 +117,13 @@ def test_fetch_builds_a_udb_when_a_builder_is_given(tmp_path: Path) -> None:
     udb = tmp_path / "refs" / "gsr-v4.sintax.udb"
     assert udb.is_file()
     assert built == [("gsr-v4.sintax.fasta", "gsr-v4.sintax.udb")]
-    assert found["sha256"] == taxonomy.identity(udb)["sha256"]
+    fasta = tmp_path / "refs" / "gsr-v4.sintax.fasta"
+    # The reference's own identity is the sintax FASTA's. The UDB is a derived speedup, so its
+    # hash is recorded under its own field: a release's reference hash must not depend on
+    # whether vsearch happened to build one (this test used to pin the UDB hash as the
+    # reference's, which is what the fresh path never did).
+    assert found["sha256"] == taxonomy.identity(fasta)["sha256"]
+    assert found["udb_sha256"] == taxonomy.identity(udb)["sha256"]
     assert taxonomy.resolve("gsr-v4", tmp_path) == udb  # the udb is preferred
 
 
