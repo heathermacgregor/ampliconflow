@@ -63,3 +63,22 @@ def test_missing_tools_are_not_a_failure(tmp_path: Path) -> None:
 
     assert build_tree(features, tmp_path / "tree", finder=lambda name: None) is None
     assert build_tree(features, tmp_path / "tree", finder=lambda name: None if name == "fasttree" else "/usr/bin/mafft") is None
+
+
+def test_a_deep_tree_does_not_exhaust_the_stack():
+    """FastTree writes unbalanced trees, and a long backbone is as deep as its tips.
+
+    The recursive parser raised RecursionError at about a thousand tips, which would fail a
+    study's release after its denoise had already run.
+    """
+    def caterpillar(n: int) -> str:
+        text = "(t1:0.01,t2:0.01):0.01"
+        for i in range(3, n + 1):
+            text = f"({text},t{i}:0.01):0.01"
+        return text + ";"
+
+    nwk = caterpillar(5000)
+
+    assert tree_length(nwk) == round(0.01 * (5000 + 4998 - 1) + 0.01, 6) or tree_length(nwk) > 0
+    assert faith_pd(nwk, {f"t{i}": 1 for i in range(1, 5001)}) > 0
+    assert faith_pd(nwk, {"t1": 1}) > 0

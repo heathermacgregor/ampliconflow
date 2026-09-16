@@ -121,77 +121,86 @@ class _Node:
     children: tuple["_Node", ...] = ()
 
 
+def _read_label(body: str, position: int) -> tuple[str, int]:
+    """Read a node label from `position`, quoted or bare, and return it with the new position."""
+    length = len(body)
+    while position < length and body[position].isspace():
+        position += 1
+    if position < length and body[position] == "'":
+        position += 1
+        start = position
+        while position < length and body[position] != "'":
+            position += 1
+        label = body[start:position]
+        return label, min(position + 1, length)
+    start = position
+    while position < length and body[position] not in ",():;":
+        position += 1
+    return body[start:position].strip(), position
+
+
+def _read_length(body: str, position: int) -> tuple[float, int]:
+    """Read an optional `:length` from `position`, defaulting to zero."""
+    length = len(body)
+    while position < length and body[position].isspace():
+        position += 1
+    if position >= length or body[position] != ":":
+        return 0.0, position
+    position += 1
+    start = position
+    while position < length and body[position] not in ",()":
+        position += 1
+    try:
+        return float(body[start:position].strip() or 0.0), position
+    except ValueError as error:
+        raise ValueError(f"bad branch length: {body[start:position]!r}") from error
+
+
 def parse_newick(text: str) -> _Node:
     """Parse a Newick tree into nodes. Raises ValueError on anything it cannot read.
 
-    A phylogeny is only usable for a diversity calculation if it parses, and a release should
-    not carry a number computed from a tree that did not. No dependency is added for this:
-    the grammar that matters here is small (subtree, comma, label, optional `:length`).
+    Iterative, not recursive. FastTree writes unbalanced trees, and one long backbone makes a
+    caterpillar whose depth is the number of tips: the recursive version raised RecursionError
+    at about a thousand tips (measured), which would fail a study's release after its denoise
+    had already run.
     """
     body = text.strip()
     if body.endswith(";"):
         body = body[:-1]
     position = 0
-
-    def skip_space() -> None:
-        nonlocal position
-        while position < len(body) and body[position].isspace():
+    limit = len(body)
+    children: list[_Node] = []
+    stack: list[list[_Node]] = []
+    while position < limit:
+        character = body[position]
+        if character.isspace() or character == ",":
             position += 1
-
-    def read_length() -> float:
-        nonlocal position
-        skip_space()
-        if position >= len(body) or body[position] != ":":
-            return 0.0
-        position += 1
-        start = position
-        while position < len(body) and body[position] not in ",()":
+            continue
+        if character == "(":
+            stack.append(children)
+            children = []
             position += 1
-        try:
-            return float(body[start:position].strip() or 0.0)
-        except ValueError as error:
-            raise ValueError(f"bad branch length: {body[start:position]!r}") from error
-
-    def read_label() -> str:
-        nonlocal position
-        skip_space()
-        if position < len(body) and body[position] == "'":
+            continue
+        if character == ")":
             position += 1
-            start = position
-            while position < len(body) and body[position] != "'":
-                position += 1
-            label = body[start:position]
-            position += 1
-            return label
-        start = position
-        while position < len(body) and body[position] not in ",():;":
-            position += 1
-        return body[start:position].strip()
-
-    def read_node() -> _Node:
-        nonlocal position
-        skip_space()
-        if position < len(body) and body[position] == "(":
-            position += 1
-            children = [read_node()]
-            skip_space()
-            while position < len(body) and body[position] == ",":
-                position += 1
-                children.append(read_node())
-                skip_space()
-            if position >= len(body) or body[position] != ")":
+            label, position = _read_label(body, position)
+            length, position = _read_length(body, position)
+            if not stack:
                 raise ValueError("unbalanced parentheses in tree")
-            position += 1
-            label = read_label()
-            return _Node(name=label, length=read_length(), children=tuple(children))
-        label = read_label()
-        return _Node(name=label, length=read_length(), children=())
-
-    root = read_node()
-    skip_space()
-    if position < len(body):
-        raise ValueError(f"trailing text in tree at {position}")
-    if not root.children and not root.name:
+            closed = tuple(children)
+            children = stack.pop()
+            children.append(_Node(name=label, length=length, children=closed))
+            continue
+        label, position = _read_label(body, position)
+        length, position = _read_length(body, position)
+        if label or length:
+            children.append(_Node(name=label, length=length))
+    if stack:
+        raise ValueError("unbalanced parentheses in tree")
+    if len(children) != 1:
+        raise ValueError(f"expected one root, found {len(children)}")
+    root = children[0]
+    if root.name == "" and root.length == 0.0 and not root.children:
         raise ValueError("empty tree")
     return root
 
@@ -200,20 +209,19 @@ def _edges_to_root(root: _Node) -> dict[str, tuple[tuple[str, float], ...]]:
     """For every tip, the edges from the root down to it, as (edge key, length) pairs.
 
     Each edge is keyed by the node below it, so two tips that share a branch share its key and
-    the union over a sample counts that branch once. (An earlier version keyed internal nodes
-    by a counter, which gave one edge two keys and made Faith's PD exceed the whole tree.)
+    the union over a sample counts that branch once. Iterative, for the same reason the parser
+    is: a deep tree is a real tree.
     """
     paths: dict[str, tuple[tuple[str, float], ...]] = {}
-
-    def walk(node: _Node, path: tuple[tuple[str, float], ...], key: str) -> None:
+    pending: list[tuple[_Node, tuple[tuple[str, float], ...], str]] = [(root, (), "root")]
+    while pending:
+        node, path, key = pending.pop()
         here = path if node is root else (*path, (key, float(node.length)))
         if node.children:
             for index, child in enumerate(node.children):
-                walk(child, here, child.name or f"{key}/{index}")
+                pending.append((child, here, child.name or f"{key}/{index}"))
         else:
             paths[key] = here
-
-    walk(root, (), "root")
     return paths
 
 
@@ -237,13 +245,10 @@ def tree_length(newick: str) -> float:
     """The total branch length of a tree, so PD can be read as a share of it."""
     root = parse_newick(newick)
     total = 0.0
-
-    def walk(node: _Node) -> None:
-        nonlocal total
+    pending = [root]
+    while pending:
+        node = pending.pop()
         if node is not root:
             total += float(node.length)
-        for child in node.children:
-            walk(child)
-
-    walk(root)
+        pending.extend(node.children)
     return round(total, 6)
