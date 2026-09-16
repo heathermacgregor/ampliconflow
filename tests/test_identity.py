@@ -269,3 +269,38 @@ def test_an_empty_filter_is_not_handed_to_the_engine(tmp_path):
     assert stats["kept"] == 0 and stats["share"] == 0.0
     assert "note" in stats
     assert not (tmp_path / "kept.fastq.gz").exists()
+
+
+def test_the_read_filter_matches_labels_that_carry_an_illumina_suffix(tmp_path):
+    """dnaio gives the whole header; vsearch labels a query with its first token.
+
+    Measured on PRJEB102573: 722 hits in the UC file and 0 reads kept, because every header
+    read "ERR16091200.1 D6OWM:00016:00593" while the UC said "ERR16091200.1".
+    """
+    import gzip
+
+    from ampliconflow.qc.identity import filter_reads_to_16s
+
+    reads = tmp_path / "reads.fastq.gz"
+    with gzip.open(reads, "wt") as handle:
+        handle.write("@ERR1.1 1:N:0:ATCACG\nACGTACGTAC\n+\nIIIIIIIIII\n")
+        handle.write("@ERR1.2 1:N:0:ATCACG\nACGTACGTAC\n+\nIIIIIIIIII\n")
+    udb = tmp_path / "ref.udb"
+    udb.write_text("placeholder")
+
+    def runner(argv):
+        uc = Path(argv[argv.index("--uc") + 1])
+        # a hit with an insertion operation: the placement parser would drop it, the filter
+        # must not, and the label is the header's first token with no suffix
+        uc.write_text("H\t1\t10\t97.5\t+\t0\t0\t4M1I5M\tERR1.1\tref\n")
+        return 0, "", ""
+
+    stats = filter_reads_to_16s(
+        reads, udb=udb, out_path=tmp_path / "kept.fastq.gz", min_identity=0.8, runner=runner
+    )
+
+    assert stats["reads"] == 2 and stats["kept"] == 1
+    with gzip.open(tmp_path / "kept.fastq.gz", "rt") as handle:
+        text = handle.read()
+    assert text.startswith("@ERR1.1 1:N:0:ATCACG")  # the header is preserved in full
+    assert "ERR1.2" not in text

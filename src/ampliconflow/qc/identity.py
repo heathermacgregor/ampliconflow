@@ -193,12 +193,23 @@ def filter_reads_to_16s(
             binary=binary,
             keep_uc=uc,
         )
-        # vsearch writes an H record only for a hit that passed `--id`, but the filter does
-        # not rely on that: the identity is on the record, so it is checked here too and the
-        # function is correct on its own terms.
-        matched = {
-            hit.query for hit in read_uc(uc) if hit.identity >= min_identity * 100
-        }
+        # Read the hits straight off the UC file. Two reasons not to go through the placement
+        # parser: it needs a CIGAR it can turn into coordinates (measured on PRJEB102573, only
+        # 391 of 722 real hits parsed, because the rest carried insertion operations), and the
+        # filter only needs the label and the identity.
+        matched: set[str] = set()
+        with open(uc, encoding="utf-8") as handle:
+            for line in handle:
+                fields = line.split("\t")
+                if len(fields) < 9 or fields[0] != "H":
+                    continue
+                try:
+                    identity = float(fields[3])
+                except ValueError:
+                    continue
+                # vsearch reports identity as a percentage and takes `--id` as a fraction.
+                if identity >= min_identity * 100 - 1e-9:
+                    matched.add(fields[8].strip())
     target = Path(out_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     opener = gzip.open if str(target).endswith(".gz") else open
@@ -207,7 +218,10 @@ def filter_reads_to_16s(
     with dnaio.open(str(reads)) as source, opener(target, "wt") as sink:
         for record in source:
             total += 1
-            if record.name not in matched:
+            # vsearch labels a query with the first token of the header; dnaio gives the whole
+            # header, suffix and all ("ERR1 1:N:0:ATCACG"). Comparing the two directly kept
+            # nothing at all on a real study (measured: 0 of 761 reads, with 722 hits in the UC).
+            if record.name.split(" ", 1)[0] not in matched:
                 continue
             if not record.qualities:
                 # A FASTQ record without qualities is not a FASTQ the engine can read. Rare

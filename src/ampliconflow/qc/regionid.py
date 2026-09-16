@@ -59,6 +59,8 @@ SPAN = "span"
 # placements must agree, or the span is reported as ragged instead of labelled.
 DEFAULT_MIN_COVERAGE = 0.8
 DEFAULT_SPAN_TOLERANCE = 25
+# How much of a span must fall inside a region before a partial (containment-free) call is made.
+DEFAULT_PARTIAL_SHARE = 0.5
 # A region call stands on placements, and a handful of them is not one. Measured on the
 # Lawrencium run: thin calls produced a study split across V3, V1-V3 and V4 where the
 # primers say one target. Below the floor the answer is `unknown`, with the count stated.
@@ -251,19 +253,37 @@ def call_from_span(
     inside = sum(1 for start, end in usable if low - tolerance <= start and end <= high + tolerance)
     share = inside / len(usable)
     regions = region_for_positions(low, high, tolerance=tolerance)
+    partial: tuple[str, float] | None = None
     if set(V_REGIONS) <= set(regions):
         label: str | None = FULL_LENGTH
     elif regions:
         label = regions[0] if len(regions) == 1 else f"{regions[0]}-{regions[-1]}"
     else:
-        label = None
+        # A read shorter than the conserved stretch it sits in cannot contain that stretch.
+        # Measured on PRJEB102573: 45 of 87 runs came back unknown because their anchored spans
+        # (about 94 bases) were not contained in V4 although they overlap it. Take the region the
+        # span mostly falls in, and say that is what happened.
+        partial = _best_overlap(low, high)
+        label = partial[0] if partial else None
     evidence = (RegionEvidence(region=label or SPAN, rate=round(share, 3), reads=len(usable)),)
 
-    if not regions:
+    if not regions and partial is None:
         return RegionCall(
             None,
             source=SPAN,
             note=f"anchored span {low}-{high} covers no V region",
+            evidence=evidence,
+        )
+    if not regions and partial is not None:
+        label, overlap = partial
+        return RegionCall(
+            label,
+            source=SPAN,
+            confidence=round(share * overlap, 3),
+            note=(
+                f"anchored span {low}-{high} lies {overlap:.0%} inside {label}; the span is "
+                f"shorter than the region, so the call is partial"
+            ),
             evidence=evidence,
         )
     return RegionCall(
@@ -276,6 +296,25 @@ def call_from_span(
         ),
         evidence=evidence,
     )
+
+
+def _best_overlap(
+    low: int, high: int, *, min_share: float = DEFAULT_PARTIAL_SHARE
+) -> tuple[str, float] | None:
+    """The region a span mostly falls in, when it contains none of them whole.
+
+    Only a single region is considered, and only when the span really is inside it: a span
+    that straddles two regions without containing either stays unknown, because naming one of
+    them would be a guess.
+    """
+    span = max(high - low, 1)
+    best: tuple[str, float] | None = None
+    for name, (start, end) in V_REGIONS.items():
+        overlap = max(0, min(high, end) - max(low, start))
+        share_of_span = overlap / span
+        if share_of_span >= min_share and (best is None or share_of_span > best[1]):
+            best = (name, share_of_span)
+    return best
 
 
 def measure_regions(
