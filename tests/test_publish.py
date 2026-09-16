@@ -685,3 +685,115 @@ def test_the_release_says_which_runs_were_excluded_as_not_16s(tmp_path):
 
     summary = json.loads((tmp_path / "release" / "summary.json").read_text())
     assert summary["excluded_runs"] == {"R2": "not 16S by primer (0.0% of reads matched)"}
+
+
+def test_the_release_reports_per_sample_diversity(tmp_path):
+    """A consumer should not have to recompute richness and Shannon from the table."""
+    run_dir = tmp_path / "run"
+    (run_dir / "metadata").mkdir(parents=True)
+    formats.write_table(
+        run_dir / "table" / "counts.parquet",
+        {
+            "feature_id": ["F1", "F2", "F3"],
+            "sequence": ["ACGT", "ACGA", "ACGG"],
+            "taxonomy": ["d:Bacteria,p:A", "d:Bacteria,p:A", "d:Bacteria,p:B"],
+            "S1": [10, 10, 10],   # even: three features, equal counts
+            "S2": [30, 0, 0],     # one feature only: evenness 0
+        },
+    )
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "study_accession": "PRJTEST",
+                "created_at": "2026-09-12T00:00:00+00:00",
+                "tool_versions": {"ampliconflow": "0.1.0"},
+                "counts": {"R1": 30, "R2": 30},
+                "verdicts": {
+                    "R1": {"run_accession": "R1", "target_gene": "16S", "subfragment": "V4"},
+                    "R2": {"run_accession": "R2", "target_gene": "16S", "subfragment": "V4"},
+                },
+            }
+        )
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.runs.json",
+        {
+            "R1": {"run_accession": "R1", "sample_accession": "S1", "library_layout": "PAIRED"},
+            "R2": {"run_accession": "R2", "sample_accession": "S2", "library_layout": "PAIRED"},
+        },
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.samples.json",
+        {"S1": {"sample_accession": "S1"}, "S2": {"sample_accession": "S2"}},
+    )
+
+    write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST")
+
+    summary = json.loads((tmp_path / "release" / "summary.json").read_text())
+    diversity = summary["diversity"]["samples"]
+    assert diversity["S1"]["richness"] == 3
+    assert diversity["S1"]["evenness"] == 1.0
+    assert abs(diversity["S1"]["shannon"] - 1.0986) < 0.001
+    assert diversity["S2"] == {"richness": 1, "shannon": 0.0, "evenness": 0.0}
+    assert "Shannon" in summary["diversity"]["method"]
+
+
+def test_the_release_reports_qc_per_method_group(tmp_path):
+    """One weak group among clean ones should be visible, not averaged into one rate."""
+    run_dir = tmp_path / "run"
+    (run_dir / "metadata").mkdir(parents=True)
+    formats.write_table(
+        run_dir / "groups" / "v4" / "counts.parquet",
+        {"feature_id": ["F1"], "sequence": ["ACGT"], "taxonomy": ["d:Bacteria,p:A"], "R1": [10]},
+    )
+    formats.write_table(
+        run_dir / "groups" / "v3v4" / "counts.parquet",
+        {"feature_id": ["F2"], "sequence": ["TTTT"], "taxonomy": ["d:Bacteria,p:B"], "R2": [7]},
+    )
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "study_accession": "PRJTEST",
+                "created_at": "2026-09-12T00:00:00+00:00",
+                "tool_versions": {"ampliconflow": "0.1.0"},
+                "counts": {"R1": 10, "R2": 7},
+                "group_tables": {
+                    "16S V4 [515F, 806R]": "groups/v4/counts.parquet",
+                    "16S V3-V4 [341F, 806R]": "groups/v3v4/counts.parquet",
+                },
+                "verdicts": {
+                    "R1": {"run_accession": "R1", "target_gene": "16S", "subfragment": "V4"},
+                    "R2": {"run_accession": "R2", "target_gene": "16S", "subfragment": "V3-V4"},
+                },
+            }
+        )
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.runs.json",
+        {
+            "R1": {"run_accession": "R1", "sample_accession": "S1", "library_layout": "PAIRED"},
+            "R2": {"run_accession": "R2", "sample_accession": "S2", "library_layout": "PAIRED"},
+        },
+    )
+    # The per-run verdicts come from each run's QC report, not from the metadata table.
+    (run_dir / "qc").mkdir(parents=True, exist_ok=True)
+    formats.write_json(
+        run_dir / "qc" / "R1.json",
+        {"identity": {"call": "16S", "method": "alignment"}, "gate": {"passed": True, "checks": []}},
+    )
+    formats.write_json(
+        run_dir / "qc" / "R2.json",
+        {"identity": {"call": "16S", "method": "alignment"}, "gate": {"passed": False, "checks": []}},
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.samples.json",
+        {"S1": {"sample_accession": "S1"}, "S2": {"sample_accession": "S2"}},
+    )
+
+    manifest = write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST")
+
+    summary = json.loads((tmp_path / "release" / "summary.json").read_text())
+    by_group = summary["qc_by_group"]
+    assert len(by_group) == 2
+    assert {entry["qc_pass_rate"] for entry in by_group.values()} == {0.0, 1.0}
+    assert all(entry["not_16S"] == 0 for entry in by_group.values())

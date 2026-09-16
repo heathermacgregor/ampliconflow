@@ -14,6 +14,7 @@ metadata: a field with no source is left null, and `geo_source` says `none`.
 from __future__ import annotations
 
 import gzip
+import math
 import hashlib
 import re
 import shutil
@@ -870,6 +871,35 @@ def write_release(
         }
     summary["taxonomy"] = taxonomy_block
 
+    # Per-sample diversity, so a consumer does not have to recompute the usual community
+    # summary from the table before asking anything of it. Richness is the features with a
+    # nonzero count in that sample; Shannon uses the sample's own proportions; evenness is
+    # Shannon over its maximum, so a sample with one feature scores 0 and a perfectly even one
+    # scores 1. Computed over the released samples only, from the same counts the tables carry.
+    diversity: dict[str, dict[str, float]] = {}
+    for sample_position, counts in enumerate(per_sample):
+        sample = samples[sample_position]
+        if sample in control_set:
+            continue
+        observed = [value for value in counts.values() if value]
+        reads_here = sum(observed)
+        richness = len(observed)
+        if not reads_here:
+            diversity[sample] = {"richness": 0, "shannon": 0.0, "evenness": 0.0}
+            continue
+        entropy = -sum((value / reads_here) * math.log(value / reads_here) for value in observed)
+        diversity[sample] = {
+            "richness": richness,
+            "shannon": round(entropy, 4),
+            "evenness": round(entropy / math.log(richness), 4) if richness > 1 else 0.0,
+        }
+    if diversity:
+        summary["diversity"] = {
+            "method": "richness (features with a nonzero count), Shannon (natural log), "
+            "Pielou evenness",
+            "samples": diversity,
+        }
+
     # QC-6: a publication depth floor, separate from the QC floor, with the samples below
     # it named, so a consumer can drop shallow samples by a rule instead of a guess.
     summary["depth_floor"] = publication_min_reads
@@ -960,6 +990,27 @@ def write_release(
         "share": round(len(warned_runs) / len(runs), 4) if runs else 0.0,
         "checks": warned_checks,
     }
+
+    # The same QC verdict, grouped by method. A study whose runs fail together is one story;
+    # a study with one weak group and one clean group is another, and the release-level pass
+    # rate averages them into one number. Reported here so the difference is visible. The gate
+    # itself stays release-level: a release is refused or not as a whole.
+    group_of_run = list(run_columns.get("method_group") or [])
+    identities = [str(value) for value in (run_columns.get("identity") or [])]
+    passed = [bool(value) for value in (run_columns.get("qc_passed") or [])]
+    by_group: dict[str, dict[str, Any]] = {}
+    for index, label in enumerate(group_of_run):
+        key = str(label or "unlabelled")
+        entry = by_group.setdefault(key, {"runs": 0, "not_16S": 0, "passed": 0})
+        entry["runs"] += 1
+        entry["not_16S"] += 1 if index < len(identities) and identities[index] == "not_16S" else 0
+        entry["passed"] += 1 if index < len(passed) and passed[index] else 0
+    for key, entry in by_group.items():
+        entry["qc_pass_rate"] = (
+            round(entry["passed"] / entry["runs"], 4) if entry["runs"] else 0.0
+        )
+    if by_group:
+        summary["qc_by_group"] = by_group
 
     summary["cohorts"] = {
         "mixed": cohort.mixed,
