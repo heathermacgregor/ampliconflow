@@ -18,8 +18,9 @@ Evidence base: repo `~/ampliconflow` @ `8c48614`; `docs/lawrencium.md`,
   the instrument in the method group and the region-coverage report have all
   shipped. The rows are in `PROVENANCE.md`, and `docs/pipeline-quality-review.md`
   now carries the closed-ticket status.
-- **Still open:** C.9 (a taxonomy TSV export and a MIxS-lite controlled sample
-  vocabulary), C.10 (the Zenodo DOI), and `PERF-1` (the pre-feature stage budget).
+- **Still open:** C.9 (a MIxS-lite controlled sample vocabulary; the taxonomy TSV
+  export now ships as `taxonomy.tsv.gz`), C.10 (the Zenodo DOI), and `PERF-1`
+  (the pre-feature stage budget).
 - **Cluster-only, needs Lawrencium access:** A.2 compute-node egress, A.3 the
   scheduler values, and the one-study smoke test. A.1 (the stale
   `tools/run_lawrencium.sh`, already gone) and A.4 (DADA2 in

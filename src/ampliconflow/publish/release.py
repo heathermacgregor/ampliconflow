@@ -595,6 +595,21 @@ def write_release(
     ]
     _write_parquet(out / "features.parquet", feature_columns)
 
+    # C.9 data exchange: the same taxonomy as a plain, gzipped TSV. BIOM carries the counts,
+    # and the tools a collection is combined in (QIIME 2's taxonomy import, mothur, a
+    # spreadsheet) read a TSV and not parquet, so the labels ship beside the matrix.
+    taxonomy_header = ["feature_id", "sequence_hash", *RANKS, "assignment"]
+    with gzip.open(out / "taxonomy.tsv.gz", "wt", encoding="utf-8") as handle:
+        handle.write("\t".join(taxonomy_header) + "\n")
+        for row in range(len(feature_ids)):
+            handle.write(
+                "\t".join(
+                    "" if feature_columns[name][row] is None else str(feature_columns[name][row])
+                    for name in taxonomy_header
+                )
+                + "\n"
+            )
+
     # runs.parquet: one row per run. read_count is the mapped reads the table carries.
     run_columns: dict[str, list[Any]] = {
         "run_accession": [],
@@ -951,6 +966,7 @@ def write_release(
                 for label, path in biom_paths
             ],
             {"label": "Taxonomy", "path": "features.parquet"},
+            {"label": "Taxonomy (TSV)", "path": "taxonomy.tsv.gz"},
             {"label": "Sample metadata", "path": "samples.parquet"},
             {"label": "Run metadata", "path": "runs.parquet"},
             *(

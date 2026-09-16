@@ -665,9 +665,21 @@ def test_release_ships_biom_v21_ro_crate_and_mixs(tmp_path):
     assert samples["collection_date"] == ["2019-06"]
     assert json.loads((out / "summary.json").read_text())["mixs"]["profile"] == "MIxS-lite"
 
+    # C.9: the taxonomy as a plain TSV too (QIIME 2 import, mothur, a spreadsheet read this).
+    with gzip.open(out / "taxonomy.tsv.gz", "rt", encoding="utf-8") as handle:
+        rows = [line.rstrip("\n").split("\t") for line in handle]
+    assert rows[0][:2] == ["feature_id", "sequence_hash"]
+    assert rows[0][-1] == "assignment"
+    assert [row[0] for row in rows[1:]] == FEATURES
+    domain = rows[0].index("domain")
+    genus = rows[0].index("genus")
+    assert rows[1][domain] == "Bacteria"
+    assert rows[1][genus] == "Escherichia"
+
     listed = {entry["path"] for entry in manifest["files"]}
     assert "tables/PRJTEST.biom.gz" in listed
     assert "ro-crate-metadata.json" in listed
+    assert "taxonomy.tsv.gz" in listed
 
 
 def test_the_release_says_which_runs_were_excluded_as_not_16s(tmp_path):

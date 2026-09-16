@@ -31,8 +31,8 @@ open when both had shipped).
 | PERF-1 pre-feature speed | open | the primer matcher is cached and thar measured 2.5-3.4x, but the 5,000 reads/s/core budget is not met; profiling remains |
 
 Open beyond these tickets, from `docs/lawrencium-readiness.md`: the C.9 exchange
-items (a taxonomy TSV export and a MIxS-lite controlled sample vocabulary) and
-the C.10 Zenodo DOI. The cluster-only steps (compute-node egress, scheduler
+item still open (a MIxS-lite controlled sample vocabulary; the taxonomy TSV export
+now ships as `taxonomy.tsv.gz`) and the C.10 Zenodo DOI. The cluster-only steps (compute-node egress, scheduler
 values, the one-study smoke test) need Lawrencium access.
 
 ## Verdict (2026-09-14, historical — the status above supersedes this)
