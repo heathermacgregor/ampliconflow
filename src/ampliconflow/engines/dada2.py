@@ -67,7 +67,7 @@ filt <- file.path(out_dir, paste0(samples, ".filt.fastq.gz"))
 for (i in seq_along(fq)) {
   if (!file.exists(fq[i])) stop(paste("input file missing:", fq[i]))
   if (file.info(fq[i])$size == 0) stop(paste("input file is empty:", fq[i]))
-  con <- if (grepl("\\.gz$", fq[i])) gzfile(fq[i], "rt") else file(fq[i], "rt")
+  con <- if (endsWith(fq[i], ".gz")) gzfile(fq[i], "rt") else file(fq[i], "rt")
   first <- readLines(con, n=1, warn=FALSE)
   close(con)
   if (length(first) == 0 || !startsWith(first, "@")) {
