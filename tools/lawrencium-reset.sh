@@ -37,10 +37,12 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 DERIVED=(qc trim merged groups table manifest.json footprint.json counts.parquet)
 
 DO=0
+JOBS_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --yes|-y) DO=1 ;;
     --plan|-n) DO=0 ;;
+    --jobs-only) JOBS_ONLY=1; DO=1 ;;
     -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (try --yes or --plan)" >&2; exit 2 ;;
   esac
@@ -79,6 +81,12 @@ else
     # shellcheck disable=SC2086
     scancel $JOBS && say "cancelled $(echo "$JOBS" | wc -w) job(s)"
   fi
+fi
+
+if [ "$JOBS_ONLY" = 1 ]; then
+  say ""
+  say "== jobs only: outputs untouched =="
+  exit 0
 fi
 
 # ---- 2. locks left by a dead job -------------------------------------------

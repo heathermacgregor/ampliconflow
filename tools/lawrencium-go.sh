@@ -146,8 +146,14 @@ if [ "${RESET:-0}" = "1" ] || { [ -n "$PREV" ] && [ "$PREV" != "$HEAD_NOW" ]; };
   WORK="$WORK" RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" LOCKS_ROOT="$BATCH_DIR/locks" \
     SINCE="${SINCE:-}" bash "$REPO_DIR/tools/lawrencium-reset.sh" --yes
 else
-  echo "== reset == not needed (commit ${HEAD_NOW} unchanged; RESET=1 to force)"
+  echo "== reset == outputs kept (commit ${HEAD_NOW} unchanged; RESET=1 to force a rebuild)"
 fi
+# Cancelling our own queued array is always right before submitting another one: the last
+# three restarts left four arrays running at once, because the reset only acts when the commit
+# changes, and two arrays on the same list can only duplicate work (the study lock stops the
+# double processing, not the duplicate scheduling). Outputs are untouched here.
+WORK="$WORK" BATCH_DIR="$BATCH_DIR" JOB_NAME="$JOB_NAME" \
+  bash "$REPO_DIR/tools/lawrencium-reset.sh" --jobs-only
 
 # ---- 6. references (the worker cannot run without them) ---------------------
 # One reference at a time, on this login node. `srun` here is a trap: it rejects the
