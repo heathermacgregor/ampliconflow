@@ -32,11 +32,7 @@ import dnaio
 from . import __version__, features, metadata
 from .engines import Runner, which
 from .errors import EngineError
-from .qc import ecframe as ecframe_module
-from .qc import regionid as regionid_module
-from .qc.span import read_uc as read_uc_placements
 from .models import FeatureTable, QcVerdict, RunManifest, TargetGene
-from .qc.reads import ReadStats
 from .qc import (
     check_16s_reads,
     check_primers,
@@ -49,17 +45,21 @@ from .qc import (
     read_stats,
     structure_report,
 )
+from .qc import ecframe as ecframe_module
 from .qc import (
     gate as gate_module,
 )
 from .qc import (
     merge as merge_module,
 )
-from .qc.figures import trimming_svg
-from .qc.filters import FilterChoice, choose_filter
+from .qc import regionid as regionid_module
 from .qc import (
     trim as trim_module,
 )
+from .qc.figures import trimming_svg
+from .qc.filters import FilterChoice, choose_filter
+from .qc.reads import ReadStats
+from .qc.span import read_uc as read_uc_placements
 from .sources.local import LocalBundle, RunFiles, discover
 from .storage import formats
 
@@ -164,7 +164,7 @@ def _region_from_span(
                 tmp_dir=tmp_dir,
             )
             placements = read_uc_placements(kept)
-    except (OSError, EngineError) as error:  # a broken intermediate, not a broken study
+    except (OSError, EngineError):  # a broken intermediate, not a broken study
         return None
     return regionid_module.call_from_span(placements, index)
 
@@ -622,9 +622,7 @@ def run_pipeline(
 
     for files, payload in zip(bundle.run_files, payloads, strict=True):
         if payload.get("unreadable"):
-            excluded_runs[files.accession] = (
-                f"the reads could not be read: {payload['unreadable']}"
-            )
+            excluded_runs[files.accession] = f"the reads could not be read: {payload['unreadable']}"
             continue
         report_path = out_dir / QC_DIR / f"{files.accession}.json"
         trimmed_path = out_dir / TRIM_DIR / f"{files.accession}.trimmed.fastq.gz"
@@ -696,6 +694,10 @@ def run_pipeline(
         [verdict for accession, verdict in verdicts.items() if accession not in excluded_runs]
     )
 
+    # The run-level notes are gathered here, so the instrument-fill, region and figure
+    # blocks below can add to them.
+    notes: list[str] = list(evidence_lines(cohort)) if cohort.total_runs > 1 else []
+
     # Instrument leniency (Rue, 2026-09-15). Archives usually declare the instrument once for
     # a study, and a run whose own record is silent, or whose read fingerprint reads a little
     # differently, should not be grouped apart from the rest of its study for that. So: when
@@ -732,10 +734,6 @@ def run_pipeline(
             report["verdict"] = verdicts[accession].model_dump(mode="json")
             report["instrument_fill"] = filled[accession]
             formats.write_json(Path(report_path), report)
-
-    # The run-level notes are collected from here on, so the region and figure blocks below
-    # can add to them.
-    notes: list[str] = list(evidence_lines(cohort)) if cohort.total_runs > 1 else []
 
     # The read-level 16S filter (opt-in; the batch turns it on). A run-level check answers
     # "is this run 16S", not "is this read 16S": a multilocus library passes the run check
@@ -806,7 +804,7 @@ def run_pipeline(
         note = ""
         report_path = per_run.get(accession)
         if report_path and Path(report_path).exists():
-            span = (formats.read_json(Path(report_path)).get("region_span") or {})
+            span = formats.read_json(Path(report_path)).get("region_span") or {}
             note = str(span.get("note") or span.get("reason") or "").strip()
         key = note or "no region evidence recorded"
         region_missing[key] = region_missing.get(key, 0) + 1
@@ -967,7 +965,6 @@ def run_pipeline(
                 "(the table and the counts are unaffected; UniFrac-style analyses need one)"
             )
 
-
     # The reference policy (RF-1): a comparability reference (full length, used for the
     # alignment identity check) is recorded separately from the region/taxonomy reference,
     # each with its hash, so a release states what it can be compared against.
@@ -996,9 +993,7 @@ def run_pipeline(
         # What each run's reads were filtered with before denoising, and why. Recorded per
         # run because it differs per run (qc/filters.py reads each run's quality profile),
         # and a reader cannot otherwise tell a truncated tail from an untruncated one.
-        "filters": {
-            accession: choice.as_dict() for accession, choice in feature_filters.items()
-        },
+        "filters": {accession: choice.as_dict() for accession, choice in feature_filters.items()},
         "region_unknown": region_missing or None,
         "read_filter": read_filter_summary,
         "tree": None
@@ -1022,9 +1017,7 @@ def run_pipeline(
         },
         "method_groups": [key.label for key in cohort.groups],
     }
-    kept_outcomes = [
-        outcome for outcome in outcomes if outcome.run_accession not in excluded_runs
-    ]
+    kept_outcomes = [outcome for outcome in outcomes if outcome.run_accession not in excluded_runs]
     # A study whose every run was excluded as not 16S has nothing to release, so it is not a
     # passing run. A study with no runs at all is unchanged (nothing failed).
     kept_passed = (

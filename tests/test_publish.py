@@ -94,7 +94,9 @@ def test_write_release_layout_and_counts(tmp_path):
     )
     out = tmp_path / "release"
 
-    manifest = write_release(run_dir, out, dataset_id="PRJTEST", title="Test study", publication_min_reads=1)
+    manifest = write_release(
+        run_dir, out, dataset_id="PRJTEST", title="Test study", publication_min_reads=1
+    )
 
     assert manifest["counts"] == {
         "studies": 1,
@@ -201,7 +203,7 @@ def test_manifest_carries_provenance_and_license(tmp_path):
         citation="Someone 2026",
         pipeline_version="9.9.9",
         publication_min_reads=1,
-        )
+    )
     assert manifest["license"]["id"] == "CC0-1.0"
     assert manifest["pipeline_version"] == "9.9.9"
     assert manifest["schema_version"] == "0.1"
@@ -488,7 +490,7 @@ def test_samples_below_the_publication_floor_are_excluded_and_named(tmp_path):
     )
     out = tmp_path / "release"
 
-    manifest = write_release(run_dir, out, dataset_id="PRJTEST", publication_min_reads=8)
+    write_release(run_dir, out, dataset_id="PRJTEST", publication_min_reads=8)
 
     summary = json.loads((out / "summary.json").read_text())
     assert summary["excluded_samples"] == [
@@ -633,7 +635,9 @@ def test_release_ships_biom_v21_ro_crate_and_mixs(tmp_path):
     )
     out = tmp_path / "release"
 
-    manifest = write_release(run_dir, out, dataset_id="PRJTEST", title="Test study", publication_min_reads=1)
+    manifest = write_release(
+        run_dir, out, dataset_id="PRJTEST", title="Test study", publication_min_reads=1
+    )
 
     # BIOM v2.1: gzipped JSON, the shape QIIME 2, phyloseq and mothur read.
     with gzip.open(out / "tables" / "PRJTEST.biom.gz", "rt", encoding="utf-8") as handle:
@@ -727,8 +731,8 @@ def test_the_release_reports_per_sample_diversity(tmp_path):
             "feature_id": ["F1", "F2", "F3"],
             "sequence": ["ACGT", "ACGA", "ACGG"],
             "taxonomy": ["d:Bacteria,p:A", "d:Bacteria,p:A", "d:Bacteria,p:B"],
-            "S1": [10, 10, 10],   # even: three features, equal counts
-            "S2": [30, 0, 0],     # one feature only: evenness 0
+            "S1": [10, 10, 10],  # even: three features, equal counts
+            "S2": [30, 0, 0],  # one feature only: evenness 0
         },
     )
     (run_dir / "manifest.json").write_text(
@@ -809,18 +813,24 @@ def test_the_release_reports_qc_per_method_group(tmp_path):
     (run_dir / "qc").mkdir(parents=True, exist_ok=True)
     formats.write_json(
         run_dir / "qc" / "R1.json",
-        {"identity": {"call": "16S", "method": "alignment"}, "gate": {"passed": True, "checks": []}},
+        {
+            "identity": {"call": "16S", "method": "alignment"},
+            "gate": {"passed": True, "checks": []},
+        },
     )
     formats.write_json(
         run_dir / "qc" / "R2.json",
-        {"identity": {"call": "16S", "method": "alignment"}, "gate": {"passed": False, "checks": []}},
+        {
+            "identity": {"call": "16S", "method": "alignment"},
+            "gate": {"passed": False, "checks": []},
+        },
     )
     formats.write_json(
         run_dir / "metadata" / "PRJTEST.samples.json",
         {"S1": {"sample_accession": "S1"}, "S2": {"sample_accession": "S2"}},
     )
 
-    manifest = write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST", publication_min_reads=1)
+    write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST", publication_min_reads=1)
 
     summary = json.loads((tmp_path / "release" / "summary.json").read_text())
     by_group = summary["qc_by_group"]
@@ -846,8 +856,8 @@ def test_features_more_prevalent_in_the_controls_are_flagged(tmp_path):
             "feature_id": FEATURES,
             "sequence": SEQUENCES,
             "taxonomy": [TAXONOMY[fid] for fid in FEATURES],
-            "R1": [0, 10, 4],   # the sample: F2 and F3 only
-            "R2": [5, 0, 1],    # the control: F1 and F3
+            "R1": [0, 10, 4],  # the sample: F2 and F3 only
+            "R2": [5, 0, 1],  # the control: F1 and F3
         },
     )
     (run_dir / "manifest.json").write_text(
@@ -916,7 +926,9 @@ def test_the_release_states_its_methods_from_its_own_record(tmp_path):
                 "tool_versions": {"ampliconflow": "0.1.0"},
                 "counts": {"R1": 1200},
                 "excluded_runs": {"R9": "not 16S by alignment (0.0% of reads matched)"},
-                "verdicts": {"R1": {"run_accession": "R1", "target_gene": "16S", "subfragment": "V4"}},
+                "verdicts": {
+                    "R1": {"run_accession": "R1", "target_gene": "16S", "subfragment": "V4"}
+                },
                 "processing": {
                     "pipeline_version": "0.1.0",
                     "engine": "dada2",
@@ -957,7 +969,10 @@ def test_the_release_states_its_methods_from_its_own_record(tmp_path):
     (run_dir / "qc").mkdir(parents=True, exist_ok=True)
     formats.write_json(
         run_dir / "qc" / "R1.json",
-        {"identity": {"call": "16S", "method": "alignment"}, "gate": {"passed": True, "checks": []}},
+        {
+            "identity": {"call": "16S", "method": "alignment"},
+            "gate": {"passed": True, "checks": []},
+        },
     )
 
     write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST", publication_min_reads=1)

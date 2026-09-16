@@ -36,9 +36,22 @@ PRIMER_MOTIFS: dict[str, tuple[str, int]] = {
 }
 
 IUPAC_TO_REGEX: dict[str, str] = {
-    "A": "A", "C": "C", "G": "G", "T": "T", "U": "T",
-    "R": "[AG]", "Y": "[CT]", "S": "[GC]", "W": "[AT]", "K": "[GT]", "M": "[AC]",
-    "B": "[CGT]", "D": "[AGT]", "H": "[ACT]", "V": "[ACG]", "N": "[ACGT]",
+    "A": "A",
+    "C": "C",
+    "G": "G",
+    "T": "T",
+    "U": "T",
+    "R": "[AG]",
+    "Y": "[CT]",
+    "S": "[GC]",
+    "W": "[AT]",
+    "K": "[GT]",
+    "M": "[AC]",
+    "B": "[CGT]",
+    "D": "[AGT]",
+    "H": "[ACT]",
+    "V": "[ACG]",
+    "N": "[ACGT]",
 }
 
 INDEX_SUFFIX = ".frames.json.gz"

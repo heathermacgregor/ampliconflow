@@ -126,11 +126,12 @@ def test_one_identity_written_several_ways_still_links():
     from ampliconflow.enrich.supplements import SupplementTable
 
     assert label_keys("R_001_16S")[0] == "r001"
-    assert "r1" in label_keys("R_001")                     # leading zeros dropped
-    assert "s.1.a.3" in label_keys("S1A3")                 # letter/digit runs kept apart
+    assert "r1" in label_keys("R_001")  # leading zeros dropped
+    assert "s.1.a.3" in label_keys("S1A3")  # letter/digit runs kept apart
 
-    table = SupplementTable(label="t", columns=["sample", "value"],
-                            rows=[["R1", "7"], ["S_1_A_3", "9"]])
+    table = SupplementTable(
+        label="t", columns=["sample", "value"], rows=[["R1", "7"], ["S_1_A_3", "9"]]
+    )
     samples = {
         "SAMN1": {"sample_title": "R_001_16S"},
         "SAMN2": {"sample_title": "S1A3"},
@@ -198,7 +199,9 @@ def test_a_row_without_numbers_never_costs_a_scan_per_sample():
         columns=["OTU", "R_001", "R_002"],
         rows=[["P_0510", "12", "0"], ["P_0511", "0", "3"]],
     )
-    samples = {f"SAMN{i}": {"sample_title": f"other_{i}", "lat": 1.0, "lon": 2.0} for i in range(200)}
+    samples = {
+        f"SAMN{i}": {"sample_title": f"other_{i}", "lat": 1.0, "lon": 2.0} for i in range(200)
+    }
 
     result = link_samples([table], samples)
 
@@ -214,7 +217,7 @@ def test_column_headings_come_out_in_one_standard_shape():
     assert canonical_column("sample.name") == "sample_label"
     assert canonical_column("SAMPLE_ID") == "sample_label"
     assert canonical_column("Cough Patients samples") == "cough_patients_samples"
-    assert canonical_column("50") == "column_50"          # a bare number is named, not left as 50
+    assert canonical_column("50") == "column_50"  # a bare number is named, not left as 50
     assert canonical_column("") == "unnamed"
     assert canonical_column("Treatment") == "treatment"
     assert canonical_column("Dry mass") == "biomass"
@@ -223,7 +226,6 @@ def test_column_headings_come_out_in_one_standard_shape():
 
 def test_the_payload_is_keyed_by_the_canonical_names_and_keeps_the_mapping():
     from ampliconflow.enrich.linking import link_artifact
-    from ampliconflow.enrich.supplements import SupplementTable
 
     artifact = {
         "supplement": {

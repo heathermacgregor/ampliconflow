@@ -31,7 +31,6 @@ from pathlib import Path
 import dnaio
 
 from . import primers as primer_qc
-from .span import read_uc
 from .primer_data import primers as snapshot_primers
 
 DEFAULT_SIGNATURE_MAX_READS = 1_000
@@ -300,7 +299,9 @@ def alignment_report(
     # and twenty-four tasks filled it: the error was Errno 28 at a temp write, which says
     # nothing about which filesystem ran out. A caller that knows a bigger filesystem (the one
     # holding the run) passes it here.
-    with (tempfile.TemporaryDirectory(dir=tmp_dir) if tmp_dir else tempfile.TemporaryDirectory()) as folder:
+    with (
+        tempfile.TemporaryDirectory(dir=tmp_dir) if tmp_dir else tempfile.TemporaryDirectory()
+    ) as folder:
         hits_path = Path(folder) / "alignment.uc"
         source = reads
         if max_reads is not None:

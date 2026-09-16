@@ -163,14 +163,18 @@ def find(
         )
     elif source == "all":
         merged = [
-            ENASource(cache=cache, store=RawStore(cfg.path("raw"))).search(spec, limit=limit, whole=scan_all),
+            ENASource(cache=cache, store=RawStore(cfg.path("raw"))).search(
+                spec, limit=limit, whole=scan_all
+            ),
             SRASource(cache=cache, raw=RawStore(cfg.path("raw"))).search(
                 spec, limit=limit, whole=scan_all
             ),
         ]
         result = _merge_selections(merged)
     else:
-        result = ENASource(cache=cache, store=RawStore(cfg.path("raw"))).search(spec, limit=limit, whole=scan_all)
+        result = ENASource(cache=cache, store=RawStore(cfg.path("raw"))).search(
+            spec, limit=limit, whole=scan_all
+        )
     if cfg.as_json:
         click.echo(result.model_dump_json(indent=2))
         return
@@ -1619,7 +1623,10 @@ def enrich_publications(
             if cfg.cache_enabled
             else None
         )
-        samples = ENASource(cache=response_cache, store=RawStore(cfg.path("raw"))).sample_rows(accession) or None
+        samples = (
+            ENASource(cache=response_cache, store=RawStore(cfg.path("raw"))).sample_rows(accession)
+            or None
+        )
     if samples:
         artifact["samples"], artifact["link"] = link_artifact(artifact, samples)
     formats.write_json(cfg.path("publications", f"{accession}.json"), artifact)

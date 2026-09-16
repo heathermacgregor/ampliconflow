@@ -120,9 +120,7 @@ class RawStore:
         with self._lock():
             index = self.index()
             entries = [
-                entry
-                for entry in index.get(record.accession, [])
-                if entry["level"] != record.level
+                entry for entry in index.get(record.accession, []) if entry["level"] != record.level
             ]
             entries.append(record.to_index())
             index[record.accession] = entries

@@ -25,7 +25,7 @@ def _runner(calls: list[list[str]]):
 
 
 def _finder(name: str) -> str | None:
-    return fr"/usr/bin/{name}"
+    return rf"/usr/bin/{name}"
 
 
 def test_the_alignment_and_the_tree_are_written(tmp_path: Path) -> None:
@@ -41,7 +41,9 @@ def test_the_alignment_and_the_tree_are_written(tmp_path: Path) -> None:
     assert Path(result.tree).read_text().startswith("((f1")
     assert result.versions == {"mafft": "7.520", "fasttree": "2.1.11"}
     # the aligner is given the thread budget, as every other stage is
-    assert ["--thread", "2"] == calls[0][calls[0].index("--thread") : calls[0].index("--thread") + 2]
+    assert ["--thread", "2"] == calls[0][
+        calls[0].index("--thread") : calls[0].index("--thread") + 2
+    ]
 
 
 def test_a_second_call_reuses_the_alignment_and_the_tree(tmp_path: Path) -> None:
@@ -62,7 +64,14 @@ def test_missing_tools_are_not_a_failure(tmp_path: Path) -> None:
     features.write_text(">f1\nACGT\n")
 
     assert build_tree(features, tmp_path / "tree", finder=lambda name: None) is None
-    assert build_tree(features, tmp_path / "tree", finder=lambda name: None if name == "fasttree" else "/usr/bin/mafft") is None
+    assert (
+        build_tree(
+            features,
+            tmp_path / "tree",
+            finder=lambda name: None if name == "fasttree" else "/usr/bin/mafft",
+        )
+        is None
+    )
 
 
 def test_a_deep_tree_does_not_exhaust_the_stack():
@@ -71,6 +80,7 @@ def test_a_deep_tree_does_not_exhaust_the_stack():
     The recursive parser raised RecursionError at about a thousand tips, which would fail a
     study's release after its denoise had already run.
     """
+
     def caterpillar(n: int) -> str:
         text = "(t1:0.01,t2:0.01):0.01"
         for i in range(3, n + 1):

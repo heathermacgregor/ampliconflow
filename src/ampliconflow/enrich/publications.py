@@ -24,8 +24,8 @@ the protocol extraction that consumes it is a later increment.
 from __future__ import annotations
 
 import os
-import time
 import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
@@ -38,8 +38,8 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 
 from ..cache import MetadataCache, cache_key
 from ..errors import SourceError
-from . import fulltext
 from ..sources.raw import RawStore
+from . import fulltext
 from .pdf import extract_text
 from .protocols import ArticleFacts, article_facts, methods_from_text
 from .review import Review, identifier_query

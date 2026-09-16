@@ -123,12 +123,20 @@ def test_a_fingerprint_chemistry_does_not_split_a_cohort() -> None:
 def test_a_declared_chemistry_still_splits_a_cohort() -> None:
     """Two libraries prepared differently are two methods, and the archive says so."""
     first = QcVerdict(
-        run_accession="A1", target_gene=TargetGene.RRNA_16S, subfragment="V4",
-        chemistry="MiSeq v3 2x300", chemistry_source="archive_metadata", passed=True,
+        run_accession="A1",
+        target_gene=TargetGene.RRNA_16S,
+        subfragment="V4",
+        chemistry="MiSeq v3 2x300",
+        chemistry_source="archive_metadata",
+        passed=True,
     )
     second = QcVerdict(
-        run_accession="B1", target_gene=TargetGene.RRNA_16S, subfragment="V4",
-        chemistry="MiSeq v2 2x250", chemistry_source="archive_metadata", passed=True,
+        run_accession="B1",
+        target_gene=TargetGene.RRNA_16S,
+        subfragment="V4",
+        chemistry="MiSeq v2 2x250",
+        chemistry_source="archive_metadata",
+        passed=True,
     )
 
     report = cohorts.cohort_report([first, second])

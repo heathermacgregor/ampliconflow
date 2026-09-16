@@ -457,5 +457,5 @@ def test_an_unreadable_file_excludes_its_run_not_the_study(tmp_path):
 
     assert "SRR902" in result.manifest.excluded_runs
     assert "could not be read" in result.manifest.excluded_runs["SRR902"]
-    assert "SRR901" in result.manifest.verdicts          # the study was still processed
+    assert "SRR901" in result.manifest.verdicts  # the study was still processed
     assert result.manifest.exit_status == 0

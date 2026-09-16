@@ -35,7 +35,6 @@ def _curve(stats: ReadStats, *, width: float, height: float, maximum: float) -> 
     """A step outline of the length distribution, as an SVG path."""
     if not stats.length_histogram or maximum <= 0:
         return ""
-    total = sum(count for _, count in stats.length_histogram) or 1
     tallest = max(count for _, count in stats.length_histogram) or 1
     commands = [f"M 0 {height:.1f}"]
     for centre, count in stats.length_histogram:

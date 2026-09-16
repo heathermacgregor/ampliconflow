@@ -83,8 +83,8 @@ def test_a_corrupt_index_does_not_break_every_later_fetch(tmp_path):
     store.put("X1", "study", {"a": 1}, "http://example/1")
     index_path = tmp_path / "index.json"
     good = index_path.read_text()
-    index_path.write_text(good + good)          # what an interleaved pair of writes looks like
+    index_path.write_text(good + good)  # what an interleaved pair of writes looks like
 
-    assert store.index().get("X1")             # the first complete object is still read
+    assert store.index().get("X1")  # the first complete object is still read
     store.put("X2", "study", {"b": 2}, "http://example/2")
     assert store.index()["X2"][0]["level"] == "study"

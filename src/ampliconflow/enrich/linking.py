@@ -143,9 +143,7 @@ def label_keys(value: str) -> tuple[str, ...]:
     if numbers_dropped not in keys:
         keys.append(numbers_dropped)
     parts = [part for part in _NUMERIC.split(compact) if part]
-    structured = ".".join(
-        str(int(part)) if part.isdigit() else part for part in parts
-    )
+    structured = ".".join(str(int(part)) if part.isdigit() else part for part in parts)
     if structured not in keys:
         keys.append(structured)
     return tuple(keys)
@@ -229,7 +227,9 @@ def link_samples(
     return result
 
 
-def samples_as_columns(table: SupplementTable, samples: dict[str, dict[str, Any]]) -> SupplementTable | None:
+def samples_as_columns(
+    table: SupplementTable, samples: dict[str, dict[str, Any]]
+) -> SupplementTable | None:
     """A table whose columns name samples, flipped so each row is one sample's data.
 
     Papers publish feature tables with the samples across the top (``OTU | R_001 | R_002 |
@@ -254,7 +254,10 @@ def samples_as_columns(table: SupplementTable, samples: dict[str, dict[str, Any]
         label=f"{table.label}#columns",
         caption=table.caption,
         columns=[header] + [row[0] for row in table.rows],
-        rows=[[name] + [row[index + 1] for row in table.rows] for index, name in enumerate(table.columns[1:])],
+        rows=[
+            [name] + [row[index + 1] for row in table.rows]
+            for index, name in enumerate(table.columns[1:])
+        ],
         likely_sample_table=True,
     )
     return flipped

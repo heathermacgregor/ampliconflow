@@ -14,8 +14,8 @@ metadata: a field with no source is left null, and `geo_source` says `none`.
 from __future__ import annotations
 
 import gzip
-import math
 import hashlib
+import math
 import re
 import shutil
 import statistics
@@ -1061,7 +1061,10 @@ def write_release(
     if diversity:
         method = "richness (features with a nonzero count), Shannon (natural log), Pielou evenness"
         if any("faith_pd" in entry for entry in diversity.values()):
-            method += ", Faith's phylogenetic diversity (from tree/tree.nwk, as a share of the whole tree)"
+            method += (
+                ", Faith's phylogenetic diversity (from tree/tree.nwk, "
+                "as a share of the whole tree)"
+            )
         summary["diversity"] = {"method": method, "samples": diversity}
 
     # How far each sample's curve has run, so a consumer can see which samples are too shallow
@@ -1159,8 +1162,8 @@ def write_release(
                     "genus": (taxonomy.get(feature_ids[position]) or {}).get("genus"),
                 }
                 for position in sorted(
-                    contaminant_flags, key=lambda position: (-control_prevalence[position],
-                                                              -totals[position])
+                    contaminant_flags,
+                    key=lambda position: (-control_prevalence[position], -totals[position]),
                 )[:20]
             ],
         }
@@ -1234,10 +1237,8 @@ def write_release(
         entry["runs"] += 1
         entry["not_16S"] += 1 if index < len(identities) and identities[index] == "not_16S" else 0
         entry["passed"] += 1 if index < len(passed) and passed[index] else 0
-    for key, entry in by_group.items():
-        entry["qc_pass_rate"] = (
-            round(entry["passed"] / entry["runs"], 4) if entry["runs"] else 0.0
-        )
+    for _key, entry in by_group.items():
+        entry["qc_pass_rate"] = round(entry["passed"] / entry["runs"], 4) if entry["runs"] else 0.0
     if by_group:
         summary["qc_by_group"] = by_group
 
@@ -1369,6 +1370,7 @@ def write_release(
     require_valid_release(out)
     return manifest
 
+
 def _methods_text(manifest, summary: Mapping[str, Any], cohort) -> dict[str, Any]:
     """A methods paragraph written from the run's own record, not from memory.
 
@@ -1392,16 +1394,14 @@ def _methods_text(manifest, summary: Mapping[str, Any], cohort) -> dict[str, Any
 
     filters = processing.get("filters") or {}
     truncations = [
-        int(entry.get("trunc_len") or 0)
-        for entry in filters.values()
-        if isinstance(entry, dict)
+        int(entry.get("trunc_len") or 0) for entry in filters.values() if isinstance(entry, dict)
     ]
     if truncations:
         nonzero = [value for value in truncations if value]
         example = next((entry for entry in filters.values() if isinstance(entry, dict)), {})
         detail = (
-            f"Each run's reads were truncated to the length its own per-base quality profile "
-            f"allowed (truncLen per run, "
+            "Each run's reads were truncated to the length its own per-base quality profile "
+            "allowed (truncLen per run, "
             + (
                 f"{min(nonzero)}-{max(nonzero)} bases where truncation applied, "
                 if nonzero
@@ -1463,4 +1463,3 @@ def _methods_text(manifest, summary: Mapping[str, Any], cohort) -> dict[str, Any
         "text": " ".join(sentences),
         "source": "recorded values only (processing, summary, cohort); no model wrote this",
     }
-

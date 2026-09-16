@@ -70,9 +70,7 @@ def _smoothed(profile: tuple[float, ...], window: int = SMOOTH_WINDOW) -> list[f
     return out
 
 
-def _cap_to_reads(
-    base: int, stats: ReadStats, min_trunc_len: int
-) -> tuple[int, str]:
+def _cap_to_reads(base: int, stats: ReadStats, min_trunc_len: int) -> tuple[int, str]:
     """The truncation a file can actually take, and the reason for the limit.
 
     DADA2's filter runs per file, and a truncation past the end of a read is a hard error
@@ -145,7 +143,9 @@ def choose_filter(
     crossing = next((index for index, value in enumerate(smooth) if value < quality_floor), None)
     if crossing is None:
         base = int(min(len(profile), max(stats.length_median, 1)))
-        basis = f"quality stays at or above Q{quality_floor:g} for the {len(profile)} positions read"
+        basis = (
+            f"quality stays at or above Q{quality_floor:g} for the {len(profile)} positions read"
+        )
         evidence["crossing"] = None
         evidence["quality_at_crossing"] = None
     else:

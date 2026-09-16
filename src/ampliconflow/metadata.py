@@ -303,6 +303,8 @@ def from_payload(
     files = payload.get("files") or []
     metadata.add("library_layout", "paired" if len(files) >= 2 else "single", source=DETECTED)
 
+    from .qc.instrument import chemistry_family
+
     for name, value in map_archive_fields(archive or {}).items():
         if name == "instrument_model":
             family = chemistry_family(str(value or ""))

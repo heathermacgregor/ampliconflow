@@ -20,14 +20,20 @@ UC = (
 
 
 def _read(query, tstart, tend, qstart=0, qend=250, identity=99.0):
-    return AlignedRead(query=query, identity=identity, length=qend - qstart,
-                       query_start=qstart, query_end=qend,
-                       target_start=tstart, target_end=tend)
+    return AlignedRead(
+        query=query,
+        identity=identity,
+        length=qend - qstart,
+        query_start=qstart,
+        query_end=qend,
+        target_start=tstart,
+        target_end=tend,
+    )
 
 
 def test_uc_hits_are_parsed_with_their_coordinates():
     placed = parse_uc(UC)
-    assert [item.query for item in placed] == ["ERR15757065.3"]     # the N record is skipped
+    assert [item.query for item in placed] == ["ERR15757065.3"]  # the N record is skipped
     assert placed[0].target_start == 471 and placed[0].target_end == 722
     assert placed[0].query_start == 0 and placed[0].query_end == 251
     assert placed[0].identity == 100.0 and placed[0].length == 251
@@ -55,7 +61,7 @@ def test_a_ragged_span_is_not_consistent():
     aligned = [_read(f"q{i}", 500 + i * 40, 750 + i * 40) for i in range(20)]
     report = span_report(aligned)
     assert report.consistent is False
-    assert report.start_spread > 100                       # the spread says why
+    assert report.start_spread > 100  # the spread says why
 
 
 def test_no_alignment_says_so_instead_of_inventing_a_span():
@@ -66,7 +72,7 @@ def test_no_alignment_says_so_instead_of_inventing_a_span():
 
 def test_the_reads_are_examined_too_not_just_the_hits():
     report = span_report([_read("q1", 515, 765)], reads=100)
-    assert report.reads == 100 and report.aligned == 1     # the misses are kept in the count
+    assert report.reads == 100 and report.aligned == 1  # the misses are kept in the count
 
 
 def test_trimming_is_judged_by_where_reads_begin_inside_themselves():
@@ -74,7 +80,7 @@ def test_trimming_is_judged_by_where_reads_begin_inside_themselves():
     assert ragged.consistent is False
     trimmed = trim_consistency([_read(f"q{i}", 519, 765, qstart=0, qend=246) for i in range(20)])
     assert trimmed.consistent is True
-    assert trimmed.median_start == 0                        # every read now begins at its own 0
+    assert trimmed.median_start == 0  # every read now begins at its own 0
 
 
 def test_compare_trims_says_whether_the_trim_helped():
@@ -92,4 +98,4 @@ def test_the_target_label_and_query_length_are_kept_for_anchoring():
     placed = parse_uc(UC)
     assert placed[0].target == "340077"
     assert placed[0].query_length == 251
-    assert placed[0].length == 251                      # a full-length hit
+    assert placed[0].length == 251  # a full-length hit

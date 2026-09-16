@@ -142,7 +142,4 @@ def _histogram(ordered: list[int]) -> tuple[tuple[float, int], ...]:
     for length in ordered:
         bin_index = min(int((length - low) / width), HISTOGRAM_BINS - 1)
         counts[bin_index] = counts.get(bin_index, 0) + 1
-    return tuple(
-        (round(low + (index + 0.5) * width, 1), counts[index])
-        for index in sorted(counts)
-    )
+    return tuple((round(low + (index + 0.5) * width, 1), counts[index]) for index in sorted(counts))

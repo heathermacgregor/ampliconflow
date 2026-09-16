@@ -752,9 +752,7 @@ def test_the_keyless_backend_is_used_when_there_is_no_key(monkeypatch):
 
     asked: list[str] = []
     monkeypatch.setattr(pub, "WEB_PACE", 0)
-    monkeypatch.setattr(
-        pub.fulltext, "duckduckgo", lambda query, **kw: asked.append(query) or []
-    )
+    monkeypatch.setattr(pub.fulltext, "duckduckgo", lambda query, **kw: asked.append(query) or [])
 
     finder = PublicationFinder()
     assert finder.web_search("PRJTEST", accession="PRJTEST") == []
@@ -853,7 +851,12 @@ def test_a_search_that_could_not_run_is_a_failure_not_an_empty_answer(monkeypatc
 
 def test_a_blocked_page_is_read_from_an_open_copy_of_the_same_paper(monkeypatch):
     """A 403 is a bot wall as often as a paywall: an open Data in Brief article did it."""
-    rows = [{"url": "https://www.sciencedirect.com/science/article/pii/S2352340923008892", "title": "A dataset"}]
+    rows = [
+        {
+            "url": "https://www.sciencedirect.com/science/article/pii/S2352340923008892",
+            "title": "A dataset",
+        }
+    ]
     pages = {
         "https://www.sciencedirect.com/science/article/pii/S2352340923008892": {
             "kind": "unread",
@@ -878,7 +881,9 @@ def test_a_blocked_page_is_read_from_an_open_copy_of_the_same_paper(monkeypatch)
         finder,
         "crossref_identifier",
         lambda value, *, accession: pub.Publication(
-            source="crossref", id="10.1016/j.dib.2023.109", doi="10.1016/j.dib.2023.109",
+            source="crossref",
+            id="10.1016/j.dib.2023.109",
+            doi="10.1016/j.dib.2023.109",
             title="A dataset",
         ),
     )
@@ -887,4 +892,7 @@ def test_a_blocked_page_is_read_from_an_open_copy_of_the_same_paper(monkeypatch)
 
     assert len(found) == 1 and found[0].match == "accession"
     assert found[0].full_text_source == "web:pdf"
-    assert found[0].evidence["via"] == "https://www.sciencedirect.com/science/article/pii/S2352340923008892"
+    assert (
+        found[0].evidence["via"]
+        == "https://www.sciencedirect.com/science/article/pii/S2352340923008892"
+    )

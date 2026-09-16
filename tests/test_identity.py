@@ -171,14 +171,16 @@ def test_alignment_is_capped_to_a_sample(tmp_path: Path) -> None:
 
     def runner(argv: list[str]) -> tuple[int, str, str]:
         aligned = Path(argv[argv.index("--usearch_global") + 1])
-        seen["records"] = sum(1 for line in aligned.read_text().splitlines() if line.startswith("@"))
+        seen["records"] = sum(
+            1 for line in aligned.read_text().splitlines() if line.startswith("@")
+        )
         Path(argv[argv.index("--uc") + 1]).write_text("N\t1\t*\t*\t*\t*\t*\t*\t*\n")
         return 0, "", ""
 
     report = identity.alignment_report(reads, udb=udb, max_reads=10, runner=runner)
 
     assert seen["records"] == 10
-    assert report.reads_examined == 1                 # the fake runner returned one record
+    assert report.reads_examined == 1  # the fake runner returned one record
 
 
 def test_alignment_keeps_the_uc_when_asked(tmp_path: Path) -> None:
@@ -229,8 +231,7 @@ def test_the_read_level_filter_keeps_only_reads_that_align(tmp_path):
         uc = Path(argv[argv.index("--uc") + 1])
         # r1 aligns, r3 aligns worse than the cutoff, r2 does not align at all
         uc.write_text(
-            "H\t1\t10\t99.0\t+\t0\t0\t10M\tr1\tref\n"
-            "H\t2\t10\t70.0\t+\t0\t0\t10M\tr3\tref\n"
+            "H\t1\t10\t99.0\t+\t0\t0\t10M\tr1\tref\nH\t2\t10\t70.0\t+\t0\t0\t10M\tr3\tref\n"
         )
         return 0, "", ""
 
@@ -328,9 +329,7 @@ def test_the_alignment_writes_its_scratch_where_it_is_told(tmp_path):
         Path(uc).write_text("H\t1\t10\t99.0\t+\t0\t0\t10M\tr1\tref\n")
         return 0, "", ""
 
-    report = identity.alignment_report(
-        reads, udb=udb, max_reads=5, runner=runner, tmp_dir=scratch
-    )
+    report = identity.alignment_report(reads, udb=udb, max_reads=5, runner=runner, tmp_dir=scratch)
 
     assert report.hits >= 1
     assert seen and str(scratch) in seen[0]

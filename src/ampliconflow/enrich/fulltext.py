@@ -239,7 +239,9 @@ class SearchUnavailable(RuntimeError):
     """The search could not run (blocked, offline, markup changed). Not "no results"."""
 
 
-def duckduckgo(query: str, *, limit: int = 5, timeout: float = DEFAULT_TIMEOUT) -> list[dict[str, str]]:
+def duckduckgo(
+    query: str, *, limit: int = 5, timeout: float = DEFAULT_TIMEOUT
+) -> list[dict[str, str]]:
     """Result URLs and titles for a query, from DuckDuckGo's keyless HTML endpoint.
 
     A search that could not run raises `SearchUnavailable`; an empty list means the search

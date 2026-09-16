@@ -12,9 +12,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .identity import IdentityCall
-from .subfragment import expected_amplicon
 from .primers import PrimerReport
 from .reads import ReadStats
+from .subfragment import expected_amplicon
 
 PASS = "pass"
 WARN = "warn"

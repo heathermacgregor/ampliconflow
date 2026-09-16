@@ -122,7 +122,7 @@ class _Node:
 
     name: str
     length: float
-    children: tuple["_Node", ...] = ()
+    children: tuple[_Node, ...] = ()
 
 
 def _read_label(body: str, position: int) -> tuple[str, int]:

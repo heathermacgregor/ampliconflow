@@ -171,18 +171,6 @@ def test_the_engine_validates_its_inputs_and_names_the_file():
     assert "filtered_counts.tsv" in SCRIPT
 
 
-def test_the_engine_validates_its_inputs_and_names_the_file():
-    """dada2 words a per-file failure inside its own function, so the checks come first."""
-    from ampliconflow.engines.dada2 import SCRIPT
-
-    assert "input file missing:" in SCRIPT
-    assert "input file is empty:" in SCRIPT
-    assert "input is not FASTQ" in SCRIPT
-    assert "no reads passed the filter for:" in SCRIPT
-    assert "too few to learn errors" in SCRIPT
-    assert "filtered_counts.tsv" in SCRIPT
-
-
 def test_the_engine_pins_the_sample_names_it_reports():
     """The table's column names become the release's run keys; R must not invent them."""
     from ampliconflow.engines.dada2 import SCRIPT

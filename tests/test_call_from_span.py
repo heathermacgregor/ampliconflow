@@ -17,9 +17,15 @@ INDEX = {
 
 def _read(target, tstart, tend, query_length=301, identity=99.0):
     return AlignedRead(
-        query=f"q{tstart}", identity=identity, length=tend - tstart,
-        query_start=0, query_end=tend - tstart, target_start=tstart, target_end=tend,
-        target=target, query_length=query_length,
+        query=f"q{tstart}",
+        identity=identity,
+        length=tend - tstart,
+        query_start=0,
+        query_end=tend - tstart,
+        target_start=tstart,
+        target_end=tend,
+        target=target,
+        query_length=query_length,
     )
 
 
@@ -41,7 +47,7 @@ def test_a_v3_v4_library_is_called_from_the_anchored_span():
 
 def test_the_reference_frame_does_not_change_the_answer():
     one = call_from_span(_v3v4(), INDEX)
-    other = call_from_span(_v3v4(), {"refA": INDEX["refA"]})   # refB placements now unanchored
+    other = call_from_span(_v3v4(), {"refA": INDEX["refA"]})  # refB placements now unanchored
     assert one.region == other.region == "V3-V4"
 
 
@@ -57,8 +63,17 @@ def test_short_local_matches_are_never_counted_as_placements():
     # the measured failure: 489 hits of about 25 bp at 100% identity, all at one reference's
     # 3' end. On their own they must be refused, not pooled into a span.
     tail = [
-        AlignedRead(query=f"t{i}", identity=100.0, length=25, query_start=0, query_end=25,
-                    target_start=1354, target_end=1379, target="refA", query_length=301)
+        AlignedRead(
+            query=f"t{i}",
+            identity=100.0,
+            length=25,
+            query_start=0,
+            query_end=25,
+            target_start=1354,
+            target_end=1379,
+            target="refA",
+            query_length=301,
+        )
         for i in range(489)
     ]
     call = call_from_span(tail, INDEX)
@@ -71,14 +86,23 @@ def test_the_short_matches_cannot_move_a_good_span():
     with_tail = call_from_span(
         _v3v4(30)
         + [
-            AlignedRead(query=f"t{i}", identity=100.0, length=25, query_start=0, query_end=25,
-                        target_start=1354, target_end=1379, target="refA", query_length=301)
+            AlignedRead(
+                query=f"t{i}",
+                identity=100.0,
+                length=25,
+                query_start=0,
+                query_end=25,
+                target_start=1354,
+                target_end=1379,
+                target="refA",
+                query_length=301,
+            )
             for i in range(489)
         ],
         INDEX,
     )
     assert call.region == with_tail.region == "V3-V4"
-    assert call.note == with_tail.note                       # the tail changed nothing
+    assert call.note == with_tail.note  # the tail changed nothing
 
 
 def test_a_hit_whose_reference_carries_no_motif_is_not_anchored():
@@ -103,7 +127,9 @@ def test_the_pipeline_reads_the_region_off_the_anchored_span(monkeypatch, tmp_pa
     from ampliconflow.qc import identity as identity_module
 
     # a reference that carries 341F at offset 300, its own frame
-    (tmp_path / "ref.fasta").write_text(">r1\n" + "A" * 300 + "CCTACGGGAGGCAGCAG" + "T" * 500 + "\n")
+    (tmp_path / "ref.fasta").write_text(
+        ">r1\n" + "A" * 300 + "CCTACGGGAGGCAGCAG" + "T" * 500 + "\n"
+    )
     udb = tmp_path / "ref.udb"
     udb.write_text("placeholder")
     reads = tmp_path / "merged.fastq"

@@ -104,8 +104,8 @@ def test_a_pair_must_match_the_fragment_that_was_sequenced():
     blind, _ = identify_subfragment_scored(names)
     guarded, confidence = identify_subfragment_scored(names, observed_length=465)
 
-    assert blind == "V3"              # the spurious narrow pair wins the tie
-    assert guarded == "V3-V4"         # ruled out by the fragment that was sequenced
+    assert blind == "V3"  # the spurious narrow pair wins the tie
+    assert guarded == "V3-V4"  # ruled out by the fragment that was sequenced
     assert confidence >= 0.9
 
 

@@ -35,10 +35,23 @@ def test_the_figure_is_svg_with_both_curves_and_the_length():
 
 
 def test_a_run_with_no_histogram_still_writes_a_figure():
-    empty = _stats(0.0, ()) if False else ReadStats(
-        path="reads.fastq.gz", reads_examined=0, length_min=0, length_p10=0.0,
-        length_median=0.0, length_mean=0.0, length_p90=0.0, length_max=0,
-        gc_rate=0.0, n_rate=0.0, mean_quality=None, q30_rate=None,
+    empty = (
+        _stats(0.0, ())
+        if False
+        else ReadStats(
+            path="reads.fastq.gz",
+            reads_examined=0,
+            length_min=0,
+            length_p10=0.0,
+            length_median=0.0,
+            length_mean=0.0,
+            length_p90=0.0,
+            length_max=0,
+            gc_rate=0.0,
+            n_rate=0.0,
+            mean_quality=None,
+            q30_rate=None,
+        )
     )
 
     svg = trimming_svg(empty, empty, title="EMPTY")

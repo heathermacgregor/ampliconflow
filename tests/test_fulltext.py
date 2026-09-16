@@ -14,27 +14,35 @@ def test_html_becomes_prose_without_tags_scripts_or_entities():
 
     assert "Data availability" in text
     assert "PRJEB104219" in text and "&" in text
-    assert "PRJEB99999999" not in text          # a script is not the paper saying it
+    assert "PRJEB99999999" not in text  # a script is not the paper saying it
     assert "https://example.org/paper.pdf" in links
 
 
 def test_a_pdf_is_recognised_by_its_bytes_not_its_header(monkeypatch):
     """Publishers serve PDFs as octet-stream, and a scanner serves html as a PDF."""
-    monkeypatch.setattr(fulltext, "_get", lambda url, **kw: (b"%PDF-1.7 fake", 200, url, "text/html"))
+    monkeypatch.setattr(
+        fulltext, "_get", lambda url, **kw: (b"%PDF-1.7 fake", 200, url, "text/html")
+    )
     monkeypatch.setitem(
         __import__("sys").modules,
         "ampliconflow.enrich.pdf",
-        type("m", (), {"extract_text": staticmethod(lambda data: ("PRJEB104219 in the text", "pdftotext"))}),
+        type(
+            "m",
+            (),
+            {"extract_text": staticmethod(lambda data: ("PRJEB104219 in the text", "pdftotext"))},
+        ),
     )
 
     result = fulltext.fetch_text("https://example.org/paper")
 
     assert result.kind == "pdf" and result.readable
-    assert result.evidence == {}                # evidence is computed by the caller
+    assert result.evidence == {}  # evidence is computed by the caller
 
 
 def test_a_pdf_with_no_text_layer_is_unread_not_empty(monkeypatch):
-    monkeypatch.setattr(fulltext, "_get", lambda url, **kw: (b"%PDF-1.7 scanned", 200, url, "application/pdf"))
+    monkeypatch.setattr(
+        fulltext, "_get", lambda url, **kw: (b"%PDF-1.7 scanned", 200, url, "application/pdf")
+    )
     monkeypatch.setitem(
         __import__("sys").modules,
         "ampliconflow.enrich.pdf",
@@ -61,7 +69,10 @@ def test_a_bot_wall_is_reported_as_unread_with_its_status(monkeypatch):
 
 
 def test_a_short_page_follows_one_pdf_link(monkeypatch):
-    landing = b'<html><body>Cookie wall<script>x</script><a href="/article.pdf">Download PDF</a></body></html>'
+    landing = (
+        b"<html><body>Cookie wall<script>x</script>"
+        b'<a href="/article.pdf">Download PDF</a></body></html>'
+    )
     calls: list[str] = []
 
     def get(url, **kw):
@@ -74,7 +85,15 @@ def test_a_short_page_follows_one_pdf_link(monkeypatch):
     monkeypatch.setitem(
         __import__("sys").modules,
         "ampliconflow.enrich.pdf",
-        type("m", (), {"extract_text": staticmethod(lambda data: ("PRJEB104219 data availability", "pdftotext"))}),
+        type(
+            "m",
+            (),
+            {
+                "extract_text": staticmethod(
+                    lambda data: ("PRJEB104219 data availability", "pdftotext")
+                )
+            },
+        ),
     )
 
     result = fulltext.fetch_text("https://example.org/article")
@@ -98,5 +117,3 @@ def test_an_absent_accession_is_not_evidence():
     found = fulltext.evidence_in("Nothing to see here", accession="PRJEB104219")
 
     assert found["accession"] is False and found["snippet"] is None
-
-

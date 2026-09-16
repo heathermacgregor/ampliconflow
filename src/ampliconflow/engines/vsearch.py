@@ -13,7 +13,6 @@ from os import PathLike
 from ..errors import EngineError
 from . import Runner, subprocess_runner
 
-
 # The SINTAX bootstrap seed. Fixed, because the value is reported in the release and has to be
 # reproducible; vsearch's 0 means "use random data source".
 DEFAULT_SINTAX_SEED = 42

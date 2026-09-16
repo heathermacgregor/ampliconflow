@@ -15,8 +15,8 @@ from __future__ import annotations
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
 from pathlib import Path
+from typing import Any
 
 import dnaio
 
@@ -395,9 +395,7 @@ def run_feature_stages(
         if force or not uc_path.exists():
             backend.map_reads(fastas[accession], features_path, uc_path, identity=identity)
         per_sample[accession] = table.parse_uc(uc_path)
-    feature_table = table.build_table(
-        features, per_sample, taxonomy, taxonomy_confidence
-    )
+    feature_table = table.build_table(features, per_sample, taxonomy, taxonomy_confidence)
     if force or not counts_path.exists():
         table_dir.mkdir(parents=True, exist_ok=True)
         if table_format == "parquet":
@@ -533,9 +531,7 @@ def _run_dada2(
     run.chimera_method = "removeBimeraDenovo"
     per_sample, unmapped = _restore_sample_names(table.read_dada2_seqtab(seqtab_path), samples)
     run.sample_names_unmapped = unmapped
-    feature_table = table.build_table(
-        features, per_sample, taxonomy, taxonomy_confidence
-    )
+    feature_table = table.build_table(features, per_sample, taxonomy, taxonomy_confidence)
     if force or not counts_path.exists():
         table_dir.mkdir(parents=True, exist_ok=True)
         if table_format == "parquet":

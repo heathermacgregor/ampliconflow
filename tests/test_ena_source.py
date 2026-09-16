@@ -280,7 +280,9 @@ def test_a_raw_store_payload_is_not_always_text(tmp_path):
     from ampliconflow.sources.raw import RawStore
 
     store = RawStore(tmp_path / "raw")
-    store.put("PRJTEST", "supplement_PMC1", b"PK\x03\x04\xb2\x00binary", "https://example.org/s.zip")
+    store.put(
+        "PRJTEST", "supplement_PMC1", b"PK\x03\x04\xb2\x00binary", "https://example.org/s.zip"
+    )
     store.put("PRJTEST", "europepmc", {"resultList": {"result": []}}, "https://example.org/api")
 
     binary = store.get("PRJTEST", "supplement_PMC1")
@@ -298,9 +300,13 @@ def test_a_cached_binary_supplement_does_not_stop_the_enrichment(tmp_path):
     from ampliconflow.sources.raw import RawStore
 
     store = RawStore(tmp_path / "raw")
-    store.put("PRJTEST", "supplement_PMC1", b"PK\x03\x04\xb2\x00binary", "https://example.org/s.zip")
+    store.put(
+        "PRJTEST", "supplement_PMC1", b"PK\x03\x04\xb2\x00binary", "https://example.org/s.zip"
+    )
     finder = pubs.PublicationFinder(client=httpx.Client(), raw=store)
 
-    data = finder._get_bytes("https://example.org/s.zip", accession="PRJTEST", level="supplement_PMC1")
+    data = finder._get_bytes(
+        "https://example.org/s.zip", accession="PRJTEST", level="supplement_PMC1"
+    )
 
     assert data == b"PK\x03\x04\xb2\x00binary"
