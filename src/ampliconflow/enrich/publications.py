@@ -92,6 +92,7 @@ class Publication(BaseModel):
     abstract: str | None = None
     methods: str | None = None  # the methods text, when a full text was read
     full_text_source: str | None = None  # jats, or pdf:pdftotext / pdf:pypdf
+    supplement_error: str | None = None  # why a supplement could not be read, when it could not
     evidence: dict[str, Any] = Field(default_factory=dict)  # what the page said, and where
     article: ArticleFacts | None = None  # captions, tables, links, supplement pointers
     supplement: SupplementFacts | None = None  # what the supplementary files held
@@ -880,9 +881,17 @@ class PublicationFinder:
         from pathlib import Path
 
         if self.raw is not None:
-            record = self.raw.get(accession, level)
-            if record is not None and record.path and Path(record.path).exists():
-                return Path(record.path).read_bytes()
+            path: Path | None = None
+            try:
+                record = self.raw.get(accession, level)
+                if record is not None and record.path:
+                    path = Path(record.path)
+            except Exception:  # noqa: BLE001 - a cache entry we cannot parse is not fatal
+                # Fall back to the file the index points at. A cached payload we cannot read
+                # must not stop the enrichment; the bytes are still on disk.
+                path = None
+            if path is not None and path.exists():
+                return path.read_bytes()
         try:
             response = self.client.get(url)
             response.raise_for_status()
@@ -908,8 +917,15 @@ class PublicationFinder:
                 accession=accession,
                 level=f"supplement_{publication.pmcid}",
             )
-            if data:
+            if not data:
+                continue
+            try:
                 publication.supplement = read_supplement(data, label=publication.pmcid)
+            except Exception as error:  # noqa: BLE001 - one unreadable supplement is not the study
+                # The docstring promises a supplement we cannot read leaves `supplement = None`.
+                # It said that before this guard existed, and a zip we could not parse took the
+                # whole step down instead.
+                publication.supplement_error = f"{type(error).__name__}: {error}"
 
     def read_full_text(self, publications: list[Publication], *, accession: str) -> None:
         """Read each open-access paper: methods into `methods`, the rest into `article`.

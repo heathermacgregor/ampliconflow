@@ -268,3 +268,39 @@ def test_the_raw_store_defaults_to_the_state_root(monkeypatch, tmp_path):
     monkeypatch.setenv("AMPLICONFLOW_ROOT", str(tmp_path / "state"))
     assert default_root() == tmp_path / "state" / "raw"
     assert ENASource()._raw_store().root == tmp_path / "state" / "raw"
+
+
+def test_a_raw_store_payload_is_not_always_text(tmp_path):
+    """A bytes payload (a supplement archive) must come back as bytes, not as JSON.
+
+    Measured on Lawrencium: reading a cached supplementary zip back raised
+    UnicodeDecodeError('utf-8' ... 0xb2 in position 11) inside RawStore.get, and the whole
+    enrichment step failed with the reason only in stderr.
+    """
+    from ampliconflow.sources.raw import RawStore
+
+    store = RawStore(tmp_path / "raw")
+    store.put("PRJTEST", "supplement_PMC1", b"PK\x03\x04\xb2\x00binary", "https://example.org/s.zip")
+    store.put("PRJTEST", "europepmc", {"resultList": {"result": []}}, "https://example.org/api")
+
+    binary = store.get("PRJTEST", "supplement_PMC1")
+    document = store.get("PRJTEST", "europepmc")
+
+    assert binary is not None and binary.payload == b"PK\x03\x04\xb2\x00binary"
+    assert document is not None and document.payload == {"resultList": {"result": []}}
+
+
+def test_a_cached_binary_supplement_does_not_stop_the_enrichment(tmp_path):
+    """The bytes are on disk, so a cache entry we cannot parse must not be fatal."""
+    import httpx
+
+    from ampliconflow.enrich import publications as pubs
+    from ampliconflow.sources.raw import RawStore
+
+    store = RawStore(tmp_path / "raw")
+    store.put("PRJTEST", "supplement_PMC1", b"PK\x03\x04\xb2\x00binary", "https://example.org/s.zip")
+    finder = pubs.PublicationFinder(client=httpx.Client(), raw=store)
+
+    data = finder._get_bytes("https://example.org/s.zip", accession="PRJTEST", level="supplement_PMC1")
+
+    assert data == b"PK\x03\x04\xb2\x00binary"

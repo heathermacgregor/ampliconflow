@@ -164,9 +164,16 @@ class RawStore:
             if entry["level"] != level:
                 continue
             path = Path(entry["path"])
-            payload: Any = (
-                path.read_text() if path.suffix == ".xml" else json.loads(path.read_text())
-            )
+            # A payload is not always text: `put` stores bytes with a `.zip` suffix (a
+            # supplementary archive, for example), and reading one of those back as JSON raised
+            # UnicodeDecodeError and took the whole enrichment step down with it (measured on
+            # PRJEB102573: "enrich failed (continuing)" with no reason in the log).
+            if path.suffix == ".json":
+                payload: Any = json.loads(path.read_text())
+            elif path.suffix in (".xml", ".txt"):
+                payload = path.read_text()
+            else:
+                payload = path.read_bytes()
             return RawRecord(
                 accession=entry["accession"],
                 level=entry["level"],
