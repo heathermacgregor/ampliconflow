@@ -34,7 +34,11 @@ STALE_KEEP="${STALE_KEEP:-1}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 # The artifacts a study's run directory keeps from a previous code version. The reads are not
 # in this list on purpose: they are the download, and the download does not change.
-DERIVED=(qc trim merged groups table manifest.json footprint.json counts.parquet)
+# The real directory names, from pipeline.py: qc, trimmed, merged. `trim` was a typo, and it
+# meant a reset quarantined the QC reports, the merges and the manifest while leaving the
+# trimmed reads behind, so a study looked half-processed and its trimmed reads (which follow
+# from the primer and region calls that changed) were kept.
+DERIVED=(qc trimmed merged groups table manifest.json footprint.json counts.parquet)
 
 DO=0
 JOBS_ONLY=0
