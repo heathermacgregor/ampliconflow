@@ -439,3 +439,23 @@ def test_a_study_where_every_run_is_not_16s_is_not_a_pass(tmp_path: Path) -> Non
     assert list(result.manifest.excluded_runs) == ["SRR111"]
     assert result.passed is False
     assert result.manifest.exit_status == 1
+
+
+def test_an_unreadable_file_excludes_its_run_not_the_study(tmp_path):
+    """A public FASTQ is not always well formed, and one bad file must not kill a study.
+
+    Measured: vsearch refused a file with "Invalid line 196844 in FASTQ file: Sequence and
+    quality lines must be equally long" during the calibration, and that exception used to
+    travel out of the worker pool and end the whole task.
+    """
+    root = tmp_path / "PRJNA999999"
+    root.mkdir()
+    shutil.copy(MOCK, root / "SRR901.fastq.gz")
+    (root / "SRR902.fastq.gz").write_bytes(b"this is not a gzip file at all")
+
+    result = pipeline.run_pipeline(root, tmp_path / "out", max_reads=200)
+
+    assert "SRR902" in result.manifest.excluded_runs
+    assert "could not be read" in result.manifest.excluded_runs["SRR902"]
+    assert "SRR901" in result.manifest.verdicts          # the study was still processed
+    assert result.manifest.exit_status == 0

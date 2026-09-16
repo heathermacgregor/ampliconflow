@@ -377,6 +377,24 @@ class _RunJob:
 
 
 def _process_run(job: _RunJob) -> dict[str, Any]:
+    """QC, trim, merge and the report for one run, with an unreadable file recorded.
+
+    A public FASTQ is not always well formed. Measured on the calibration run: vsearch refused
+    a file with "Invalid line 196844 in FASTQ file: Sequence and quality lines must be equally
+    long", and before this wrapper that exception travelled out of the worker pool and killed
+    the whole task, study and all. One bad file is one excluded run, named, and the rest of the
+    study is processed.
+    """
+    try:
+        return _process_run_inner(job)
+    except Exception as error:  # noqa: BLE001 - the file, not the study, is what failed
+        return {
+            "run_accession": job.files.accession,
+            "unreadable": f"{type(error).__name__}: {error}",
+        }
+
+
+def _process_run_inner(job: _RunJob) -> dict[str, Any]:
     """QC, trim, merge and the report for one run. Pure: only touched files change."""
     files = job.files
     out_dir = job.out_dir
@@ -603,6 +621,11 @@ def run_pipeline(
     payloads = _run_jobs(job_list, max(1, jobs))
 
     for files, payload in zip(bundle.run_files, payloads, strict=True):
+        if payload.get("unreadable"):
+            excluded_runs[files.accession] = (
+                f"the reads could not be read: {payload['unreadable']}"
+            )
+            continue
         report_path = out_dir / QC_DIR / f"{files.accession}.json"
         trimmed_path = out_dir / TRIM_DIR / f"{files.accession}.trimmed.fastq.gz"
         merged_path = out_dir / MERGED_DIR / f"{files.accession}.merged.fastq.gz"
