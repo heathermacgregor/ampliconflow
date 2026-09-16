@@ -394,3 +394,48 @@ def test_run_records_the_feature_read_source(tmp_path: Path) -> None:
         engine_finder=lambda name: "/usr/bin/" + name,
     )
     assert result.manifest.feature_table.read_source == "trimmed"
+
+
+def build_mixed_locus_input(tmp_path: Path) -> Path:
+    """One 16S run and one ITS run (the CALeDNA fixture is called not_16S), same study."""
+    root = tmp_path / "PRJNA999999"
+    root.mkdir()
+    shutil.copy(MOCK, root / "SRR901.fastq.gz")
+    shutil.copy(CALEDNA, root / "SRR902.fastq.gz")
+    return root
+
+
+def test_a_not_16s_run_is_tossed_and_the_study_still_releases(tmp_path: Path) -> None:
+    """An ITS library beside a 16S library: tossed, not denoised against 16S, not released."""
+    source = build_mixed_locus_input(tmp_path)
+    out = tmp_path / "out"
+    calls: list[list[str]] = []
+    result = pipeline.run_pipeline(
+        source,
+        out,
+        max_reads=200,
+        engine="vsearch",
+        taxonomy_ref=tmp_path / "ref.udb",
+        engine_runner=_fake_vsearch(calls),
+        engine_finder=lambda name: "/usr/bin/" + name,
+    )
+
+    assert list(result.manifest.excluded_runs) == ["SRR902"]
+    assert result.manifest.excluded_runs["SRR902"].startswith("not 16S")
+    # the study is judged on what is left, and it passes
+    assert result.passed is True
+    assert result.manifest.exit_status == 0
+    # only the 16S run reached the feature stages
+    assert result.manifest.feature_table is not None
+    assert (result.manifest.feature_table.features, result.manifest.feature_table.samples) == (1, 1)
+    assert any("excluded as not 16S" in note for note in result.manifest.notes)
+
+
+def test_a_study_where_every_run_is_not_16s_is_not_a_pass(tmp_path: Path) -> None:
+    """Nothing left to release is not the same as a study that passed."""
+    source = build_input(tmp_path, CALEDNA)
+    result = pipeline.run_pipeline(source, tmp_path / "out", max_reads=200)
+
+    assert list(result.manifest.excluded_runs) == ["SRR111"]
+    assert result.passed is False
+    assert result.manifest.exit_status == 1

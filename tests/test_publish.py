@@ -650,3 +650,38 @@ def test_release_ships_biom_v21_ro_crate_and_mixs(tmp_path):
     listed = {entry["path"] for entry in manifest["files"]}
     assert "tables/PRJTEST.biom.gz" in listed
     assert "ro-crate-metadata.json" in listed
+
+
+def test_the_release_says_which_runs_were_excluded_as_not_16s(tmp_path):
+    """A study ships fewer runs than the archive holds; the summary says which and why."""
+    run_dir = tmp_path / "run"
+    (run_dir / "metadata").mkdir(parents=True)
+    formats.write_table(
+        run_dir / "table" / "counts.parquet",
+        {"feature_id": ["F1"], "sequence": ["ACGT"], "taxonomy": ["d:Bacteria,p:A"], "R1": [10]},
+    )
+    (run_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "study_accession": "PRJTEST",
+                "created_at": "2026-09-12T00:00:00+00:00",
+                "tool_versions": {"ampliconflow": "0.1.0"},
+                "counts": {"R1": 10, "R2": 7},
+                "excluded_runs": {"R2": "not 16S by primer (0.0% of reads matched)"},
+                "verdicts": {"R1": {"run_accession": "R1", "target_gene": "16S"}},
+            }
+        )
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.runs.json",
+        {"R1": {"run_accession": "R1", "sample_accession": "S1", "library_layout": "PAIRED"}},
+    )
+    formats.write_json(
+        run_dir / "metadata" / "PRJTEST.samples.json",
+        {"S1": {"sample_accession": "S1"}},
+    )
+
+    write_release(run_dir, tmp_path / "release", dataset_id="PRJTEST")
+
+    summary = json.loads((tmp_path / "release" / "summary.json").read_text())
+    assert summary["excluded_runs"] == {"R2": "not 16S by primer (0.0% of reads matched)"}

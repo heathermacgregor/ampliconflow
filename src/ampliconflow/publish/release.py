@@ -907,6 +907,10 @@ def write_release(
         for sample, total in zip(kept_samples, sample_totals, strict=True)
         if total < publication_min_reads
     ]
+    # Runs the identity check called not 16S, dropped before the feature stages, so a reader
+    # can see why a study ships fewer runs than the archive holds.
+    if run_manifest.excluded_runs:
+        summary["excluded_runs"] = dict(run_manifest.excluded_runs)
 
     if run_manifest.producer:
         summary["producer"] = run_manifest.producer

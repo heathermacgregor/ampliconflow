@@ -119,6 +119,9 @@ class RunManifest(BaseModel):
     thresholds: dict[str, float] = Field(default_factory=dict)
     cohorts: list[str] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    # Runs the identity check called not_16S, dropped before the feature stages (accession ->
+    # reason). Their QC reports stay on disk as the evidence; their data is not released.
+    excluded_runs: dict[str, str] = Field(default_factory=dict)
     feature_table: FeatureTable | None = None
     # When a study mixes methods, one feature table per method group (label -> the counts
     # path), because runs in different groups must not share ASVs. Empty when not mixed.

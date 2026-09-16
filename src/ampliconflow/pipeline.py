@@ -104,7 +104,16 @@ class PipelineResult:
 
     @property
     def passed(self) -> bool:
-        return all(outcome.gate_passed for outcome in self.outcomes)
+        """Every kept run passed. A run excluded as not 16S is not judged here.
+
+        A study with no runs at all is unchanged; a study whose every run was excluded is not
+        a passing run, because nothing is left to release.
+        """
+        excluded = set(self.manifest.excluded_runs)
+        kept = [outcome for outcome in self.outcomes if outcome.run_accession not in excluded]
+        if kept:
+            return all(outcome.gate_passed for outcome in kept)
+        return not self.outcomes
 
 
 def _tool_versions() -> dict[str, str]:
@@ -513,6 +522,7 @@ def run_pipeline(
 
     outcomes: list[RunOutcome] = []
     verdicts: dict[str, QcVerdict] = {}
+    excluded_runs: dict[str, str] = {}
     per_run: dict[str, str] = {}
     counts: dict[str, int] = {}
     reads_by_run: dict[str, Path] = {}
@@ -553,6 +563,16 @@ def run_pipeline(
 
         verdict = QcVerdict.model_validate(payload["verdict"])
         verdicts[files.accession] = verdict
+        # A run that is not 16S is another marker (an ITS library beside a 16S library in one
+        # study). It is tossed: it cannot be denoised against a 16S reference, it must not
+        # share a table with 16S runs, and it must not sink the study's gate. The call has to
+        # be explicit (`not_16S`); `unknown` is kept, because no confident call is not
+        # evidence that a run is not 16S.
+        if payload["identity"]["call"] == "not_16S":
+            excluded_runs[files.accession] = (
+                f"not 16S by {payload['identity']['method']} "
+                f"({float(payload['identity'].get('rate') or 0.0):.1%} of reads matched)"
+            )
         per_run[files.accession] = str(report_path)
         if files.read_count is not None:
             counts[files.accession] = files.read_count
@@ -593,7 +613,13 @@ def run_pipeline(
             merge_stats_payload.get("merged_rate"),
         )
 
-    cohort = cohort_report(list(verdicts.values()))
+    # The tossed runs leave the feature path and the cohort: what remains is what is judged,
+    # grouped and released.
+    for accession in excluded_runs:
+        reads_by_run.pop(accession, None)
+    cohort = cohort_report(
+        [verdict for accession, verdict in verdicts.items() if accession not in excluded_runs]
+    )
 
     def _feature_stages(
         engine_name: str, subset: dict[str, Path], target: Path
@@ -620,7 +646,11 @@ def run_pipeline(
     feature_run: features.FeatureRun | None = None
     group_runs: dict[str, features.FeatureRun] = {}
     group_tables: dict[str, str] = {}
-    if engine is not None:
+    if engine is not None and not reads_by_run:
+        notes.append(
+            "every run was excluded as not 16S: no 16S reads to denoise, feature stages skipped"
+        )
+    if engine is not None and reads_by_run:
         if cohort.mixed:
             for key, accessions_in_group in cohort.groups.items():
                 subset = {
@@ -647,6 +677,11 @@ def run_pipeline(
     for group_run in group_runs.values():
         group_run.read_source = _read_source_label(reads_by_run)
     notes = list(evidence_lines(cohort)) if cohort.total_runs > 1 else []
+    if excluded_runs:
+        notes.append(
+            f"{len(excluded_runs)} run(s) excluded as not 16S and not released: "
+            + ", ".join(sorted(excluded_runs))
+        )
     if group_runs:
         notes.append(
             f"{len(group_runs)} method group(s): one feature table each under groups/"
@@ -700,13 +735,24 @@ def run_pipeline(
         },
         "method_groups": [key.label for key in cohort.groups],
     }
+    kept_outcomes = [
+        outcome for outcome in outcomes if outcome.run_accession not in excluded_runs
+    ]
+    # A study whose every run was excluded as not 16S has nothing to release, so it is not a
+    # passing run. A study with no runs at all is unchanged (nothing failed).
+    kept_passed = (
+        all(outcome.gate_passed for outcome in kept_outcomes)
+        if (kept_outcomes or not outcomes)
+        else False
+    )
+
     manifest = RunManifest(
         study_accession=bundle.study.accession,
         processing=processing,
         stages=stages,
         artifacts={accession: path for accession, path in per_run.items()},
         tool_versions=_tool_versions(),
-        exit_status=0 if all(outcome.gate_passed for outcome in outcomes) else 1,
+        exit_status=0 if kept_passed else 1,
         created_at=datetime.now(timezone.utc),
         per_run=per_run,
         verdicts=verdicts,
@@ -717,6 +763,7 @@ def run_pipeline(
             "adapter_warn": limits.adapter_warn,
         },
         cohorts=[key.label for key in cohort.groups],
+        excluded_runs=excluded_runs,
         group_tables=group_tables,
         notes=notes,
         feature_table=None
