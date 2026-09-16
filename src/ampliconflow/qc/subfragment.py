@@ -157,7 +157,10 @@ def _collapse(regions: Sequence[str]) -> str | None:
     return regions[0] if len(regions) == 1 else f"{regions[0]}-{regions[-1]}"
 
 
-def _length_fits(region: str, span: int, *, slack: int = 50) -> bool:
+DEFAULT_LENGTH_SLACK = 50
+
+
+def _length_fits(region: str, span: int, *, slack: int = DEFAULT_LENGTH_SLACK) -> bool:
     """Whether `span` fits the region's expected amplicon range, when one is defined.
 
     A region with no expected range cannot be checked, so it is not accepted on length.
@@ -177,6 +180,48 @@ def _regions_span(low: int, high: int, span: int, tolerance: int) -> tuple[str, 
     )
 
 
+def _coordinates(label: str) -> tuple[int, int] | None:
+    """E. coli coordinates of a label, a region or a contiguous pair of them."""
+    parts = label.split("-")
+    if len(parts) == 1:
+        bounds = V_REGIONS.get(parts[0])
+        return bounds
+    if len(parts) == 2:
+        first, second = V_REGIONS.get(parts[0]), V_REGIONS.get(parts[1])
+        if first and second:
+            return (min(first[0], second[0]), max(first[1], second[1]))
+    return None
+
+
+def _region_from_one_window(
+    window_low: int, window_high: int, span: int, tolerance: int, slack: int
+) -> str | None:
+    """The label a one-ended read covers, when that label is a fragment the read fits.
+
+    A one-ended read covers part of its fragment, so the label is the region (or the
+    contiguous pair) the window covers, and it is accepted only when the window sits inside
+    that fragment's coordinates and the read length is consistent with its expected amplicon.
+    Judging each region on its own rejected a real V3-V4 library: a 341F read of 460 bases
+    covers V3 and V4, and neither region alone admits 460 bases, only the pair does. The
+    result is the same label the primer pair gives, so one-ended and paired runs of one
+    method land in the same cohort instead of splitting on how much of the fragment was read.
+    """
+    covered = region_for_positions(window_low, window_high, tolerance=tolerance)
+    label = _collapse(covered)
+    if not label:
+        return None
+    amplicon = EXPECTED_AMPLICON.get(label)
+    if amplicon is None:
+        return None
+    # The read length is the check that keeps this honest: a fragment the read length cannot
+    # belong to is not this library's fragment. The region sketch's own coordinates cannot be
+    # used here, because the primer sits outside the region it amplifies (515F at 515, V4
+    # sketched at 576-682), so a read that starts at its primer always begins "before" its region.
+    if not (amplicon[0] - slack <= span <= amplicon[1] + slack):
+        return None
+    return label
+
+
 def _region_from_one_end(
     bounds: tuple[int, int], span: int, tolerance: int, direction: str | None
 ) -> tuple[str | None, float]:
@@ -184,26 +229,27 @@ def _region_from_one_end(
 
     A known direction picks the end; an unknown one is accepted only when exactly one end
     yields regions (or both agree), so an unstated direction is never a coin flip. A region
-    is kept only when the read length fits its expected amplicon, which is what makes a
-    one-ended call honest. Returns `(None, 0.0)` when nothing resolves.
+    is kept only when the read covers it and its expected amplicon admits the read length,
+    which is what makes a one-ended call honest. Returns `(None, 0.0)` when nothing resolves.
     """
     low, high = bounds
-    forward = _regions_span(low, low + span, span, tolerance)
-    reverse = _regions_span(high - span, high, span, tolerance)
+    slack = DEFAULT_LENGTH_SLACK
+    forward = _region_from_one_window(low, low + span, span, tolerance, slack)
+    reverse = _region_from_one_window(high - span, high, span, tolerance, slack)
+    # A stated direction is evidence about the read, not a hint: a forward primer's read
+    # extends forward, so when that end does not resolve, the other end is not the answer.
+    # Falling through to it called a 150 bp 515F read "V3" off the reverse window.
     if direction == "forward":
-        chosen, confidence = forward, SINGLE_PRIMER_CONFIDENCE
-    elif direction == "reverse":
-        chosen, confidence = reverse, SINGLE_PRIMER_CONFIDENCE
-    elif forward and not reverse:
-        chosen, confidence = forward, SINGLE_PRIMER_UNKNOWN_DIRECTION_CONFIDENCE
-    elif reverse and not forward:
-        chosen, confidence = reverse, SINGLE_PRIMER_UNKNOWN_DIRECTION_CONFIDENCE
-    elif forward and forward == reverse:
-        chosen, confidence = forward, SINGLE_PRIMER_UNKNOWN_DIRECTION_CONFIDENCE
-    else:
-        return None, 0.0
-    label = _collapse(chosen)
-    return (label, confidence) if label else (None, 0.0)
+        return (forward, SINGLE_PRIMER_CONFIDENCE) if forward else (None, 0.0)
+    if direction == "reverse":
+        return (reverse, SINGLE_PRIMER_CONFIDENCE) if reverse else (None, 0.0)
+    if forward and not reverse:
+        return forward, SINGLE_PRIMER_UNKNOWN_DIRECTION_CONFIDENCE
+    if reverse and not forward:
+        return reverse, SINGLE_PRIMER_UNKNOWN_DIRECTION_CONFIDENCE
+    if forward and forward == reverse:
+        return forward, SINGLE_PRIMER_UNKNOWN_DIRECTION_CONFIDENCE
+    return None, 0.0
 
 
 def identify_subfragment_scored(

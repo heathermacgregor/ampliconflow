@@ -69,6 +69,10 @@ class QcVerdict(BaseModel):
     subfragment_confidence: float | None = None
     platform: str | None = None
     chemistry: str | None = None
+    # Where `chemistry` came from: `archive_metadata` (the declared instrument model decides)
+    # or `detected_from_reads` (a base-composition fingerprint, which is weaker evidence and
+    # must not split a study into methods of its own; see qc/cohorts.py).
+    chemistry_source: str | None = None
     confidence: float = 0.0
     passed: bool = False
     evidence: list[str] = Field(default_factory=list)

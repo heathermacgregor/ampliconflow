@@ -309,3 +309,45 @@ def test_otu_mode_uses_reference_chimera_filtering(tmp_path: Path) -> None:
     flags = {flag for argv in calls for flag in argv if flag.startswith("--")}
     assert "--uchime_ref" in flags
     assert "--uchime3_denovo" not in flags
+
+
+def test_the_dada2_manifest_carries_one_filter_row_per_sample(tmp_path):
+    """The engine filters per sample: one run's bad tail must not set another's length."""
+    from ampliconflow.qc.filters import FilterChoice
+
+    reads = {}
+    for accession in ("R1", "R2"):
+        path = tmp_path / f"{accession}.fastq.gz"
+        path.write_text("")
+        reads[accession] = path
+    choices = {
+        "R1": FilterChoice(trunc_len=200, max_ee=2.0, trunc_q=2, min_len=20, reason="R1"),
+        "R2": FilterChoice(trunc_len=0, max_ee=3.0, trunc_q=2, min_len=25, reason="R2"),
+    }
+    out = tmp_path / "out"
+
+    # only the denoise stage is exercised: the run stops as soon as the engine is called
+    called: list[list[str]] = []
+
+    def runner(argv):
+        called.append(argv)
+        return 1, "", "engine stopped here"
+
+    import pytest
+
+    from ampliconflow import features
+    from ampliconflow.errors import EngineError
+
+    with pytest.raises(EngineError):
+        features.run_feature_stages(
+            reads,
+            out,
+            engine="dada2",
+            runner=runner,
+            finder=lambda name: "/usr/bin/" + name,
+            filters=choices,
+        )
+
+    manifest = (out / "denoise" / "samples.tsv").read_text().strip().splitlines()
+    assert manifest[0].split("\t")[2:] == ["200", "2.0", "2", "20"]
+    assert manifest[1].split("\t")[2:] == ["0", "3.0", "2", "25"]

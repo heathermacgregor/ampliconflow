@@ -15,6 +15,7 @@ from __future__ import annotations
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import Any
 from pathlib import Path
 
 import dnaio
@@ -195,11 +196,14 @@ def run_feature_stages(
     runner: engines.Runner | None = None,
     finder=engines.which,
     threads: int = 2,
+    filters: Mapping[str, Any] | None = None,
 ) -> FeatureRun:
     """Run the four stages over per-sample reads and write a feature table.
 
     `samples` maps a run accession to its (trimmed or merged) reads. A run resumes from
     the count table when it exists and the parameters match, unless `force` is set.
+    `filters` maps a run to its `qc.filters.FilterChoice` (or an equivalent object), which
+    the DADA2 stage passes to `filterAndTrim` per sample.
     """
     if mode not in ("asv", "otu"):
         raise EngineError(f"unknown table mode: {mode!r} (expected 'asv' or 'otu')")
@@ -213,6 +217,7 @@ def run_feature_stages(
         return _run_dada2(
             samples,
             out_dir,
+            filters=filters,
             mode=mode,
             identity=identity,
             min_feature_size=min_feature_size,
@@ -338,6 +343,7 @@ def _run_dada2(
     samples: Mapping[str, str | Path],
     out_dir: Path,
     *,
+    filters: Mapping[str, Any] | None = None,
     mode: str,
     identity: float,
     min_feature_size: int,
@@ -391,10 +397,24 @@ def _run_dada2(
     if force or not seqtab_path.exists():
         denoise_dir.mkdir(parents=True, exist_ok=True)
         manifest = denoise_dir / "samples.tsv"
-        manifest.write_text(
-            "".join(f"{accession}\t{Path(path)}\n" for accession, path in samples.items()),
-            encoding="utf-8",
-        )
+        # Columns: sample, reads, truncLen, maxEE, truncQ, minLen. The engine reads the last
+        # four per sample, so one run's short low-quality tail cannot set another's length.
+        rows = []
+        for accession, path in samples.items():
+            choice = (filters or {}).get(accession)
+            rows.append(
+                "\t".join(
+                    [
+                        str(accession),
+                        str(Path(path)),
+                        str(getattr(choice, "trunc_len", 0)),
+                        str(getattr(choice, "max_ee", 2.0)),
+                        str(getattr(choice, "trunc_q", 2)),
+                        str(getattr(choice, "min_len", 20)),
+                    ]
+                )
+            )
+        manifest.write_text("".join(row + "\n" for row in rows), encoding="utf-8")
         backend.denoise(manifest, denoise_dir)
     run.stages.append("denoise")
 

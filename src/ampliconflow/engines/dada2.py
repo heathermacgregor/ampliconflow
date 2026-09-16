@@ -44,8 +44,17 @@ if (is.na(threads)) stop("threads must be an integer")
 if (!file.exists(manifest)) stop(paste("manifest not found:", manifest))
 m <- read.delim(manifest, header=FALSE, stringsAsFactors=FALSE)
 samples <- m[[1]]; fq <- m[[2]]
+# The filter parameters come per sample from the pipeline (qc/filters.py), which reads each
+# run's own quality profile. Left at the defaults, every read keeps its low-quality tail and
+# learnErrors learns that tail instead of the amplicon. An older two-column manifest still
+# works: the values then fall back to the same constants the pipeline would have chosen.
+trunc_len <- if (ncol(m) >= 3) as.integer(m[[3]]) else rep(0L, length(fq))
+max_ee <- if (ncol(m) >= 4) as.numeric(m[[4]]) else rep(2, length(fq))
+trunc_q <- if (ncol(m) >= 5) as.integer(m[[5]]) else rep(2L, length(fq))
+min_len <- if (ncol(m) >= 6) as.integer(m[[6]]) else rep(20L, length(fq))
 filt <- file.path(out_dir, paste0(samples, ".filt.fastq.gz"))
-filterAndTrim(fq, filt, multithread=threads, compress=TRUE)
+filterAndTrim(fq, filt, truncLen=trunc_len, maxEE=max_ee, truncQ=trunc_q, minLen=min_len,
+              multithread=threads, compress=TRUE)
 derep <- derepFastq(filt)
 err <- learnErrors(derep, multithread=threads)
 dadas <- dada(derep, err=err, multithread=threads)

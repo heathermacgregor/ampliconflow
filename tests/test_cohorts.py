@@ -84,3 +84,54 @@ def test_region_coverage_reports_unknown_region_runs() -> None:
 
     assert report.region_coverage == 0.5
     assert any("region known for 50%" in line for line in cohorts.evidence_lines(report))
+
+
+def test_a_fingerprint_chemistry_does_not_split_a_cohort() -> None:
+    """Chemistry read off the bases is a guess about the instrument, not a fact about the
+    library. Measured on the Lawrencium run, it split one study into four 'methods'."""
+    # The archive declared nothing, so every run carries a fingerprint class instead.
+    verdicts = [
+        QcVerdict(
+            run_accession=f"R{i}",
+            target_gene=TargetGene.RRNA_16S,
+            subfragment="V4",
+            chemistry=chemistry,
+            chemistry_source="detected_from_reads",
+            passed=True,
+        )
+        for i, chemistry in enumerate(
+            [
+                "short-read SBS, fixed-length kit",
+                "short-read SBS, fixed-length kit",
+                "two-channel SBS (NextSeq/NovaSeq/MiniSeq class)",
+            ]
+        )
+    ]
+
+    report = cohorts.cohort_report(verdicts)
+
+    assert report.mixed is False and len(report.groups) == 1
+    assert len(report.groups[report.dominant]) == 3
+    assert dict(report.fingerprint_chemistry) == {
+        "short-read SBS, fixed-length kit": 2,
+        "two-channel SBS (NextSeq/NovaSeq/MiniSeq class)": 1,
+    }
+    lines = cohorts.evidence_lines(report)
+    assert any("annotated, never used to split" in line for line in lines)
+
+
+def test_a_declared_chemistry_still_splits_a_cohort() -> None:
+    """Two libraries prepared differently are two methods, and the archive says so."""
+    first = QcVerdict(
+        run_accession="A1", target_gene=TargetGene.RRNA_16S, subfragment="V4",
+        chemistry="MiSeq v3 2x300", chemistry_source="archive_metadata", passed=True,
+    )
+    second = QcVerdict(
+        run_accession="B1", target_gene=TargetGene.RRNA_16S, subfragment="V4",
+        chemistry="MiSeq v2 2x250", chemistry_source="archive_metadata", passed=True,
+    )
+
+    report = cohorts.cohort_report([first, second])
+
+    assert report.mixed is True and len(report.groups) == 2
+    assert report.fingerprint_chemistry == ()

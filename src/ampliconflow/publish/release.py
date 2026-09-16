@@ -974,6 +974,11 @@ def write_release(
             for key, group_runs in cohort.groups.items()
         ],
         "uncomparable_runs": list(cohort.uncomparable_runs()),
+        # Chemistry read off the bases, when the archive declared none. Recorded here so the
+        # reader sees it; it never splits a group (qc/cohorts.py).
+        "fingerprint_chemistry": [
+            {"label": label, "runs": count} for label, count in cohort.fingerprint_chemistry
+        ],
     }
     formats.write_json(out / "summary.json", summary)
 

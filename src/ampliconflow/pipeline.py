@@ -35,6 +35,7 @@ from .qc import ecframe as ecframe_module
 from .qc import regionid as regionid_module
 from .qc.span import read_uc as read_uc_placements
 from .models import FeatureTable, QcVerdict, RunManifest, TargetGene
+from .qc.reads import ReadStats
 from .qc import (
     check_16s_reads,
     check_primers,
@@ -53,6 +54,8 @@ from .qc import (
 from .qc import (
     merge as merge_module,
 )
+from .qc.figures import trimming_svg
+from .qc.filters import FilterChoice, choose_filter
 from .qc import (
     trim as trim_module,
 )
@@ -308,6 +311,12 @@ def _payload(
     chemistry = run_metadata.value("chemistry")
     if chemistry:
         payload["verdict"]["chemistry"] = chemistry
+        # Where it came from decides whether it may split a cohort (qc/cohorts.py): the
+        # declared model is evidence about the library, a base-composition fingerprint is a
+        # guess about the instrument.
+        payload["verdict"]["chemistry_source"] = (
+            (run_metadata.to_json().get("fields") or {}).get("chemistry") or {}
+        ).get("source")
     return payload
 
 
@@ -522,6 +531,12 @@ def run_pipeline(
 
     outcomes: list[RunOutcome] = []
     verdicts: dict[str, QcVerdict] = {}
+    # field -> run -> (value, source), for the study-level instrument rule below.
+    declared: dict[str, dict[str, tuple[Any, Any]]] = {
+        "platform": {},
+        "chemistry": {},
+        "instrument_model": {},
+    }
     excluded_runs: dict[str, str] = {}
     per_run: dict[str, str] = {}
     counts: dict[str, int] = {}
@@ -563,6 +578,12 @@ def run_pipeline(
 
         verdict = QcVerdict.model_validate(payload["verdict"])
         verdicts[files.accession] = verdict
+        # What the archive declares about the instrument, and where each value came from, so
+        # the study can be judged as a whole below.
+        fields = (payload.get("metadata") or {}).get("fields") or {}
+        for name, field in fields.items():
+            if name in ("platform", "chemistry", "instrument_model"):
+                declared[name][files.accession] = (field.get("value"), field.get("source"))
         # A run that is not 16S is another marker (an ITS library beside a 16S library in one
         # study). It is tossed: it cannot be denoised against a 16S reference, it must not
         # share a table with 16S runs, and it must not sink the study's gate. The call has to
@@ -621,6 +642,122 @@ def run_pipeline(
         [verdict for accession, verdict in verdicts.items() if accession not in excluded_runs]
     )
 
+    # Instrument leniency (Rue, 2026-09-15). Archives usually declare the instrument once for
+    # a study, and a run whose own record is silent, or whose read fingerprint reads a little
+    # differently, should not be grouped apart from the rest of its study for that. So: when
+    # every run that declares an instrument declares the same one, a run that declares nothing
+    # takes it, recorded as a fill and never as a declared value. A genuine disagreement
+    # between two declared values is left alone, because that one is real.
+    filled: dict[str, list[str]] = {}
+    for field_name, verdict_field in (("platform", "platform"), ("chemistry", "chemistry")):
+        declared_values = {
+            value
+            for value, source in declared[field_name].values()
+            if value and str(source).lower().startswith("archive")
+        }
+        if len(declared_values) != 1:
+            continue
+        study_value = next(iter(declared_values))
+        for accession, verdict in verdicts.items():
+            value, source = declared[field_name].get(accession, (None, None))
+            if value or (source and str(source).lower().startswith("archive")):
+                continue
+            if getattr(verdict, verdict_field) == study_value:
+                continue
+            setattr(verdict, verdict_field, study_value)
+            filled.setdefault(accession, []).append(f"{verdict_field}={study_value}")
+    for accession, what in filled.items():
+        notes.append(
+            f"{accession}: the study declares one instrument, so "
+            + ", ".join(what)
+            + " was taken from it (filled, not declared per run)"
+        )
+        report_path = per_run.get(accession)
+        if report_path and Path(report_path).exists():
+            report = formats.read_json(report_path)
+            report["verdict"] = verdicts[accession].model_dump(mode="json")
+            report["instrument_fill"] = filled[accession]
+            formats.write_json(Path(report_path), report)
+
+    # The run-level notes are collected from here on, so the region and figure blocks below
+    # can add to them.
+    notes: list[str] = list(evidence_lines(cohort)) if cohort.total_runs > 1 else []
+
+    # Region coverage, said out loud. A run whose region came back unknown carries the reason
+    # in its `region_span` note, but nothing surfaced it, which is how a study reached a
+    # published table with the region known for 0% of its runs and its method groups split by
+    # a chemistry guess instead. So the reasons are collected here and stated.
+    region_missing: dict[str, int] = {}
+    for accession, verdict in verdicts.items():
+        if verdict.subfragment:
+            continue
+        note = ""
+        report_path = per_run.get(accession)
+        if report_path and Path(report_path).exists():
+            span = (formats.read_json(Path(report_path)).get("region_span") or {})
+            note = str(span.get("note") or span.get("reason") or "").strip()
+        key = note or "no region evidence recorded"
+        region_missing[key] = region_missing.get(key, 0) + 1
+    if region_missing:
+        total = len(verdicts)
+        unknown = sum(region_missing.values())
+        notes.append(
+            f"region unknown for {unknown} of {total} run(s) "
+            f"({unknown / total:.0%}); reasons: "
+            + "; ".join(f"{count} x {reason}" for reason, count in sorted(region_missing.items()))
+        )
+
+    # The filter parameters each run's reads will be denoised with, read off that run's own
+    # quality profile (qc/filters.py). Only DADA2 takes them; the vsearch path has no
+    # equivalent knob. A run whose reads cannot be re-read keeps DADA2's defaults and says so.
+    feature_filters: dict[str, FilterChoice] = {}
+    if engine == "dada2":
+        for accession, path in reads_by_run.items():
+            try:
+                feature_filters[accession] = choose_filter(
+                    read_stats(path, max_reads=job_list[0].max_reads if job_list else 10_000)
+                )
+            except Exception as error:  # noqa: BLE001 - a missing profile is not a failed run
+                feature_filters[accession] = FilterChoice(
+                    trunc_len=0,
+                    max_ee=2.0,
+                    trunc_q=2,
+                    min_len=20,
+                    reason=f"reads could not be profiled ({type(error).__name__}), no truncation",
+                )
+
+    # A figure a person can read at a glance: the read-length distribution before and after
+    # trimming, with the truncation length this run will be denoised at marked on it. Written
+    # as SVG (qc/figures.py) because neither machine has a plotting library installed.
+    figures: dict[str, str] = {}
+    for accession, path in reads_by_run.items():
+        choice = feature_filters.get(accession)
+        try:
+            after = read_stats(path, max_reads=job_list[0].max_reads if job_list else 10_000)
+        except Exception:  # noqa: BLE001 - a figure is not worth a failed run
+            continue
+        report_path = per_run.get(accession)
+        before_payload = None
+        if report_path and Path(report_path).exists():
+            before_payload = formats.read_json(Path(report_path)).get("reads")
+        if not before_payload:
+            continue
+        figure_path = out_dir / QC_DIR / f"{accession}.trimming.svg"
+        figure_path.parent.mkdir(parents=True, exist_ok=True)
+        formats.write_text(
+            figure_path,
+            trimming_svg(
+                ReadStats(**before_payload),
+                after,
+                title=f"{accession}: read length before and after trimming",
+                trunc_len=getattr(choice, "trunc_len", None) or None,
+                footer=(getattr(choice, "reason", "") or "")[:120],
+            ),
+        )
+        figures[accession] = str(figure_path)
+    if figures:
+        notes.append(f"trimming figures written for {len(figures)} run(s) under {QC_DIR}/")
+
     def _feature_stages(
         engine_name: str, subset: dict[str, Path], target: Path
     ) -> features.FeatureRun:
@@ -639,6 +776,7 @@ def run_pipeline(
             runner=engine_runner,
             finder=engine_finder,
             threads=threads,
+            filters=feature_filters,
         )
 
     # A study that mixes methods gets one feature run per method group, under `groups/`, so
@@ -676,7 +814,6 @@ def run_pipeline(
         feature_run.read_source = _read_source_label(reads_by_run)
     for group_run in group_runs.values():
         group_run.read_source = _read_source_label(reads_by_run)
-    notes = list(evidence_lines(cohort)) if cohort.total_runs > 1 else []
     if excluded_runs:
         notes.append(
             f"{len(excluded_runs)} run(s) excluded as not 16S and not released: "
@@ -723,6 +860,13 @@ def run_pipeline(
         "sintax_cutoff": source_run.sintax_cutoff if source_run else None,
         "chimera_rate": source_run.chimera_rate if source_run else None,
         "chimera_method": source_run.chimera_method if source_run else None,
+        # What each run's reads were filtered with before denoising, and why. Recorded per
+        # run because it differs per run (qc/filters.py reads each run's quality profile),
+        # and a reader cannot otherwise tell a truncated tail from an untruncated one.
+        "filters": {
+            accession: choice.as_dict() for accession, choice in feature_filters.items()
+        },
+        "region_unknown": region_missing or None,
         "read_source": source_run.read_source if source_run else None,
         "thresholds": {
             "min_16s_rate": limits.min_16s_rate,

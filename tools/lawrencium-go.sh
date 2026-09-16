@@ -182,9 +182,32 @@ case "$IDENTITY_REF" in
 esac
 if [ -f "$SPAN_FASTA" ]; then
   echo "span fasta:  $SPAN_FASTA"
+  # Build the primer-offset index here, once, on the login node. Every worker needs it and it
+  # is derived from a 135 MB fasta; twenty-four workers each building it into their own tmp is
+  # the kind of thing that makes a different task fail every run. A study with the region
+  # unknown for 0% of its runs reached a published table that way.
+  echo "== span index =="
+  python -c "
+import sys
+from ampliconflow.qc import ecframe
+index = ecframe.index_path(sys.argv[1])
+if index.exists():
+    print('frames index present:', index)
+else:
+    ecframe.ensure_index_for(sys.argv[1])
+    print('frames index built:', index)
+print('reference sequences indexed:', len(ecframe.load_index(ecframe.index_path(sys.argv[1]))))
+" "$SPAN_FASTA" || {
+    echo "ERROR: the primer-offset index could not be built for $SPAN_FASTA." >&2
+    echo "       Without it the anchored region span comes back unknown for every run," >&2
+    echo "       which splits a study's method groups on chemistry guesses instead." >&2
+    exit 1
+  }
 else
-  echo "WARNING: no reference fasta beside the identity reference ($SPAN_FASTA)" >&2
-  echo "         the anchored region span will come back unknown for this release" >&2
+  echo "ERROR: no reference fasta beside the identity reference ($SPAN_FASTA)." >&2
+  echo "       The anchored region span cannot work without it; fetch the reference again" >&2
+  echo "       (ampflow refs taxonomy fetch gsr-full) before submitting." >&2
+  exit 1
 fi
 
 # ---- 7. list ---------------------------------------------------------------

@@ -1,0 +1,87 @@
+"""Choosing DADA2's filter parameters from the reads."""
+
+from ampliconflow.qc import filters
+from ampliconflow.qc.reads import Q30, read_stats
+
+
+def _stats(profile: tuple[float, ...], **over):
+    base = dict(
+        path="reads.fastq.gz",
+        reads_examined=1000,
+        length_min=250,
+        length_p10=250.0,
+        length_median=253.0,
+        length_mean=253.0,
+        length_p90=253.0,
+        length_max=253,
+        gc_rate=0.5,
+        n_rate=0.0,
+        mean_quality=30.0,
+        q30_rate=0.9,
+        quality_profile=profile,
+    )
+    base.update(over)
+    from ampliconflow.qc.reads import ReadStats
+
+    return ReadStats(**base)
+
+
+def test_a_quality_drop_shortens_the_read():
+    """Quality high for 200 positions, then falling away: truncate near the drop."""
+    profile = tuple([36.0] * 200 + [10.0] * 53)
+
+    choice = filters.choose_filter(_stats(profile))
+
+    assert 100 <= choice.trunc_len <= 205
+    assert choice.evidence["crossing"] is not None
+    assert "drops below" in choice.reason
+    # the legacy constants travel with every choice
+    assert (choice.max_ee, choice.trunc_q, choice.min_len) == (2.0, 2, 20)
+
+
+def test_a_good_run_is_kept_whole_up_to_its_median_length():
+    choice = filters.choose_filter(_stats(tuple([36.0] * 300)))
+
+    assert choice.trunc_len == 253  # never longer than the reads
+    assert "kept whole" in choice.reason
+
+
+def test_no_quality_scores_is_not_guessed_at():
+    choice = filters.choose_filter(_stats(()))
+
+    assert choice.trunc_len == 0
+    assert "no quality scores" in choice.reason
+
+
+def test_a_run_that_is_bad_from_the_start_stops_at_the_floor():
+    choice = filters.choose_filter(_stats(tuple([8.0] * 250)))
+
+    assert choice.trunc_len == filters.DEFAULT_MIN_TRUNC_LEN
+    assert "floor" in choice.reason
+
+
+def test_one_noisy_position_does_not_set_the_length():
+    """A single bad position is averaged away by the smoothing window."""
+    profile = tuple([36.0] * 220 + [5.0] + [36.0] * 32)
+
+    choice = filters.choose_filter(_stats(profile))
+
+    assert choice.trunc_len > 200
+
+
+def test_the_profile_and_the_histogram_come_out_of_one_pass(tmp_path):
+    import gzip
+
+    path = tmp_path / "reads.fastq.gz"
+    with gzip.open(path, "wt") as handle:
+        for index in range(10):
+            sequence = "ACGT" * 25 if index % 2 else "ACGT" * 20
+            quality = "".join(chr(Q30 + 33) for _ in sequence)
+            handle.write(f"@r{index}\n{sequence}\n+\n{quality}\n")
+
+    stats = read_stats(path, max_reads=100)
+
+    assert len(stats.quality_profile) == 100
+    assert stats.quality_profile[0] == Q30
+    assert len(stats.length_histogram) == 2  # 80 and 100
+    assert sum(count for _, count in stats.length_histogram) == 10

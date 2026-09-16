@@ -47,6 +47,32 @@ class MethodKey:
         return f"{gene} {region}{platform}{chemistry}"
 
 
+# A chemistry the archive declares is evidence about the library; a chemistry read off the
+# bases is a guess about the instrument, and two guesses splitting one study was measured on
+# the Lawrencium run (PRJEB106345: 4 groups, two of them nothing but fingerprint classes).
+DECLARED_CHEMISTRY_SOURCE = "archive"
+
+
+def declared_chemistry(verdict: QcVerdict) -> str | None:
+    """The run's chemistry when the archive declared it; None for a read fingerprint."""
+    if not verdict.chemistry:
+        return None
+    source = verdict.chemistry_source
+    if source is None:  # a verdict from before the source was recorded: assume declared
+        return verdict.chemistry
+    return verdict.chemistry if str(source).startswith(DECLARED_CHEMISTRY_SOURCE) else None
+
+
+def fingerprint_chemistry(verdict: QcVerdict) -> str | None:
+    """The run's chemistry when it came from the reads, for the record rather than the key."""
+    if not verdict.chemistry:
+        return None
+    source = verdict.chemistry_source
+    if source is None:
+        return None
+    return None if str(source).startswith(DECLARED_CHEMISTRY_SOURCE) else verdict.chemistry
+
+
 def method_key(verdict: QcVerdict) -> MethodKey:
     """The method signature of one run verdict: the region, not the primer spelling.
 
@@ -61,7 +87,7 @@ def method_key(verdict: QcVerdict) -> MethodKey:
         target_gene=gene,
         subfragment=verdict.subfragment,
         platform=verdict.platform,
-        chemistry=verdict.chemistry,
+        chemistry=declared_chemistry(verdict),
     )
 
 
@@ -81,6 +107,10 @@ class CohortReport:
 
     groups: dict[MethodKey, tuple[str, ...]]
     total_runs: int
+    # Chemistry read off the bases (label, runs) when the archive declared none. Annotated,
+    # never a group: a fingerprint class is a guess about the instrument, not a fact about
+    # the library.
+    fingerprint_chemistry: tuple[tuple[str, int], ...] = ()
 
     @property
     def mixed(self) -> bool:
@@ -128,7 +158,16 @@ def cohort_report(verdicts: Iterable[QcVerdict]) -> CohortReport:
     """Summarise the method composition of a set of run verdicts."""
     groups = group_by_method(verdicts)
     total = sum(len(runs) for runs in groups.values())
-    return CohortReport(groups=groups, total_runs=total)
+    hints: dict[str, int] = {}
+    for verdict in verdicts:
+        hint = fingerprint_chemistry(verdict)
+        if hint:
+            hints[hint] = hints.get(hint, 0) + 1
+    return CohortReport(
+        groups=groups,
+        total_runs=total,
+        fingerprint_chemistry=tuple(sorted(hints.items(), key=lambda item: (-item[1], item[0]))),
+    )
 
 
 def evidence_lines(
@@ -147,6 +186,13 @@ def evidence_lines(
         lines.append(
             f"region known for {report.region_coverage:.0%} of runs; unknown-region runs are "
             "never aggregated across a known region"
+        )
+    if report.fingerprint_chemistry:
+        share = sum(count for _, count in report.fingerprint_chemistry) / report.total_runs
+        hints = ", ".join(f"{count} {label}" for label, count in report.fingerprint_chemistry)
+        lines.append(
+            f"chemistry read off the bases for {share:.0%} of runs ({hints}); annotated, "
+            "never used to split a method"
         )
     uncomparable = report.uncomparable_runs(min_share=min_share)
     if uncomparable:
