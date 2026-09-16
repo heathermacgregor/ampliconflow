@@ -53,11 +53,17 @@ if [ -d "$LOGS" ]; then
   say "stage reached, by log (newest attempt):"
   for file in "${recent[@]}"; do
     stage="claimed lock"
+    grep -q 'egress to ENA' "$file" && stage="egress checked"
+    grep -q 'downloaded ' "$file" && stage="downloading"
+    grep -q 'run dada2' "$file" && stage="running (download, qc, trim, denoise)"
+    grep -q 'feature table:' "$file" && stage="feature table written"
     grep -q 'run done' "$file" && stage="run done"
     grep -q 'publish ->' "$file" && stage="publishing"
     grep -q 'published' "$file" && stage="published"
     grep -qE 'already released; skip' "$file" && stage="skipped (already released)"
-    if grep -qE '^Traceback|Error:|error:' "$file"; then stage="$stage, ERROR"; fi
+    if grep -qE 'Traceback|Errno 28|FileNotFoundError|enrich failed' "$file"; then
+      stage="$stage, LOOK: $(grep -oE 'Traceback|Errno 28|FileNotFoundError|enrich failed' "$file" | head -1)"
+    fi
     say "   $(basename "$file"): $stage"
   done
 else
