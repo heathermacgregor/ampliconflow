@@ -133,6 +133,8 @@ def test_vsearch_command_builders() -> None:
         "tax.tsv",
         "--sintax_cutoff",
         "0.80",
+        "--randseed",
+        "42",
         "--strand",
         "both",
         "--threads",

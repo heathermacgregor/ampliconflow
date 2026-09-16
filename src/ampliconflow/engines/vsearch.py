@@ -14,6 +14,11 @@ from ..errors import EngineError
 from . import Runner, subprocess_runner
 
 
+# The SINTAX bootstrap seed. Fixed, because the value is reported in the release and has to be
+# reproducible; vsearch's 0 means "use random data source".
+DEFAULT_SINTAX_SEED = 42
+
+
 @dataclass
 class Vsearch:
     """The vsearch binary behind a runner, so tests inject a fake."""
@@ -100,6 +105,7 @@ class Vsearch:
         out: str | PathLike[str],
         *,
         cutoff: float = 0.8,
+        randseed: int = DEFAULT_SINTAX_SEED,
     ) -> list[str]:
         return [
             "--sintax",
@@ -110,6 +116,11 @@ class Vsearch:
             str(out),
             "--sintax_cutoff",
             f"{cutoff:.2f}",
+            # The per-rank bootstrap is stochastic without a seed (measured: the same query
+            # scored 0.24 to 0.30 for one rank across runs), and a release that states a
+            # confidence should state one a rerun reproduces.
+            "--randseed",
+            str(randseed),
             "--strand",
             "both",
             "--threads",
@@ -187,8 +198,9 @@ class Vsearch:
         out: str | PathLike[str],
         *,
         cutoff: float = 0.8,
+        randseed: int = DEFAULT_SINTAX_SEED,
     ) -> None:
-        self._run(self.sintax_argv(features, reference, out, cutoff=cutoff))
+        self._run(self.sintax_argv(features, reference, out, cutoff=cutoff, randseed=randseed))
 
     def uchime_denovo(
         self,

@@ -63,6 +63,7 @@ class FeatureRun:
     chimera_method: str | None = None
     # The alignment and phylogeny that travel with the table, and why they are absent when
     # they are (mafft or fasttree not installed, or a tree that failed).
+    taxonomy_confidence: dict[str, dict[str, float]] = field(default_factory=dict)
     alignment: str | None = None
     tree: str | None = None
     tree_method: str | None = None
@@ -88,6 +89,7 @@ class FeatureRun:
             "chimeras": self.chimeras,
             "chimera_rate": self.chimera_rate,
             "chimera_method": self.chimera_method,
+            "taxonomy_confidence": {k: dict(v) for k, v in self.taxonomy_confidence.items()},
             "alignment": self.alignment,
             "tree": self.tree,
             "tree_method": self.tree_method,
@@ -358,12 +360,16 @@ def run_feature_stages(
 
     # 3. taxonomy: against a named reference (P1.4 supplies it; skipped without one).
     taxonomy: dict[str, str] = {}
+    taxonomy_confidence: dict[str, dict[str, float]] = {}
     tax_path = taxonomy_dir / "features.tax.tsv"
     if reference is not None:
         if force or not tax_path.exists():
             taxonomy_dir.mkdir(parents=True, exist_ok=True)
             backend.taxonomy(features_path, Path(reference), tax_path, cutoff=sintax_cutoff)
         taxonomy = table.parse_sintax(tax_path)
+        # The same column carries the per-rank bootstrap; keep it, so a consumer can apply its
+        # own cutoff instead of accepting ours (the legacy kept it too).
+        taxonomy_confidence = table.parse_sintax_confidences(tax_path)
         run.stages.append("taxonomy")
 
     # 4. table: map each sample's reads to the features, then write the count table.
@@ -375,7 +381,9 @@ def run_feature_stages(
         if force or not uc_path.exists():
             backend.map_reads(fastas[accession], features_path, uc_path, identity=identity)
         per_sample[accession] = table.parse_uc(uc_path)
-    feature_table = table.build_table(features, per_sample, taxonomy)
+    feature_table = table.build_table(
+        features, per_sample, taxonomy, taxonomy_confidence
+    )
     if force or not counts_path.exists():
         table_dir.mkdir(parents=True, exist_ok=True)
         if table_format == "parquet":
@@ -492,6 +500,7 @@ def _run_dada2(
     features = table.read_features(features_path)
 
     taxonomy: dict[str, str] = {}
+    taxonomy_confidence: dict[str, dict[str, float]] = {}
     tax_path = taxonomy_dir / "features.tax.tsv"
     if reference is not None:
         if force or not tax_path.exists():
@@ -500,13 +509,18 @@ def _run_dada2(
                 features_path, Path(reference), tax_path, cutoff=sintax_cutoff
             )
         taxonomy = table.parse_sintax(tax_path)
+        # The same column carries the per-rank bootstrap; keep it, so a consumer can apply its
+        # own cutoff instead of accepting ours (the legacy kept it too).
+        taxonomy_confidence = table.parse_sintax_confidences(tax_path)
         run.stages.append("taxonomy")
 
     # DADA2 removes chimeras inside the engine (removeBimeraDenovo), so there is no
     # separate rate; record that it happened so the step is never silently absent.
     run.chimera_method = "removeBimeraDenovo"
     per_sample = _restore_sample_names(table.read_dada2_seqtab(seqtab_path), samples)
-    feature_table = table.build_table(features, per_sample, taxonomy)
+    feature_table = table.build_table(
+        features, per_sample, taxonomy, taxonomy_confidence
+    )
     if force or not counts_path.exists():
         table_dir.mkdir(parents=True, exist_ok=True)
         if table_format == "parquet":
@@ -550,6 +564,12 @@ def _summarise(
     run.features = len(feature_table.features)
     run.samples = len(feature_table.samples)
     run.reads_mapped = feature_table.total_reads
+    # The per-rank bootstrap travels with the table, so the release can ship it beside the ranks.
+    if getattr(feature_table, "taxonomy_confidence", None):
+        run.taxonomy_confidence = {
+            feature_id: dict(scores)
+            for feature_id, scores in feature_table.taxonomy_confidence.items()
+        }
     run.artifacts = {
         "features": str(features_path),
         "counts": str(counts_path),

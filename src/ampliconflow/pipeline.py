@@ -934,6 +934,7 @@ def run_pipeline(
         "sintax_cutoff": source_run.sintax_cutoff if source_run else None,
         "chimera_rate": source_run.chimera_rate if source_run else None,
         "chimera_method": source_run.chimera_method if source_run else None,
+        "sintax_randseed": 42,
         # What each run's reads were filtered with before denoising, and why. Recorded per
         # run because it differs per run (qc/filters.py reads each run's quality profile),
         # and a reader cannot otherwise tell a truncated tail from an untruncated one.

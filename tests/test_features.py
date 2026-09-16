@@ -351,3 +351,48 @@ def test_the_dada2_manifest_carries_one_filter_row_per_sample(tmp_path):
     manifest = (out / "denoise" / "samples.tsv").read_text().strip().splitlines()
     assert manifest[0].split("\t")[2:] == ["200", "2.0", "2", "20"]
     assert manifest[1].split("\t")[2:] == ["0", "3.0", "2", "25"]
+
+
+def test_sintax_confidences_are_kept_not_stripped(tmp_path):
+    """vsearch writes the per-rank bootstrap in the same column as the taxonomy.
+
+    Measured on thar with vsearch 2.31.0: column 2 is
+    `d:Bacteria(1.00),p:Actinobacteria(1.00),...,s:Streptomyces_albidoflavus(0.30)`, and the
+    pipeline used to keep only the names.
+    """
+    from ampliconflow import table as table_module
+
+    tax = tmp_path / "features.tax.tsv"
+    tax.write_text(
+        "ASV_1\td:Bacteria(1.00),p:Actinobacteria(1.00),c:Actinomycetia(1.00),"
+        "o:Streptomycetales(0.93),f:Streptomycetaceae(0.93),g:Streptomyces(0.93),"
+        "s:Streptomyces_albidoflavus(0.30)\t+\td:Bacteria,p:Actinobacteria\n"
+        "ASV_2\td:Bacteria(1.00),p:Pseudomonadota(1.00)\t+\td:Bacteria,p:Pseudomonadota\n",
+        encoding="utf-8",
+    )
+
+    scores = table_module.parse_sintax_confidences(tax)
+
+    assert scores["ASV_1"]["domain"] == 1.0
+    assert scores["ASV_1"]["species"] == 0.30
+    assert scores["ASV_1"]["order"] == 0.93
+    assert "species" not in scores["ASV_2"]  # not assigned, so no confidence either
+    # the plain taxonomy is still parsed from the same file
+    assert table_module.parse_sintax(tax)["ASV_1"].startswith("d:Bacteria(1.00)")
+
+
+def test_the_taxonomy_table_carries_confidence_columns():
+    from ampliconflow import table as table_module
+
+    features = [table_module.Feature("ASV_1", "ACGT")]
+    built = table_module.build_table(
+        features,
+        {"S1": {"ASV_1": 5}},
+        {"ASV_1": "d:Bacteria(1.00),p:Actinobacteria(0.93)"},
+        {"ASV_1": {"domain": 1.0, "phylum": 0.93}},
+    )
+
+    columns = table_module.taxonomy_columns(built)
+
+    assert columns["phylum_confidence"] == [0.93]
+    assert columns["species_confidence"] == [None]

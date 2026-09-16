@@ -91,6 +91,10 @@ class FeatureTable(BaseModel):
     reference_size_bytes: int | None = None
     read_source: str | None = None
     sintax_cutoff: float | None = None
+    # Per-rank SINTAX bootstrap, feature -> rank -> confidence. Kept rather than dropped:
+    # vsearch writes it in the same tabbedout column the taxonomy comes from, and a consumer
+    # should be able to apply its own cutoff instead of accepting ours.
+    taxonomy_confidence: dict[str, dict[str, float]] = Field(default_factory=dict)
     features: int = 0
     samples: int = 0
     reads_mapped: int = 0

@@ -475,6 +475,13 @@ def write_release(
     }
     for rank in RANKS:
         feature_columns[rank] = [taxonomy[fid][rank] for fid in feature_ids]
+    # The SINTAX bootstrap per rank, when the run kept it: a consumer can then filter a weak
+    # assignment with its own cutoff rather than ours.
+    if feature_table.taxonomy_confidence:
+        for rank in RANKS:
+            feature_columns[f"{rank}_confidence"] = [
+                (feature_table.taxonomy_confidence.get(fid) or {}).get(rank) for fid in feature_ids
+            ]
     feature_columns["assignment"] = [_text(feature_table.taxonomy.get(fid)) for fid in feature_ids]
     feature_columns["target_gene"] = [gene] * len(feature_ids)
     feature_columns["region"] = [region] * len(feature_ids)
@@ -939,11 +946,84 @@ def write_release(
             "shannon": round(entropy, 4),
             "evenness": round(entropy / math.log(richness), 4) if richness > 1 else 0.0,
         }
+    # Faith's phylogenetic diversity, from the tree that ships with this release, for the same
+    # samples. The table cannot say how much of the tree a sample spans, and that is what a
+    # phylogenetic comparison needs; the tree is already here, so the number goes with it.
+    tree_text = None
+    tree_path = run_dir / "tree" / "tree.nwk"
+    if tree_path.is_file():
+        try:
+            tree_text = tree_path.read_text(encoding="utf-8")
+        except OSError:
+            tree_text = None
+    if tree_text:
+        from ..tree import faith_pd, tree_length
+
+        try:
+            total_tree = tree_length(tree_text)
+        except ValueError:
+            total_tree = 0.0
+        for sample_position, counts in enumerate(per_sample):
+            sample = samples[sample_position]
+            if sample in control_set or sample not in diversity:
+                continue
+            present = {fid: value for fid, value in counts.items() if value}
+            try:
+                pd = faith_pd(tree_text, present)
+            except ValueError:
+                continue
+            entry = diversity[sample]
+            entry["faith_pd"] = pd
+            if total_tree:
+                entry["faith_pd_share"] = round(pd / total_tree, 4)
+
     if diversity:
-        summary["diversity"] = {
-            "method": "richness (features with a nonzero count), Shannon (natural log), "
-            "Pielou evenness",
-            "samples": diversity,
+        method = "richness (features with a nonzero count), Shannon (natural log), Pielou evenness"
+        if any("faith_pd" in entry for entry in diversity.values()):
+            method += ", Faith's phylogenetic diversity (from tree/tree.nwk, as a share of the whole tree)"
+        summary["diversity"] = {"method": method, "samples": diversity}
+
+    # How far each sample's curve has run, so a consumer can see which samples are too shallow
+    # to compare. Chao1 estimates the richness the sample implies, and Good's coverage says how
+    # much of that richness the sample actually saw. The suggested depth is the read count a
+    # rarefaction should stop at: the 10th percentile of the released samples, never below the
+    # depth floor.
+    adequacy: dict[str, dict[str, Any]] = {}
+    released_totals: list[int] = []
+    for sample_position, counts in enumerate(per_sample):
+        sample = samples[sample_position]
+        if sample in control_set:
+            continue
+        observed = [value for value in counts.values() if value]
+        total_here = sum(observed)
+        if not total_here:
+            continue
+        released_totals.append(total_here)
+        singletons = sum(1 for value in observed if value == 1)
+        doubletons = sum(1 for value in observed if value == 2)
+        richness = len(observed)
+        if doubletons:
+            chao1 = richness + (singletons * singletons) / (2 * doubletons)
+        else:
+            chao1 = richness + (singletons * (singletons - 1)) / 2
+        adequacy[sample] = {
+            "reads": total_here,
+            "richness": richness,
+            "singletons": singletons,
+            "chao1": round(chao1, 2),
+            "chao1_share": round(richness / chao1, 4) if chao1 else 1.0,
+            "good_coverage": round(1 - (singletons / total_here), 4),
+        }
+    if adequacy:
+        ordered = sorted(released_totals)
+        suggested = ordered[max(0, int(len(ordered) * 0.1) - 1)] if ordered else 0
+        suggested = max(suggested, int(publication_min_reads or 0))
+        summary["rarefaction"] = {
+            "method": "Chao1 richness estimate and Good's coverage per sample; the suggested "
+            "depth is the 10th-percentile read count, never below the depth floor",
+            "suggested_depth": suggested,
+            "shallowest_sample": min(released_totals) if released_totals else 0,
+            "samples": adequacy,
         }
 
     # QC-6: a publication depth floor, separate from the QC floor, with the samples below

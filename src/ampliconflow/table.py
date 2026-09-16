@@ -13,6 +13,8 @@ something against a named reference.
 
 from __future__ import annotations
 
+import re
+
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -103,6 +105,46 @@ def parse_sintax(path: str | Path) -> dict[str, str]:
     return taxonomy
 
 
+CONFIDENCE_RE = re.compile(r"([^(),]+?)\(([0-9.]+)\)\s*$")
+
+
+def split_confidence(assignment: str) -> dict[str, float]:
+    """The per-rank bootstrap values in a sintax assignment (`d:Bacteria(1.00),p:...(0.93)`)."""
+    scores: dict[str, float] = {}
+    for part in assignment.split(","):
+        prefix, _, name = part.partition(":")
+        # SINTAX_RANKS maps the letter to the rank name; SINTAX_LETTERS is its inverse.
+        rank = SINTAX_RANKS.get(prefix.strip().lower())
+        if rank is None:
+            continue
+        match = CONFIDENCE_RE.search(name.strip())
+        if match:
+            try:
+                scores[rank] = float(match.group(2))
+            except ValueError:
+                continue
+    return scores
+
+
+def parse_sintax_confidences(path: str | Path) -> dict[str, dict[str, float]]:
+    """Feature id -> rank -> bootstrap, from the same `--tabbedout` column as the taxonomy.
+
+    vsearch writes both in column 2 (`d:Bacteria(1.00),p:Actinobacteria(0.93),...`). The
+    pipeline used to strip the numbers and keep the names; the numbers are what let a consumer
+    filter a weak assignment, and they are already on disk.
+    """
+    confidences: dict[str, dict[str, float]] = {}
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            fields = line.rstrip("\n").split("\t")
+            if len(fields) < 2:
+                continue
+            scores = split_confidence(fields[1])
+            if scores:
+                confidences[feature_id(fields[0])] = scores
+    return confidences
+
+
 # The name each sintax rank letter carries, inverted for the QIIME-style prefixes.
 SINTAX_LETTERS: dict[str, str] = {name: letter for letter, name in SINTAX_RANKS.items()}
 QIIME_RANKS: dict[str, str] = {
@@ -167,6 +209,8 @@ class FeatureTable:
     samples: list[str]
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
     taxonomy: dict[str, str] = field(default_factory=dict)
+    # Per-rank SINTAX bootstrap, feature -> rank -> confidence, when the assignment carried it.
+    taxonomy_confidence: dict[str, dict[str, float]] = field(default_factory=dict)
 
     @property
     def total_reads(self) -> int:
@@ -180,6 +224,7 @@ def build_table(
     features: list[Feature],
     per_sample_hits: dict[str, dict[str, int]],
     taxonomy: dict[str, str] | None = None,
+    taxonomy_confidence: dict[str, dict[str, float]] | None = None,
 ) -> FeatureTable:
     """Assemble a table from ordered features and per-sample feature counts."""
     samples = sorted(per_sample_hits)
@@ -189,6 +234,7 @@ def build_table(
         samples=samples,
         counts=counts,
         taxonomy=dict(taxonomy or {}),
+        taxonomy_confidence={k: dict(v) for k, v in (taxonomy_confidence or {}).items()},
     )
 
 
@@ -213,6 +259,12 @@ def taxonomy_columns(table: FeatureTable) -> dict[str, list]:
             split_taxonomy(table.taxonomy.get(feature.id, ""))[name] for feature in table.features
         ]
     columns["assignment"] = [table.taxonomy.get(feature.id) for feature in table.features]
+    if table.taxonomy_confidence:
+        for name in SINTAX_RANKS.values():
+            columns[f"{name}_confidence"] = [
+                (table.taxonomy_confidence.get(feature.id) or {}).get(name)
+                for feature in table.features
+            ]
     return columns
 
 
