@@ -117,6 +117,10 @@ elif [ -d "$LOCKS_ROOT" ]; then
       say "stale lock: $(basename "$lock") (owner $owner is gone)"
       act rm -rf "$lock"
       LOCKS=$((LOCKS + 1))
+    elif [ -z "$owner" ] && [ -n "$(find "$lock" -maxdepth 0 -mmin +2 -print 2>/dev/null)" ]; then
+      say "stale lock: $(basename "$lock") (no owner file)"
+      act rm -rf "$lock"
+      LOCKS=$((LOCKS + 1))
     fi
   done
 fi

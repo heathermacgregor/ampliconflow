@@ -33,12 +33,21 @@ if mkdir "$LOCK" 2>/dev/null; then
   echo "${{SLURM_JOB_ID:-$$}}" > "$LOCK/owner"
   log "claimed lock"
 else
-  # A lock whose job is no longer in the queue is stale (a cancelled or killed task), so
-  # take it over rather than skipping forever. A live owner still wins.
+  # A lock is stale when its owner job is gone (cancelled or killed) or when there is no
+  # owner at all. The no-owner case is the orphan: the claimer died between `mkdir` and the
+  # owner write, or the owner file was lost, and without a rule for it the study is skipped
+  # forever (PRJEB15419, 2026-09-17). A fresh lock with no owner is left alone for one
+  # grace period, so a claim that is mid-write is not stolen; a live owner always wins.
   OWNER=$(cat "$LOCK/owner" 2>/dev/null || true)
-  ALIVE=$(squeue -h -j "$OWNER" -o "%T" 2>/dev/null | head -1 || true)
-  if [ -n "$OWNER" ] && [ -z "$ALIVE" ]; then
-    log "stale lock from job $OWNER; taking it"
+  STALE=""
+  if [ -n "$OWNER" ]; then
+    ALIVE=$(squeue -h -j "$OWNER" -o "%T" 2>/dev/null | head -1 || true)
+    [ -z "$ALIVE" ] && STALE="job $OWNER is gone"
+  elif [ -n "$(find "$LOCK" -maxdepth 0 -mmin +2 -print 2>/dev/null)" ]; then
+    STALE="no owner file, older than 2 min"
+  fi
+  if [ -n "$STALE" ]; then
+    log "stale lock ($STALE); taking it"
     rm -rf "$LOCK"
     mkdir "$LOCK" 2>/dev/null || {{ log "lock race; skip"; exit 0; }}
     echo "${{SLURM_JOB_ID:-$$}}" > "$LOCK/owner"
