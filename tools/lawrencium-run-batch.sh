@@ -55,8 +55,14 @@ DADA2_RSCRIPT="${DADA2_RSCRIPT:-$CONDA_BASE/envs/$DADA2_ENV/bin/Rscript}"
 [ -x "$DADA2_RSCRIPT" ] || DADA2_RSCRIPT=""
 
 emit() {
-  local dada2=()
+  local dada2=() shared=()
   [ -n "$DADA2_RSCRIPT" ] && dada2=(--dada2-rscript "$DADA2_RSCRIPT")
+  # Two arrays can share one lock dir and one log dir (small studies and long studies), so
+  # the reset, status and projects tools keep reading a single place.
+  [ -n "${LOCK_DIR:-}" ] && shared+=(--locks "$LOCK_DIR")
+  [ -n "${LOG_DIR:-}" ] && shared+=(--logs "$LOG_DIR")
+  [ -n "${JOB_NAME:-}" ] && shared+=(--job-name "$JOB_NAME")
+  [ -n "${ENRICH_TIMEOUT:-}" ] && shared+=(--enrich-timeout "$ENRICH_TIMEOUT")
   ampflow batch emit "$STUDIES" \
     --out "$BATCH_DIR" \
     --runs-root "${RUNS_ROOT:-$WORK/runs}" \
@@ -66,6 +72,7 @@ emit() {
     "${dada2[@]+"${dada2[@]}"}" \
     --threads "${THREADS:-4}" --jobs "${JOBS:-4}" \
     --time "${WALLTIME:-24:00:00}" \
+    "${shared[@]+"${shared[@]}"}" \
     "$@"
 }
 # PARTITION, ACCOUNT and QOS are site-specific. Some clusters reject a job with
@@ -91,7 +98,8 @@ fi
 [ -n "${PUBLISH_FLAGS:-}" ] && args+=(--publish-flags "$PUBLISH_FLAGS")
 emit "${args[@]+"${args[@]}"}"
 echo "engine: ${ENGINE:-vsearch}  dada2 Rscript: ${DADA2_RSCRIPT:-<none>}"
-echo "concurrency: ${CONCURRENCY:-<24>}"
+echo "concurrency: ${CONCURRENCY:-<24>}  jname: ${JOB_NAME:-<ampflow-batch>}"
+echo "locks/logs: ${LOCK_DIR:-<out>/locks} / ${LOG_DIR:-<out>/logs}  enrich timeout: ${ENRICH_TIMEOUT:-<default>}s"
 echo "runs: ${RUNS_ROOT:-$WORK/runs}"
 echo "releases: ${RELEASES_ROOT:-$WORK/releases}"
 echo "publish: ${PUBLISH_FLAGS:-<default lenient gate>}"

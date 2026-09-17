@@ -89,8 +89,9 @@ log "egress to ENA: $EGRESS"
 log "run {engine}: $ACC --download -> $RUNDIR"
 {ampflow} run --source ena "$ACC" --download --engine {engine} --out "$RUNDIR" {run_flags}
 log "run done (${{SECONDS}}s)"
-log "enrich: publications"
-{ampflow} enrich publications "$ACC" --run-dir "$RUNDIR" || log "enrich failed (continuing)"
+log "enrich: publications (limit {enrich_timeout}s)"
+timeout -k 60 {enrich_timeout} {ampflow} enrich publications "$ACC" --run-dir "$RUNDIR" \
+  || log "enrich failed or timed out; continuing"
 log "enrich done (${{SECONDS}}s)"
 RELEASE={releases_root}/"$ACC"-$(date +%Y%m%d)
 log "publish -> $RELEASE"
@@ -155,11 +156,17 @@ def emit(
     concurrency: int | None = None,
     walltime: str = "24:00:00",
     job_name: str = "ampflow-batch",
+    logs_dir: str | Path | None = None,
+    locks_dir: str | Path | None = None,
+    enrich_timeout: int = 1800,
 ) -> dict[str, Path]:
     """Write studies.txt, worker.sh and submit.sh. Returns the paths written."""
     directory = Path(out_dir)
-    logs = directory / "logs"
-    locks = directory / "locks"
+    directory.mkdir(parents=True, exist_ok=True)
+    # Logs and locks can be shared between two emitted arrays (small studies and long
+    # studies), so a reset, a status call or a projects report still reads one place.
+    logs = Path(logs_dir) if logs_dir else directory / "logs"
+    locks = Path(locks_dir) if locks_dir else directory / "locks"
     logs.mkdir(parents=True, exist_ok=True)
     locks.mkdir(parents=True, exist_ok=True)
 
@@ -192,6 +199,7 @@ def emit(
             engine=shlex.quote(engine),
             run_flags=run_flags.strip(),
             publish_flags=publish_flags.strip(),
+            enrich_timeout=enrich_timeout,
         ),
         encoding="utf-8",
     )

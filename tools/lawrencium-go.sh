@@ -59,6 +59,18 @@ THREADS="${THREADS:-8}"
 JOBS="${JOBS:-8}"
 WALLTIME="${WALLTIME:-48:00:00}"   # 24h tasks were hitting the wall on the long tail
 CONCURRENCY="${CONCURRENCY:-24}"
+# One enrich lookup (the paper search) ran 3.7 h on the last batch and held the whole task.
+# The worker kills it after this many seconds and carries on to publish.
+ENRICH_TIMEOUT="${ENRICH_TIMEOUT:-1800}"
+# Small studies and long studies want opposite shapes: a small study is overhead-bound and
+# wants many slots per node, a long one is read-bound and wants the cores. The sorted list is
+# cut at SPLIT_READS and each half is emitted as its own array, sharing one lock dir and one
+# log dir. SMALL_*/LARGE_* override either side.
+SPLIT_READS="${SPLIT_READS:-100000000}"
+SMALL_THREADS="${SMALL_THREADS:-4}"; SMALL_JOBS="${SMALL_JOBS:-4}"; SMALL_MEM="${SMALL_MEM:-32G}"
+SMALL_CONCURRENCY="${SMALL_CONCURRENCY:-24}"; SMALL_WALLTIME="${SMALL_WALLTIME:-$WALLTIME}"
+LARGE_THREADS="${LARGE_THREADS:-8}"; LARGE_JOBS="${LARGE_JOBS:-8}"; LARGE_MEM="${LARGE_MEM:-64G}"
+LARGE_CONCURRENCY="${LARGE_CONCURRENCY:-6}"; LARGE_WALLTIME="${LARGE_WALLTIME:-$WALLTIME}"
 # Publication-grade by default: DADA2 is the ASV standard (docs/build-vs-adopt.md) and the
 # strict release gate is what makes a release safe to combine.
 ENGINE="${ENGINE:-dada2}"
@@ -318,28 +330,70 @@ else
   echo "== order == kept ($SORT=0)"
 fi
 
+# ---- 8c. split: short studies and long studies get their own array ---------
+# The list is already sorted cheapest-first. Cut it at SPLIT_READS: the cheap half is
+# overhead-bound (activate the env, load the references, start DADA2, look up the paper) and
+# gains nothing from many cores, so it runs many-small; the expensive half is read-bound and
+# gets the cores. A study is in exactly one half, so one lock directory serves both.
+SMALL_LIST="$BATCH_DIR/studies-small.txt"
+LARGE_LIST="$BATCH_DIR/studies-large.txt"
+if [ -f "$COSTS" ] && [ -s "${SORTED:-}" ]; then
+  : > "$SMALL_LIST"
+  : > "$LARGE_LIST"
+  awk -F'\t' -v kcol="$kcol" -v split="$SPLIT_READS" -v small="$SMALL_LIST" -v large="$LARGE_LIST" '
+    FNR==NR { if ($1 ~ /^[A-Za-z]/) c[$1]=$kcol+0; next }
+    { a=$1; gsub(/[[:space:]]/,"",a); if (a=="") next;
+      n=(a in c && c[a] > 0) ? c[a] : 1e18;   # 0 reads = ENA has not counted it, not cheap
+      if (n <= split) print a > small; else print a > large }
+  ' "$COSTS" "$SORTED"
+  echo "== split == <= $SPLIT_READS reads: small ${SMALL_THREADS}x${SMALL_JOBS}c/$SMALL_CONCURRENCY, else large ${LARGE_THREADS}x${LARGE_JOBS}c/$LARGE_CONCURRENCY"
+  echo "   small: $(grep -cvE '^[[:space:]]*$' "$SMALL_LIST" || true) study(ies)"
+  echo "   large: $(grep -cvE '^[[:space:]]*$' "$LARGE_LIST" || true) study(ies)"
+else
+  echo "WARNING: no cost table or no sorted list, so no small/large split; one array" >&2
+  cp "$LIST" "$LARGE_LIST"
+  : > "$SMALL_LIST"
+fi
+
 # ---- 9. emit ---------------------------------------------------------------
-echo "== emit =="
-RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" BATCH_DIR="$BATCH_DIR" \
-PARTITION="$PARTITION" ACCOUNT="$ACCOUNT" QOS="$QOS" MEM="$MEM" \
-THREADS="$THREADS" JOBS="$JOBS" WALLTIME="$WALLTIME" CONCURRENCY="$CONCURRENCY" \
-ENGINE="$ENGINE" PUBLISH_FLAGS="$PUBLISH_FLAGS" DADA2_RSCRIPT="$DADA2_RSCRIPT" \
-READ_FILTER="$READ_FILTER" \
-TAXONOMY_REF="$TAXONOMY_REF" IDENTITY_REF="$IDENTITY_REF" \
-bash tools/lawrencium-run-batch.sh "$LIST"
+LOCKS_DIR="$BATCH_DIR/locks"
+LOGS_DIR="$BATCH_DIR/logs"
+mkdir -p "$LOCKS_DIR" "$LOGS_DIR"
+emit_side() {  # list out_dir threads jobs mem concurrency walltime label
+  echo "== emit $7 == $1 -> $2"
+  RUNS_ROOT="$RUNS_ROOT" RELEASES_ROOT="$RELEASES_ROOT" \
+  BATCH_DIR="$2" LOCK_DIR="$LOCKS_DIR" LOG_DIR="$LOGS_DIR" \
+  JOB_NAME="$JOB_NAME-$7" PARTITION="$PARTITION" ACCOUNT="$ACCOUNT" QOS="$QOS" \
+  MEM="$5" THREADS="$3" JOBS="$4" WALLTIME="$8" CONCURRENCY="$6" \
+  ENGINE="$ENGINE" PUBLISH_FLAGS="$PUBLISH_FLAGS" DADA2_RSCRIPT="$DADA2_RSCRIPT" \
+  READ_FILTER="$READ_FILTER" ENRICH_TIMEOUT="$ENRICH_TIMEOUT" \
+  TAXONOMY_REF="$TAXONOMY_REF" IDENTITY_REF="$IDENTITY_REF" \
+  bash tools/lawrencium-run-batch.sh "$1"
+}
+if [ -s "$SMALL_LIST" ]; then
+  emit_side "$SMALL_LIST" "$BATCH_DIR/small" "$SMALL_THREADS" "$SMALL_JOBS" "$SMALL_MEM" "$SMALL_CONCURRENCY" small "$SMALL_WALLTIME"
+fi
+if [ -s "$LARGE_LIST" ]; then
+  emit_side "$LARGE_LIST" "$BATCH_DIR/large" "$LARGE_THREADS" "$LARGE_JOBS" "$LARGE_MEM" "$LARGE_CONCURRENCY" large "$LARGE_WALLTIME"
+fi
 
 # ---- 10. submit ------------------------------------------------------------
-SUBMIT="$BATCH_DIR/submit.sh"
-[ -f "$SUBMIT" ] || { echo "ERROR: emit produced no $SUBMIT" >&2; exit 1; }
-echo "== submit header =="
-sed -n '1,20p' "$SUBMIT"
-echo "== submit =="
-sbatch "$SUBMIT"
+SUBMITS=()
+if [ -s "$SMALL_LIST" ]; then SUBMITS+=("$BATCH_DIR/small/submit.sh"); fi
+if [ -s "$LARGE_LIST" ]; then SUBMITS+=("$BATCH_DIR/large/submit.sh"); fi
+if [ "${#SUBMITS[@]}" -eq 0 ]; then echo "ERROR: emit produced no submit.sh" >&2; exit 1; fi
+for SUBMIT in "${SUBMITS[@]}"; do
+  if [ ! -f "$SUBMIT" ]; then echo "ERROR: no $SUBMIT" >&2; exit 1; fi
+  echo "== submit header ($SUBMIT) =="
+  sed -n '1,20p' "$SUBMIT"
+  echo "== submit =="
+  sbatch "$SUBMIT"
+done
 # Remember which code this batch was submitted with: the next run compares it and resets the
 # old outputs when it changed.
 mkdir -p "$BATCH_DIR"
 echo "$HEAD_NOW" > "$MARKER"
 echo
 echo "watch:    squeue -u $USER"
-echo "logs:     $BATCH_DIR/logs"
+echo "logs:     $LOGS_DIR"
 echo "releases: $RELEASES_ROOT"

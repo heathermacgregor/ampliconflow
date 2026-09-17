@@ -53,6 +53,29 @@ def test_emit_writes_a_job_array(tmp_path):
     assert '"$RUNDIR"/table' not in worker
 
 
+def test_emit_shares_locks_and_logs_and_bounds_the_enrich(tmp_path):
+    """Two arrays (short studies and long ones) share one lock dir and one log dir, and the
+    per-task enrich lookup is killed after enrich_timeout seconds."""
+    paths = emit(
+        ["PRJEB1", "PRJEB2"],
+        tmp_path / "batch",
+        runs_root=tmp_path / "runs",
+        releases_root=tmp_path / "releases",
+        locks_dir=tmp_path / "shared" / "locks",
+        logs_dir=tmp_path / "shared" / "logs",
+        enrich_timeout=900,
+        job_name="ampflow-batch-small",
+    )
+    worker = paths["worker"].read_text()
+    assert f'LOCK={tmp_path / "shared" / "locks"}/"$ACC"' in worker
+    assert "timeout -k 60 900 ampflow enrich publications" in worker
+    submit = paths["submit"].read_text()
+    assert "#SBATCH --job-name=ampflow-batch-small" in submit
+    assert f"#SBATCH --output={tmp_path / 'shared' / 'logs'}/%A_%a.out" in submit
+    # the out dir is still created even when the shared dirs live elsewhere
+    assert (tmp_path / "batch" / "studies.txt").is_file()
+
+
 def test_slurm_allocation_drives_the_preset(monkeypatch):
     monkeypatch.setenv("SLURM_CPUS_ON_NODE", "32")
     preset = resolve("auto")

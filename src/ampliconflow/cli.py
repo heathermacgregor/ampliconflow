@@ -1277,6 +1277,29 @@ def batch():
 @click.option("--threads", type=int, default=4, show_default=True)
 @click.option("--jobs", type=int, default=4, show_default=True, help="Runs per task")
 @click.option("--concurrency", type=int, default=None, help="Array concurrency (%%N)")
+@click.option("--job-name", "job_name", default="ampflow-batch", show_default=True)
+@click.option(
+    "--locks",
+    "locks_dir",
+    default=None,
+    type=click.Path(path_type=str),
+    help="Shared lock directory, when two arrays run one study list (default <out>/locks)",
+)
+@click.option(
+    "--logs",
+    "logs_dir",
+    default=None,
+    type=click.Path(path_type=str),
+    help="Shared log directory, when two arrays run one study list (default <out>/logs)",
+)
+@click.option(
+    "--enrich-timeout",
+    "enrich_timeout",
+    type=int,
+    default=1800,
+    show_default=True,
+    help="Seconds before the per-task enrich lookup is killed",
+)
 @click.option("--time", "walltime", default="24:00:00", show_default=True)
 @click.option("--run-flags", default="", help="Extra flags for `ampflow run`")
 @click.option("--table-reads", "table_reads", default="full", show_default=True)
@@ -1306,6 +1329,10 @@ def batch_emit(
     threads,
     jobs,
     concurrency,
+    job_name,
+    locks_dir,
+    logs_dir,
+    enrich_timeout,
     walltime,
     run_flags,
     table_reads,
@@ -1346,6 +1373,10 @@ def batch_emit(
         jobs=jobs,
         concurrency=concurrency,
         walltime=walltime,
+        job_name=job_name,
+        locks_dir=locks_dir,
+        logs_dir=logs_dir,
+        enrich_timeout=enrich_timeout,
     )
     click.echo(f"{len(accessions)} study(ies); array 0-{len(accessions) - 1}")
     for name, path in paths.items():
