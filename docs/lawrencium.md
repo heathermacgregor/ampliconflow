@@ -39,7 +39,7 @@ ampflow batch emit studies.txt \
   --releases-root ~/amplicon/releases \
   --activate ~/miniconda3 \
   --engine vsearch --threads 4 --jobs 4 \
-  --time 24:00:00
+  --time 48:00:00
 # then, after reading the header:
 sbatch ~/amplicon/batch/submit.sh
 ```
@@ -93,7 +93,8 @@ Notes:
 `emit` caps the job array at **24 concurrent tasks** (`DEFAULT_CONCURRENCY` in `batch.py`);
 pass `CONCURRENCY=N` to `lawrencium-run-batch.sh` or `--concurrency N` to `emit` to change it.
 Per task: `#SBATCH --cpus-per-task = THREADS * JOBS` (default 4 * 4 = 16) and `MEM` (32G),
-with `WALLTIME` (24h). One task is one study and all of its runs.
+with `WALLTIME` (48h; 24h tasks hit the wall on the long tail). One task is one study and
+all of its runs.
 
 Where the time goes (measured 2026-09-14): the QC/trim stage was the bottleneck and is now
 2.5-3.4x faster after the primer-matcher fix (PERF-1). The QC checkers sample at most 2,000

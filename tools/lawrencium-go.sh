@@ -33,6 +33,8 @@
 # Looser gate:    PUBLISH_FLAGS= bash tools/lawrencium-go.sh
 # Force a reset:  RESET=1 bash tools/lawrencium-go.sh
 # Spare newer:    SINCE='2026-09-15 16:42' RESET=1 bash tools/lawrencium-go.sh
+# Keep list order: SORT=0 bash tools/lawrencium-go.sh
+# Own counts file: SAMPLES=/path/to/study-samples.tsv bash tools/lawrencium-go.sh
 set -euo pipefail
 
 WORK="${WORK:-$HOME/amplicon}"
@@ -54,7 +56,7 @@ QOS="${QOS:-lr8_normal}"
 MEM="${MEM:-32G}"
 THREADS="${THREADS:-4}"
 JOBS="${JOBS:-4}"
-WALLTIME="${WALLTIME:-24:00:00}"
+WALLTIME="${WALLTIME:-48:00:00}"   # 24h tasks were hitting the wall on the long tail
 CONCURRENCY="${CONCURRENCY:-24}"
 # Publication-grade by default: DADA2 is the ASV standard (docs/build-vs-adopt.md) and the
 # strict release gate is what makes a release safe to combine.
@@ -269,6 +271,43 @@ fi
 if [ "$SMOKE" = "1" ]; then printf 'PRJEB69514\n' > "$WORK/smoke.txt"; LIST="$WORK/smoke.txt"; fi
 [ -f "$LIST" ] || { echo "ERROR: no study list at $LIST" >&2; exit 1; }
 echo "== list == $LIST ($(grep -cvE '^[[:space:]]*(#|$)' "$LIST" || true) accession(s))"
+
+# ---- 8b. order: the short studies first ------------------------------------
+# The worker takes one line per array task by index (worker.sh reads line
+# SLURM_ARRAY_TASK_ID+1), so the list order is the run order. Sorting by sample count, low
+# to high, puts the short studies in the first tasks and the long ones last, so the queue
+# drains steadily instead of ending on a long tail. The counts ship in
+# tools/study-samples.tsv (accession<TAB>sample_count, from the ENA discovery that built
+# release_01.txt). SORT=0 keeps the list order; SAMPLES=/path/to/counts.tsv overrides it.
+SORT="${SORT:-1}"
+SAMPLES="${SAMPLES:-$REPO_DIR/tools/study-samples.tsv}"
+if [ "$SORT" = "1" ]; then
+  if [ -f "$SAMPLES" ]; then
+    SORTED="$BATCH_DIR/studies-sorted.txt"
+    mkdir -p "$BATCH_DIR"
+    awk -F'\t' '
+      FNR==NR { if ($1 ~ /^[A-Za-z]/) c[$1]=$2+0; next }
+      /^[[:space:]]*#/ { next }
+      /^[[:space:]]*$/  { next }
+      { a=$1; gsub(/[[:space:]]/,"",a); if (a=="") next;
+        n=(a in c) ? c[a] : 1e18;
+        printf "%020d\t%s\n", n, a }
+    ' "$SAMPLES" "$LIST" | sort -k1,1n -k2,2 | cut -f2 > "$SORTED" || true
+    if [ -s "$SORTED" ]; then
+      n_sorted=$(grep -cvE '^[[:space:]]*(#|$)' "$SORTED" || true)
+      echo "== order == low->high n_samples ($n_sorted studies; table: $SAMPLES)"
+      echo "   first: $(head -1 "$SORTED" 2>/dev/null)"
+      echo "   last:  $(tail -1 "$SORTED" 2>/dev/null)"
+      LIST="$SORTED"
+    else
+      echo "WARNING: the sorted list came out empty; keeping $LIST" >&2
+    fi
+  else
+    echo "WARNING: no sample-count table at $SAMPLES; keeping the list order" >&2
+  fi
+else
+  echo "== order == kept ($SORT=0)"
+fi
 
 # ---- 9. emit ---------------------------------------------------------------
 echo "== emit =="
