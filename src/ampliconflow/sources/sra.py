@@ -157,6 +157,14 @@ def parse_sra_runs(xml_text: str) -> list[Run]:
             if paired
             else (LibraryLayout.SINGLE if single else LibraryLayout.SINGLE)
         )
+        strategy = next(
+            (
+                (node.text or "").strip()
+                for node in package.iter("LIBRARY_STRATEGY")
+                if (node.text or "").strip()
+            ),
+            None,
+        )
         for node in package.iter("RUN"):
             accession = (node.get("accession") or "").strip()
             if not accession:
@@ -169,6 +177,7 @@ def parse_sra_runs(xml_text: str) -> list[Run]:
                     source=DataSource.SRA,
                     layout=layout,
                     read_count=int(spots) if spots and spots.isdigit() else None,
+                    library_strategy=strategy,
                 )
             )
     return runs

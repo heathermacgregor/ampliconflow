@@ -230,6 +230,23 @@ def find(
 )
 @click.option("--max-runs", type=int, default=None, help="Cap the runs ingested from a study (ENA)")
 @click.option(
+    "--strategy",
+    "strategies",
+    multiple=True,
+    default=("AMPLICON",),
+    show_default=True,
+    help="With --source ena/sra, fetch only these library strategies; the rest are skipped "
+    "before the download. Repeat to add one; --strategy '' fetches every strategy.",
+)
+@click.option(
+    "--max-reads-per-run",
+    type=int,
+    default=20_000_000,
+    show_default=True,
+    help="With --source ena/sra, skip a run whose declared read count is above this "
+    "(0 = no cap). Keeps a metagenome with an amplicon label out of the download.",
+)
+@click.option(
     "--download/--no-download",
     default=False,
     help="With --source ena, fetch the runs' reads before processing",
@@ -363,6 +380,8 @@ def run(
     max_reads,
     table_reads,
     max_runs,
+    strategies,
+    max_reads_per_run,
     download,
     trim,
     merge_mates,
@@ -473,7 +492,7 @@ def run(
         if not target:
             raise click.ClickException("--source ena needs a study accession")
         from .cache import MetadataCache
-        from .download import download_study
+        from .download import download_study, select_runs
         from .ingest import ingest_study
         from .sources.ena import ENASource, looks_like_run
         from .sources.raw import RawStore
@@ -504,7 +523,12 @@ def run(
             click.echo("read-level stages (qc, trim, merge) need the FASTQ files; pass --download")
             return
         if runs is None:
-            runs = source_ena.fetch_runs(target)
+            runs, skipped = select_runs(
+                source_ena.fetch_runs(target),
+                strategies=strategies,
+                max_reads_per_run=max_reads_per_run,
+            )
+            _report_skipped(target, skipped)
             if max_runs:
                 runs = runs[:max_runs]
         if not runs:
@@ -522,7 +546,7 @@ def run(
         if not target:
             raise click.ClickException("--source sra needs a study or run accession")
         from .cache import MetadataCache
-        from .download import download_study
+        from .download import download_study, select_runs
         from .sources.raw import RawStore
         from .sources.sra import SRASource
         from .sources.sra import looks_like_run as sra_looks_like_run
@@ -542,7 +566,12 @@ def run(
             runs = [run]
         else:
             study = source_sra.fetch_study(target)
-            runs = source_sra.fetch_runs(target)
+            runs, skipped = select_runs(
+                source_sra.fetch_runs(target),
+                strategies=strategies,
+                max_reads_per_run=max_reads_per_run,
+            )
+            _report_skipped(target, skipped)
             click.echo(f"study {target}: {study.title or '(untitled)'}")
             click.echo(f"  {len(runs)} run(s) from SRA, reads resolved from the ENA mirror")
         if not download:
@@ -1806,18 +1835,47 @@ def refs_taxonomy_fetch(cfg, name, force, ttl_days, no_udb):
     click.echo(f"  {found['size_bytes']} bytes  sha256 {found['sha256'][:12]}")
 
 
+def _report_skipped(accession: str, skipped: list[tuple[str, str]], limit: int = 10) -> None:
+    """Say which runs the strategy/read filters kept out of the download, and why."""
+    if not skipped:
+        return
+    click.echo(f"{accession}: {len(skipped)} run(s) skipped before download")
+    for run_accession, reason in skipped[:limit]:
+        click.echo(f"  {run_accession}: {reason}")
+    if len(skipped) > limit:
+        click.echo(f"  ... and {len(skipped) - limit} more")
+
+
 @main.command()
 @click.argument("accession")
 @click.option("--out", "out_dir", required=True, type=click.Path(path_type=str))
 @click.option("--source", type=click.Choice(["ena"]), default="ena", show_default=True)
 @click.option("--max-runs", type=int, default=None, help="Cap the runs downloaded")
+@click.option(
+    "--strategy",
+    "strategies",
+    multiple=True,
+    default=("AMPLICON",),
+    show_default=True,
+    help="Download only these library strategies; the rest are skipped before the download. "
+    "Repeat to add one; --strategy '' downloads every strategy.",
+)
+@click.option(
+    "--max-reads-per-run",
+    type=int,
+    default=20_000_000,
+    show_default=True,
+    help="Skip a run whose declared read count is above this (0 = no cap).",
+)
 @click.option("--jobs", type=int, default=4, show_default=True, help="Files downloaded at once")
 @click.option("--reads-dir", default="reads", show_default=True)
 @click.pass_obj
-def download(cfg, accession, out_dir, source, max_runs, jobs, reads_dir):
+def download(
+    cfg, accession, out_dir, source, max_runs, strategies, max_reads_per_run, jobs, reads_dir
+):
     """Download a study's reads (ENA), streaming and skipping files already present."""
     from .cache import MetadataCache
-    from .download import download_study
+    from .download import download_study, select_runs
     from .sources.ena import ENASource, looks_like_run
     from .sources.raw import RawStore
 
@@ -1829,7 +1887,12 @@ def download(cfg, accession, out_dir, source, max_runs, jobs, reads_dir):
         single = source_ena.run_by_accession(accession)
         runs = [single] if single else []
     else:
-        runs = source_ena.fetch_runs(accession)
+        runs, skipped = select_runs(
+            source_ena.fetch_runs(accession),
+            strategies=strategies,
+            max_reads_per_run=max_reads_per_run,
+        )
+        _report_skipped(accession, skipped)
         if max_runs:
             runs = runs[:max_runs]
     if not runs:

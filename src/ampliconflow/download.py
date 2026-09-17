@@ -13,16 +13,61 @@ from __future__ import annotations
 
 import hashlib
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
 
 from .errors import SourceError
+from .models import Run
 
 PART_SUFFIX = ".part"
 DEFAULT_RETRIES = 3
 DEFAULT_TIMEOUT = 120.0
+
+# Amplicon reads are what this pipeline processes, and the archive labels them AMPLICON. A
+# study can carry WGS, RNA-Seq or bisulfite runs beside its 16S ones (PRJEB64334: 1,508 runs,
+# ~892 WGS), and downloading those is waste at best and terabytes at worst. Only a strategy
+# the archive declares is judged; a run the archive does not label is kept, because "not said"
+# is not "not amplicon".
+AMPLICON_STRATEGIES: tuple[str, ...] = ("AMPLICON",)
+
+# A run above this many reads is not downloaded unless the caller raises or clears the cap.
+# Amplicon runs go from thousands to a few million reads; the cap catches the run that is
+# really a metagenome wearing an amplicon label, and the deeply sequenced amplicon run that
+# would dominate a task. 0 turns the cap off.
+DEFAULT_MAX_READS_PER_RUN = 20_000_000
+
+
+def select_runs(
+    runs: Sequence[Run],
+    *,
+    strategies: Sequence[str] = AMPLICON_STRATEGIES,
+    max_reads_per_run: int | None = DEFAULT_MAX_READS_PER_RUN,
+) -> tuple[list[Run], list[tuple[str, str]]]:
+    """Split runs into (keep, dropped) by declared library strategy and a read cap.
+
+    `dropped` carries (accession, reason) so the caller can say what it skipped and why. An
+    empty `strategies` keeps every strategy; an empty or zero `max_reads_per_run` keeps every
+    size. A run with no declared strategy or no read count is kept on that axis: the archive
+    not saying is not evidence that the run is the wrong kind.
+    """
+    wanted = {s.strip().upper() for s in strategies if s and s.strip()}
+    keep: list[Run] = []
+    dropped: list[tuple[str, str]] = []
+    for run in runs:
+        strategy = (run.library_strategy or "").strip()
+        if wanted and strategy and strategy.upper() not in wanted:
+            dropped.append((run.accession, f"library_strategy {strategy} is not amplicon"))
+            continue
+        if max_reads_per_run and run.read_count and run.read_count > max_reads_per_run:
+            dropped.append(
+                (run.accession, f"{run.read_count} reads is above the {max_reads_per_run} cap")
+            )
+            continue
+        keep.append(run)
+    return keep, dropped
 
 
 def md5_file(path: str | Path) -> str:

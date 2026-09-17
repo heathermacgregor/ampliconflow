@@ -49,6 +49,10 @@ class Run(BaseModel):
     read_count: int | None = None
     urls: list[str] = Field(default_factory=list)
     checksums: list[str] = Field(default_factory=list)
+    # The archive's declared library strategy (AMPLICON, WGS, RNA-Seq, ...). It is what tells
+    # an amplicon run from a metagenomic one before the download; `None` means the archive did
+    # not say, which is not the same as "not amplicon" and is never dropped on this axis.
+    library_strategy: str | None = None
 
 
 class Study(BaseModel):

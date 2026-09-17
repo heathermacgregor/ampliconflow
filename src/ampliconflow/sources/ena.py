@@ -218,6 +218,9 @@ def _run_from_row(row: dict[str, Any]) -> Run:
         source=DataSource.ENA,
         layout=_layout(row.get("library_layout")),
         read_count=int(row["read_count"]) if row.get("read_count") else None,
+        library_strategy=(str(row.get("library_strategy")).strip() or None)
+        if row.get("library_strategy")
+        else None,
         urls=_ftp_urls(row.get("fastq_ftp")),
         checksums=_ftp_md5s(row.get("fastq_md5")),
     )
