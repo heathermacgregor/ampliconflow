@@ -54,9 +54,9 @@ SMOKE="${SMOKE:-0}"
 PARTITION="${PARTITION:-lr8}"
 ACCOUNT="${ACCOUNT:-ac_mak}"
 QOS="${QOS:-lr8_normal}"
-MEM="${MEM:-32G}"
-THREADS="${THREADS:-4}"
-JOBS="${JOBS:-4}"
+MEM="${MEM:-64G}"
+THREADS="${THREADS:-8}"
+JOBS="${JOBS:-8}"
 WALLTIME="${WALLTIME:-48:00:00}"   # 24h tasks were hitting the wall on the long tail
 CONCURRENCY="${CONCURRENCY:-24}"
 # Publication-grade by default: DADA2 is the ASV standard (docs/build-vs-adopt.md) and the
