@@ -340,11 +340,11 @@ LARGE_LIST="$BATCH_DIR/studies-large.txt"
 if [ -f "$COSTS" ] && [ -s "${SORTED:-}" ]; then
   : > "$SMALL_LIST"
   : > "$LARGE_LIST"
-  awk -F'\t' -v kcol="$kcol" -v split="$SPLIT_READS" -v small="$SMALL_LIST" -v large="$LARGE_LIST" '
+  awk -F'\t' -v kcol="$kcol" -v cutoff="$SPLIT_READS" -v small="$SMALL_LIST" -v large="$LARGE_LIST" '
     FNR==NR { if ($1 ~ /^[A-Za-z]/) c[$1]=$kcol+0; next }
     { a=$1; gsub(/[[:space:]]/,"",a); if (a=="") next;
       n=(a in c && c[a] > 0) ? c[a] : 1e18;   # 0 reads = ENA has not counted it, not cheap
-      if (n <= split) print a > small; else print a > large }
+      if (n <= cutoff) print a > small; else print a > large }
   ' "$COSTS" "$SORTED"
   echo "== split == <= $SPLIT_READS reads: small ${SMALL_THREADS}x${SMALL_JOBS}c/$SMALL_CONCURRENCY, else large ${LARGE_THREADS}x${LARGE_JOBS}c/$LARGE_CONCURRENCY"
   echo "   small: $(grep -cvE '^[[:space:]]*$' "$SMALL_LIST" || true) study(ies)"
