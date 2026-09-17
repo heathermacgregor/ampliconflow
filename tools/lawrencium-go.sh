@@ -34,7 +34,8 @@
 # Force a reset:  RESET=1 bash tools/lawrencium-go.sh
 # Spare newer:    SINCE='2026-09-15 16:42' RESET=1 bash tools/lawrencium-go.sh
 # Keep list order: SORT=0 bash tools/lawrencium-go.sh
-# Own counts file: SAMPLES=/path/to/study-samples.tsv bash tools/lawrencium-go.sh
+# Own costs file:  COSTS=/path/to/study-costs.tsv bash tools/lawrencium-go.sh
+# Order by bases:   SORT_KEY=base_count bash tools/lawrencium-go.sh
 set -euo pipefail
 
 WORK="${WORK:-$HOME/amplicon}"
@@ -272,38 +273,46 @@ if [ "$SMOKE" = "1" ]; then printf 'PRJEB69514\n' > "$WORK/smoke.txt"; LIST="$WO
 [ -f "$LIST" ] || { echo "ERROR: no study list at $LIST" >&2; exit 1; }
 echo "== list == $LIST ($(grep -cvE '^[[:space:]]*(#|$)' "$LIST" || true) accession(s))"
 
-# ---- 8b. order: the short studies first ------------------------------------
+# ---- 8b. order: the cheapest studies first ---------------------------------
 # The worker takes one line per array task by index (worker.sh reads line
-# SLURM_ARRAY_TASK_ID+1), so the list order is the run order. Sorting by sample count, low
-# to high, puts the short studies in the first tasks and the long ones last, so the queue
-# drains steadily instead of ending on a long tail. The counts ship in
-# tools/study-samples.tsv (accession<TAB>sample_count, from the ENA discovery that built
-# release_01.txt). SORT=0 keeps the list order; SAMPLES=/path/to/counts.tsv overrides it.
+# SLURM_ARRAY_TASK_ID+1), so the list order is the run order. Cost tracks reads, not
+# samples (trimming and the read filter process the full depth), so the list is sorted by
+# read_count, low to high: the short studies take the first tasks and the long ones the
+# last, and the array drains steadily instead of ending on a long tail. The costs ship in
+# tools/study-costs.tsv (study<TAB>sample_count<TAB>run_count<TAB>read_count<TAB>base_count,
+# summed from ENA read_run). SORT=0 keeps the list order; SORT_KEY picks another column
+# (sample_count, run_count, base_count); COSTS=/path/to/table.tsv overrides the file.
 SORT="${SORT:-1}"
-SAMPLES="${SAMPLES:-$REPO_DIR/tools/study-samples.tsv}"
+SORT_KEY="${SORT_KEY:-read_count}"
+COSTS="${COSTS:-$REPO_DIR/tools/study-costs.tsv}"
 if [ "$SORT" = "1" ]; then
-  if [ -f "$SAMPLES" ]; then
-    SORTED="$BATCH_DIR/studies-sorted.txt"
-    mkdir -p "$BATCH_DIR"
-    awk -F'\t' '
-      FNR==NR { if ($1 ~ /^[A-Za-z]/) c[$1]=$2+0; next }
-      /^[[:space:]]*#/ { next }
-      /^[[:space:]]*$/  { next }
-      { a=$1; gsub(/[[:space:]]/,"",a); if (a=="") next;
-        n=(a in c) ? c[a] : 1e18;
-        printf "%020d\t%s\n", n, a }
-    ' "$SAMPLES" "$LIST" | sort -k1,1n -k2,2 | cut -f2 > "$SORTED" || true
-    if [ -s "$SORTED" ]; then
-      n_sorted=$(grep -cvE '^[[:space:]]*(#|$)' "$SORTED" || true)
-      echo "== order == low->high n_samples ($n_sorted studies; table: $SAMPLES)"
-      echo "   first: $(head -1 "$SORTED" 2>/dev/null)"
-      echo "   last:  $(tail -1 "$SORTED" 2>/dev/null)"
-      LIST="$SORTED"
+  if [ -f "$COSTS" ]; then
+    kcol=$(awk -F'\t' -v k="$SORT_KEY" 'NR==1 { for (i=1;i<=NF;i++) if ($i==k) print i }' "$COSTS")
+    if [ -n "$kcol" ]; then
+      SORTED="$BATCH_DIR/studies-sorted.txt"
+      mkdir -p "$BATCH_DIR"
+      awk -F'\t' -v kcol="$kcol" '
+        FNR==NR { if ($1 ~ /^[A-Za-z]/) c[$1]=$kcol+0; next }
+        /^[[:space:]]*#/ { next }
+        /^[[:space:]]*$/  { next }
+        { a=$1; gsub(/[[:space:]]/,"",a); if (a=="") next;
+          n=(a in c && c[a] > 0) ? c[a] : 1e18;   # 0 reads = ENA has not counted it, not free
+          printf "%020d\t%s\n", n, a }
+      ' "$COSTS" "$LIST" | sort -k1,1n -k2,2 | cut -f2 > "$SORTED" || true
+      if [ -s "$SORTED" ]; then
+        n_sorted=$(grep -cvE '^[[:space:]]*(#|$)' "$SORTED" || true)
+        echo "== order == cheapest first by $SORT_KEY ($n_sorted studies; table: $COSTS)"
+        echo "   first: $(head -1 "$SORTED" 2>/dev/null)"
+        echo "   last:  $(tail -1 "$SORTED" 2>/dev/null)"
+        LIST="$SORTED"
+      else
+        echo "WARNING: the sorted list came out empty; keeping $LIST" >&2
+      fi
     else
-      echo "WARNING: the sorted list came out empty; keeping $LIST" >&2
+      echo "WARNING: no '$SORT_KEY' column in $COSTS; keeping the list order" >&2
     fi
   else
-    echo "WARNING: no sample-count table at $SAMPLES; keeping the list order" >&2
+    echo "WARNING: no cost table at $COSTS; keeping the list order" >&2
   fi
 else
   echo "== order == kept ($SORT=0)"

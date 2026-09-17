@@ -107,3 +107,5 @@ list (772 studies, median 87 samples, p75 192) at 24 concurrent is **roughly 1-3
 wall time** on lr8, queue permitting. Raise `CONCURRENCY` while the QoS allows more running
 jobs; lower it when the partition is busy. The worker skips a study that is already released,
 so a second submission only picks up what is missing.
+
+`lawrencium-go.sh` orders the list before `emit`: by `read_count`, low to high, from `tools/study-costs.tsv`, so the cheapest studies take the first array tasks and the long ones the last. `SORT=0` keeps the list order and `SORT_KEY=base_count` (or `sample_count`, `run_count`) orders by another column.
