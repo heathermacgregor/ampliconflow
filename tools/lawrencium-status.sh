@@ -11,8 +11,37 @@ set -euo pipefail
 
 WORK="${WORK:-$HOME/amplicon}"
 BATCH_DIR="${BATCH_DIR:-$WORK/batch}"
-RUNS_ROOT="${RUNS_ROOT:-/global/scratch/users/$USER/ampliconflow-runs}"
-RELEASES_ROOT="${RELEASES_ROOT:-/global/scratch/users/$USER/ampliconflow-releases}"
+# Where the batch writes: read the roots lawrencium-go.sh recorded, else find the scratch
+# base, else $WORK. guessing at one hard-coded path read a leftover directory and reported an
+# empty release list while the live one sat elsewhere.
+ROOTS_FILE="${ROOTS_FILE:-$BATCH_DIR/roots.env}"
+ENV_RUNS_ROOT="${RUNS_ROOT:-}"
+ENV_RELEASES_ROOT="${RELEASES_ROOT:-}"
+if [ -f "$ROOTS_FILE" ]; then
+  # shellcheck disable=SC1090
+  . "$ROOTS_FILE"
+fi
+[ -n "$ENV_RUNS_ROOT" ] && RUNS_ROOT="$ENV_RUNS_ROOT"
+[ -n "$ENV_RELEASES_ROOT" ] && RELEASES_ROOT="$ENV_RELEASES_ROOT"
+SCRATCH_BASES=()
+for base in "${SCRATCH:-}" "/global/scratch/users/$USER" "/global/scratch2/users/$USER" \
+            "/global/scratch/$USER" "/scratch/$USER"; do
+  [ -n "$base" ] && [ -d "$base" ] && SCRATCH_BASES+=("$base")
+done
+resolve_root() { # <name> <env value>
+  local name="$1" value="${2:-}" candidates=() base candidate
+  [ -n "$value" ] && { printf '%s' "$value"; return; }
+  for base in "${SCRATCH_BASES[@]}"; do candidates+=("$base/ampliconflow-$name"); done
+  candidates+=("$WORK/$name")
+  for candidate in "${candidates[@]}"; do
+    [ -d "$candidate" ] && [ -n "$(ls -A "$candidate" 2>/dev/null | head -1)" ] && {
+      printf '%s' "$candidate"; return; }
+  done
+  for candidate in "${candidates[@]}"; do [ -d "$candidate" ] && { printf '%s' "$candidate"; return; }; done
+  printf '%s' "${candidates[0]}"
+}
+RUNS_ROOT="$(resolve_root runs "${RUNS_ROOT:-}")"
+RELEASES_ROOT="$(resolve_root releases "${RELEASES_ROOT:-}")"
 JOB_NAME="${JOB_NAME:-ampflow-batch}"
 TAIL="${TAIL:-3}"
 LOGS="$BATCH_DIR/logs"

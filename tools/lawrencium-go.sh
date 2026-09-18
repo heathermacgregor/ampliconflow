@@ -157,6 +157,24 @@ echo "state=$STATE"
 echo "runs=$RUNS_ROOT"
 echo "releases=$RELEASES_ROOT"
 
+# Record the paths this batch uses. The read-only tools (lawrencium-projects.sh,
+# lawrencium-status.sh) read this file instead of guessing at $WORK/runs, which is a leftover
+# from before runs and releases moved off the quota'd $HOME: guessing there reported "done: 0"
+# while the live releases sat on scratch.
+ROOTS_FILE="$BATCH_DIR/roots.env"
+mkdir -p "$BATCH_DIR"
+cat > "$ROOTS_FILE" <<EOF
+# Written by tools/lawrencium-go.sh. The paths this batch uses.
+WORK=$WORK
+BATCH_DIR=$BATCH_DIR
+STATE=$STATE
+RUNS_ROOT=$RUNS_ROOT
+RELEASES_ROOT=$RELEASES_ROOT
+JOB_NAME=$JOB_NAME
+BASE=$BASE
+EOF
+echo "roots=$ROOTS_FILE"
+
 # ---- 5. a restart clears the previous batch first --------------------------
 # The array skips a study that already has a release, and the pipeline reuses a cached qc
 # report or feature table, so a code change would leave the old results in place. When the

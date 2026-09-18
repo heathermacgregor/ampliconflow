@@ -28,18 +28,45 @@ SHOW_TODO="${SHOW_TODO:-1}"
 LIST_LIMIT="${LIST_LIMIT:-0}"   # 0 = print every yet-to-run study
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# The launcher (tools/lawrencium-run-batch.sh) writes runs to $WORK/runs and releases to
-# $WORK/releases; earlier runs used the scratch paths. An explicit env var wins, then the
-# launcher's path, then scratch, so the default is right either way.
-resolve_root() { # <env value> <candidate...>
-  local value="$1"; shift
+# Where the batch actually writes. lawrencium-go.sh keeps runs and releases OFF the quota'd
+# $HOME (its step 4: scratch only) and records the paths it chose in $BATCH_DIR/roots.env. Read
+# that first. Only if it is absent does this guess, and it guesses scratch before $WORK,
+# because $WORK/runs is what a pre-move run left behind: reading it reported "done: 0" while
+# the live releases sat on scratch. An explicit env var always wins.
+ROOTS_FILE="${ROOTS_FILE:-$BATCH_DIR/roots.env}"
+ENV_RUNS_ROOT="${RUNS_ROOT:-}"
+ENV_RELEASES_ROOT="${RELEASES_ROOT:-}"
+if [ -f "$ROOTS_FILE" ]; then
+  # shellcheck disable=SC1090
+  . "$ROOTS_FILE"
+  ROOTS_SOURCE="$ROOTS_FILE"
+else
+  ROOTS_SOURCE="(no $ROOTS_FILE; discovered)"
+fi
+[ -n "$ENV_RUNS_ROOT" ] && RUNS_ROOT="$ENV_RUNS_ROOT"
+[ -n "$ENV_RELEASES_ROOT" ] && RELEASES_ROOT="$ENV_RELEASES_ROOT"
+
+SCRATCH_BASES=()
+for base in "${SCRATCH:-}" "/global/scratch/users/$USER" "/global/scratch2/users/$USER" \
+            "/global/scratch/$USER" "/scratch/$USER"; do
+  [ -n "$base" ] && [ -d "$base" ] && SCRATCH_BASES+=("$base")
+done
+
+resolve_root() { # <name> <env value>
+  local name="$1" value="${2:-}"
   [ -n "$value" ] && { printf '%s' "$value"; return; }
-  local candidate
-  for candidate in "$@"; do [ -d "$candidate" ] && { printf '%s' "$candidate"; return; }; done
-  printf '%s' "$1"
+  local candidates=() base candidate
+  for base in "${SCRATCH_BASES[@]}"; do candidates+=("$base/ampliconflow-$name"); done
+  candidates+=("$WORK/$name")
+  for candidate in "${candidates[@]}"; do
+    [ -d "$candidate" ] && [ -n "$(ls -A "$candidate" 2>/dev/null | head -1)" ] && {
+      printf '%s' "$candidate"; return; }
+  done
+  for candidate in "${candidates[@]}"; do [ -d "$candidate" ] && { printf '%s' "$candidate"; return; }; done
+  printf '%s' "${candidates[0]}"
 }
-RUNS_ROOT="$(resolve_root "${RUNS_ROOT:-}" "$WORK/runs" "/global/scratch/users/$USER/ampliconflow-runs")"
-RELEASES_ROOT="$(resolve_root "${RELEASES_ROOT:-}" "$WORK/releases" "/global/scratch/users/$USER/ampliconflow-releases")"
+RUNS_ROOT="$(resolve_root runs "${RUNS_ROOT:-}")"
+RELEASES_ROOT="$(resolve_root releases "${RELEASES_ROOT:-}")"
 LOCKS="${LOCKS:-$BATCH_DIR/locks}"
 
 # The batch's own lists, in the order it writes them. lawrencium-go.sh splits the sorted list
@@ -51,11 +78,18 @@ LOCKS="${LOCKS:-$BATCH_DIR/locks}"
 LIST_SEP=":"
 LISTS="${STUDIES:-}"
 if [ -z "$LISTS" ]; then
+  # One family of lists, never both: the split lists the launcher writes, and only if they are
+  # absent the copies batch emit leaves in each array's output directory. Reading both printed
+  # the same file twice under one name.
   split=()
-  for candidate in "$BATCH_DIR/studies-small.txt" "$BATCH_DIR/studies-large.txt" \
-                   "$BATCH_DIR/small/studies.txt" "$BATCH_DIR/large/studies.txt"; do
+  for candidate in "$BATCH_DIR/studies-small.txt" "$BATCH_DIR/studies-large.txt"; do
     [ -s "$candidate" ] && split+=("$candidate")
   done
+  if [ "${#split[@]}" -eq 0 ]; then
+    for candidate in "$BATCH_DIR/small/studies.txt" "$BATCH_DIR/large/studies.txt"; do
+      [ -s "$candidate" ] && split+=("$candidate")
+    done
+  fi
   if [ "${#split[@]}" -gt 0 ]; then
     for candidate in "${split[@]}"; do LISTS="${LISTS:+$LISTS$LIST_SEP}$candidate"; done
   else
@@ -65,7 +99,7 @@ if [ -z "$LISTS" ]; then
   fi
 fi
 
-python3 - "$LISTS" "$RUNS_ROOT" "$RELEASES_ROOT" "$LOCKS" "$SHOW_DONE" "$SHOW_TODO" "$LIST_LIMIT" <<'PY'
+python3 - "$LISTS" "$RUNS_ROOT" "$RELEASES_ROOT" "$LOCKS" "$SHOW_DONE" "$SHOW_TODO" "$LIST_LIMIT" "$ROOTS_SOURCE" <<'PY'
 import json
 import os
 import re
@@ -73,7 +107,7 @@ import sys
 import time
 from pathlib import Path
 
-lists_arg, runs_root, releases_root, locks_dir, show_done, show_todo, list_limit = sys.argv[1:8]
+lists_arg, runs_root, releases_root, locks_dir, show_done, show_todo, list_limit, roots_source = sys.argv[1:9]
 show_done, show_todo, list_limit = show_done == "1", show_todo == "1", int(list_limit)
 list_paths = [part for part in lists_arg.split(os.pathsep) if part]
 
@@ -184,6 +218,7 @@ if Path(locks_dir).is_dir():
 
 # --- roots first, so the reader sees which paths were actually read -------------------------
 print("== roots ==")
+print(f"   roots from : {roots_source}")
 print(f"   study lists: {', '.join(list_paths) if list_paths else '<none found>'}")
 print(f"   runs       : {runs_root}{'' if Path(runs_root).is_dir() else ' (missing)'}")
 print(f"   releases   : {releases_root}{'' if Path(releases_root).is_dir() else ' (missing)'}")
