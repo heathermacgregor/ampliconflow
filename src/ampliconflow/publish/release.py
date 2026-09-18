@@ -21,7 +21,7 @@ import shutil
 import statistics
 from collections.abc import Mapping
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -1329,12 +1329,32 @@ def write_release(
             fail_on_warning_checks=fail_on_warnings,
         )
         if not quality["passed"]:
-            failed = "; ".join(
-                f"{check['check']} ({check['detail']})"
+            failed = [
+                {"check": check["check"], "detail": check["detail"]}
                 for check in quality["checks"]
                 if not check["passed"]
+            ]
+            # Record the refusal in the release directory before raising. The manifest is
+            # written last, so a refused study leaves a directory holding the tables, the
+            # sequences and the summary with nothing to say why: it reads as "still
+            # publishing" forever, and every resubmit repeats the whole run to refuse again.
+            # The read-only reports read this file, and the batch worker skips a study that
+            # has one, so a refusal is legible and costs one run, not one per submission
+            # (2026-09-17: 159 studies sat in exactly this state on Lawrencium).
+            formats.write_json(
+                out / "refused.json",
+                {
+                    "study_accession": study_accession,
+                    "refused_at": datetime.now(timezone.utc).isoformat(),
+                    "reason": "release fails the quality gate",
+                    "failed": failed,
+                    "checks": quality.get("checks", []),
+                },
             )
-            raise ConfigError(f"release fails the quality gate: {failed}")
+            raise ConfigError(
+                "release fails the quality gate: "
+                + "; ".join(f"{item['check']} ({item['detail']})" for item in failed)
+            )
 
     # The alignment and the tree travel with the table. UniFrac and Faith's PD need a tree,
     # and a consumer should not have to rebuild an alignment this pipeline already made with

@@ -153,8 +153,11 @@ def release_facts(directory: Path) -> dict:
     names = entries(directory)
     manifest = load(directory / "manifest.json") if "manifest.json" in names else {}
     summary = load(directory / "summary.json") if "summary.json" in names else {}
+    refusal = load(directory / "refused.json") if "refused.json" in names else {}
     if "manifest.json" in names:
         state = "released"
+    elif refusal:
+        state = "refused"
     elif names:
         state = "staging"
     else:
@@ -179,6 +182,8 @@ def release_facts(directory: Path) -> dict:
         "created": created,
         "mtime": mtime(directory),
         "artifacts": artifacts,
+        "refusals": [item.get("check", "?") for item in (refusal.get("failed") or [])],
+        "refused_at": refusal.get("refused_at"),
     }
 
 
@@ -200,7 +205,7 @@ if Path(releases_root).is_dir():
         staging_dirs += facts["state"] == "staging"
         empty_dirs += facts["state"] == "empty"
         prev = best.get(facts["study"])
-        rank = {"released": 2, "staging": 1, "empty": 0}
+        rank = {"released": 3, "refused": 2, "staging": 1, "empty": 0}
         if prev is None or (rank[facts["state"]], facts["mtime"]) > (rank[prev["state"]], prev["mtime"]):
             best[facts["study"]] = facts
 
@@ -256,6 +261,11 @@ for study in studies:
         done.append((study, facts))
     elif study in running:
         in_progress.append((study, f"running (lock held){_age_suffix(facts)}", facts))
+    elif facts and facts["state"] == "refused":
+        reasons = ", ".join(facts["refusals"][:3]) or "see refused.json"
+        in_progress.append(
+            (study, f"refused by the release gate ({reasons}); {age(facts['mtime'])} old", facts)
+        )
     elif facts:
         shown = ",".join(facts["artifacts"][:4]) or "empty dir"
         in_progress.append(
@@ -277,6 +287,10 @@ print(f"== summary (lists: {label}, {len(studies)} studies) ==")
 print(f"   done (released) : {len(done)}")
 print(f"   in progress     : {len(in_progress)}")
 print(f"   yet to run      : {len(todo)}")
+refused_n = sum(1 for _s, f in done if False) + sum(
+    1 for _s, _state, f in in_progress if f and f["state"] == "refused")
+if refused_n:
+    print(f"   refused by the gate: {refused_n} (recorded, not retried unless the refused.json is removed)")
 if released_off_list:
     print(f"   released but not in these lists: {len(released_off_list)}")
 if other_off_list:

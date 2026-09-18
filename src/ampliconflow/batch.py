@@ -60,6 +60,12 @@ trap 'rm -rf "$LOCK" 2>/dev/null || true' EXIT
 if ls {releases_root}/"$ACC"-*/manifest.json >/dev/null 2>&1; then
   log "already released; skip"; exit 0
 fi
+# A study the release gate refused leaves refused.json behind. Skipping it is what stops the
+# same hours-long run from being repeated on every resubmission to fail the same check again;
+# delete the file (or RESET=1) to try it once more after a change.
+if ls {releases_root}/"$ACC"-*/refused.json >/dev/null 2>&1; then
+  log "refused by the release gate earlier; skip (delete the refused.json to retry)"; exit 0
+fi
 # Node-local temp fills up: twenty-four tasks writing alignment intermediates exhausted it and
 # the failure was Errno 28 at a temp write, which names no filesystem (2026-09-15). The node's
 # temp dir is used only when it has room; otherwise a directory on the same filesystem as the
