@@ -291,6 +291,31 @@ def validate_release(release_dir: str | Path) -> list[str]:
             if column not in table_columns:
                 problems.append(f"{name}: no {column} column")
 
+    # An unknown region is not by itself a fault: a run whose V-region cannot be called is
+    # still a run. But a run with no region AND no 16S call has no evidence it is 16S at all,
+    # and a mixed-marker study (PRJNA188932: 12 chitinase runs beside 14 16S ones, all
+    # AMPLICON) ships its non-16S amplicons exactly that way. The gate refuses them, because
+    # a release is a 16S release.
+    runs_path = root / "runs.parquet"
+    if runs_path.exists():
+        runs = formats.read_table(runs_path)
+        accessions = runs.get("run_accession", [])
+        genes = runs.get("target_gene", [])
+        regions = runs.get("region", [])
+        unevidenced = [
+            str(run)
+            for run, gene, region in zip(accessions, genes, regions)
+            if str(gene or "").strip() != "16S"
+            and str(region or "").strip().lower() in ("", "unknown", "none", "nan")
+        ]
+        if unevidenced:
+            shown = ", ".join(unevidenced[:5])
+            more = f" (+{len(unevidenced) - 5} more)" if len(unevidenced) > 5 else ""
+            problems.append(
+                f"runs.parquet: {len(unevidenced)} run(s) have no region and no 16S call, so "
+                f"nothing there says they are 16S: {shown}{more}"
+            )
+
     tree_block = summary.get("tree") or {}
     for key in ("tree", "alignment"):
         named = str(tree_block.get(key) or "")

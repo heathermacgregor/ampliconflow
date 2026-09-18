@@ -53,6 +53,10 @@ class Run(BaseModel):
     # an amplicon run from a metagenomic one before the download; `None` means the archive did
     # not say, which is not the same as "not amplicon" and is never dropped on this axis.
     library_strategy: str | None = None
+    # The run's own descriptive text (design description, titles, aliases). It is where a
+    # mixed-marker submission says so: 12 chitinase runs beside 14 16S ones are all
+    # AMPLICON, and only the text separates them before the download (qc/marker.py).
+    description: str | None = None
 
 
 class Study(BaseModel):

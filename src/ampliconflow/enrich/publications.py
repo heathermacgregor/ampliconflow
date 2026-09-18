@@ -92,6 +92,10 @@ class Publication(BaseModel):
     abstract: str | None = None
     methods: str | None = None  # the methods text, when a full text was read
     full_text_source: str | None = None  # jats, or pdf:pdftotext / pdf:pypdf
+    # How the paper names the study accession when the match was made on the accession:
+    # `declared` (its own data-availability statement), `reused` (someone else's dataset),
+    # `mentioned`, or `absent`. A `reused` hit is a lead, not a match (issue 3).
+    accession_role: str | None = None
     supplement_error: str | None = None  # why a supplement could not be read, when it could not
     evidence: dict[str, Any] = Field(default_factory=dict)  # what the page said, and where
     article: ArticleFacts | None = None  # captions, tables, links, supplement pointers
@@ -777,8 +781,22 @@ class PublicationFinder:
                     )
                     for what, call in strong:
                         for publication in search(f"{what} {kind}", call):
-                            publication.match = "accession"
-                            found.append(publication)
+                            # A verbatim accession in the full text is only evidence when
+                            # the paper declares the data as its own. A paper that reused
+                            # the dataset names it too (the spent-fuel paper and
+                            # PRJNA188932), so a reused or bare mention stays a lead the
+                            # organization check has to confirm.
+                            # Demote a clear reuse ("retrieved from SRA") to a lead. The
+                            # full text is not in hand at this point, so the check runs on
+                            # what we have; the role is kept for the review pass.
+                            role = accession_role(publication.abstract or "", term)
+                            publication.accession_role = role
+                            if role == "reused":
+                                publication.match = "candidate"
+                                self.candidates.append(publication)
+                            else:
+                                publication.match = "accession"
+                                found.append(publication)
                 for what, call in (
                     ("europepmc", lambda t=term: _epmc(t)),
                     ("openalex", lambda t=term: _openalex(t)),
@@ -1207,3 +1225,47 @@ def _organization_match(organization: str | None, affiliations: list[str]) -> bo
         if len(wanted & _tokens(affiliation)) >= 2:
             return True
     return False
+
+
+# Where an accession appears decides what it means. A paper that DEPOSITED the data names it
+# in its data-availability statement; a paper that REUSED it names it in the methods or a
+# comparison table ("retrieved from SRA ... for representation of the following
+# environmental communities", the spent-nuclear-fuel paper and PRJNA188932). Only the first
+# is evidence that the paper is this study's paper, which is why an accession hit alone was
+# not enough (issue 3, 2026-09-16).
+_DECLARED_CUES = re.compile(
+    r"data availability|data accessibility|availability of data|accession numbers?|"
+    r"deposited|have been deposited|submitted to|available (?:in|at|under|from) the "
+    r"(?:ena|sra|ncbi|genbank)|bio ?project",
+    re.IGNORECASE,
+)
+_REUSED_CUES = re.compile(
+    r"retrieved from|obtained from|downloaded from|previously published|publicly available|"
+    r"public data|reanalys|re-analys|comparison|we included|were retrieved",
+    re.IGNORECASE,
+)
+
+
+def accession_role(text: str | None, accession: str) -> str:
+    """How a paper names an accession: `declared`, `reused`, `mentioned`, or `absent`.
+
+    The window around each occurrence is what counts, not the whole paper: "were retrieved
+    from SRA" 40 characters away is the giveaway that the study is someone else's.
+    """
+    if not text or not accession:
+        return "absent"
+    haystack = text.lower()
+    needle = accession.lower()
+    roles: list[str] = []
+    for match in re.finditer(re.escape(needle), haystack):
+        window = haystack[max(0, match.start() - 400) : match.end() + 400]
+        if _REUSED_CUES.search(window):
+            roles.append("reused")
+        elif _DECLARED_CUES.search(window):
+            roles.append("declared")
+        else:
+            roles.append("mentioned")
+    for role in ("declared", "reused", "mentioned"):
+        if role in roles:
+            return role
+    return "absent"

@@ -209,6 +209,26 @@ def looks_like_run(accession: str) -> bool:
     return bool(_RUN_ACCESSION.match(accession))
 
 
+# The portal fields that can name the amplicon target. Joined, not chosen: a run may say it
+# in any of them, and the marker gate wants the whole sentence it was said in.
+_MARKER_TEXT_FIELDS = (
+    "design_description",
+    "description",
+    "experiment_title",
+    "experiment_alias",
+    "sample_title",
+    "sample_description",
+    "run_alias",
+    "study_title",
+)
+
+
+def _marker_text(row: dict[str, Any]) -> str | None:
+    parts = [str(row.get(field)).strip() for field in _MARKER_TEXT_FIELDS if row.get(field)]
+    joined = " | ".join(part for part in parts if part)
+    return joined or None
+
+
 def _run_from_row(row: dict[str, Any]) -> Run:
     """A Run from one portal `read_run` row."""
     accession = row["run_accession"]
@@ -221,6 +241,7 @@ def _run_from_row(row: dict[str, Any]) -> Run:
         library_strategy=(str(row.get("library_strategy")).strip() or None)
         if row.get("library_strategy")
         else None,
+        description=_marker_text(row),
         urls=_ftp_urls(row.get("fastq_ftp")),
         checksums=_ftp_md5s(row.get("fastq_md5")),
     )
