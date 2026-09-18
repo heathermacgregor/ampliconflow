@@ -1231,6 +1231,48 @@ def publish(
         click.echo("next: upload the release directory, build the site, and push")
 
 
+@main.command("tree")
+@click.argument("run_dir", type=click.Path(exists=True, file_okay=False, path_type=str))
+@click.option("--threads", type=int, default=2, show_default=True, help="Threads for the aligner")
+@click.option("--force", is_flag=True, default=False, help="Rebuild an existing alignment and tree")
+@click.pass_obj
+def tree_cmd(cfg, run_dir, threads, force):
+    """Align a run's features and build its tree beside them, in place.
+
+    A tree is an annex: the table and the counts stand without one. This exists so a study
+    whose tree was skipped, or lost to a cancelled task, can have one built later from the run
+    directory the batch worker keeps, for the cost of the alignment and the tree rather than
+    the denoise and the taxonomy. Re-publish afterwards (`ampflow publish <run-dir> --out
+    <release>`) and the tree travels with the release.
+    """
+    from .errors import EngineError
+    from .features import CLUSTER_DIR
+    from .pipeline import read_manifest
+    from .storage import formats
+    from .tree import TREE_DIR, build_tree
+
+    run_path = Path(run_dir)
+    features_fa = run_path / CLUSTER_DIR / "features.fa"
+    if not features_fa.is_file():
+        raise click.ClickException(f"no feature FASTA at {features_fa}: nothing to align")
+    try:
+        result = build_tree(features_fa, run_path / TREE_DIR, threads=threads, force=force)
+    except EngineError as error:
+        raise click.ClickException(str(error)) from error
+    if result is None:
+        raise click.ClickException("mafft and fasttree are not installed; no tree built")
+    manifest_path = run_path / "manifest.json"
+    if manifest_path.is_file():
+        record = read_manifest(run_path)
+        processing = dict(record.processing or {})
+        processing["tree"] = result.as_dict()
+        record.processing = processing
+        formats.write_text(manifest_path, record.model_dump_json(indent=2))
+    click.echo(f"alignment {result.alignment}")
+    click.echo(f"tree      {result.tree}")
+    click.echo("next: ampflow publish <run-dir> --out <release>")
+
+
 @main.command("validate-release")
 @click.argument("release_dir", type=click.Path(exists=True, file_okay=False, path_type=str))
 def validate_release_cmd(release_dir):
