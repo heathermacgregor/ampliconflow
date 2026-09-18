@@ -29,6 +29,7 @@ import httpx
 from ..cache import MetadataCache, cache_key
 from ..errors import ConfigError
 from ..models import DataSource, LibraryLayout, Run, Sample, SelectionSet, Study
+from ..net import http_get
 from .raw import RawRecord, RawStore
 
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
@@ -211,8 +212,7 @@ class SRASource:
             cached = self.cache.get(key)
             if cached is not None:
                 return cached, canonical
-        response = self.client.get(url, params=params)
-        response.raise_for_status()
+        response = http_get(self.client, url, params)
         text = response.text
         if self.cache is not None:
             self.cache.put(key, text, url=str(response.request.url))
