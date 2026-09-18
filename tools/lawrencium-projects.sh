@@ -23,7 +23,9 @@
 # A directory with the tables and the sequences but no manifest looks identical whether the
 # task was refused by the release gate, crashed or was cancelled, so the report also reads the
 # task logs and counts what actually happened: published, refused (with the failing check),
-# crashed, skipped, unfinished. SHOW_LOGS=0 hides that section.
+# crashed, skipped, unfinished. SHOW_LOGS=0 hides that section. A task killed by Slurm leaves
+# no trace at all, so the report also reads sacct for the array's task states (SHOW_JOBS=0
+# hides that) and counts what a restart quarantined under _stale-*/.
 set -euo pipefail
 
 WORK="${WORK:-$HOME/amplicon}"
@@ -32,6 +34,8 @@ SHOW_DONE="${SHOW_DONE:-1}"
 SHOW_TODO="${SHOW_TODO:-1}"
 LIST_LIMIT="${LIST_LIMIT:-0}"   # 0 = print every yet-to-run study
 SHOW_LOGS="${SHOW_LOGS:-1}"     # 0 = hide the task-log outcome section
+SHOW_JOBS="${SHOW_JOBS:-1}"     # 0 = hide the sacct job-state section
+JOB_NAME="${JOB_NAME:-ampflow-batch}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Where the batch actually writes. lawrencium-go.sh keeps runs and releases OFF the quota'd
@@ -106,7 +110,7 @@ if [ -z "$LISTS" ]; then
   fi
 fi
 
-python3 - "$LISTS" "$RUNS_ROOT" "$RELEASES_ROOT" "$LOCKS" "$SHOW_DONE" "$SHOW_TODO" "$LIST_LIMIT" "$ROOTS_SOURCE" "$LOGS_DIR" "$SHOW_LOGS" <<'PY'
+python3 - "$LISTS" "$RUNS_ROOT" "$RELEASES_ROOT" "$LOCKS" "$SHOW_DONE" "$SHOW_TODO" "$LIST_LIMIT" "$ROOTS_SOURCE" "$LOGS_DIR" "$SHOW_LOGS" "$JOB_NAME" "$SHOW_JOBS" <<'PY'
 import json
 import os
 import re
@@ -115,9 +119,10 @@ import time
 from pathlib import Path
 
 (lists_arg, runs_root, releases_root, locks_dir, show_done, show_todo, list_limit,
- roots_source, logs_dir, show_logs) = sys.argv[1:11]
+ roots_source, logs_dir, show_logs, job_name, show_jobs) = sys.argv[1:13]
 show_done, show_todo, list_limit = show_done == "1", show_todo == "1", int(list_limit)
 show_logs = show_logs == "1"
+show_jobs = show_jobs == "1"
 list_paths = [part for part in lists_arg.split(os.pathsep) if part]
 
 DATE_SUFFIX = re.compile(r"-\d{8}$")
@@ -360,6 +365,49 @@ if Path(runs_root).is_dir():
     print(f"   run dirs on disk     : {len(started)}")
 print(f"   locks held           : {len(running)}")
 print(f"   studies in the list  : {len(studies)}")
+
+# What the quarantine holds. A reset moves whole release directories under _stale-<stamp>/, so
+# the studies a relaunch cancelled are still on disk and still countable: without this, a
+# release that a restart quarantined reads as work that never happened.
+held = held_released = 0
+if Path(releases_root).is_dir():
+    for stamp in Path(releases_root).glob("_stale-*"):
+        if not stamp.is_dir():
+            continue
+        for child in stamp.iterdir():
+            if child.is_dir():
+                held += 1
+                held_released += (child / "manifest.json").is_file()
+if held:
+    print(f"   inside _stale-*      : {held} release dirs ({held_released} published)")
+
+# How the array's own tasks ended. A killed task (Slurm walltime, scancel, OOM) leaves no
+# traceback and no refusal in its log, so the log section cannot see it; sacct can, and it says
+# which of the two it was.
+if show_jobs:
+    import shutil
+    import subprocess
+
+    if shutil.which("sacct"):
+        since = time.strftime("%Y-%m-%dT%H:%M", time.localtime(time.time() - 4 * 86400))
+        try:
+            done = subprocess.run(
+                ["sacct", "-X", "-n", "-S", since, "--name",
+                 f"{job_name}-small,{job_name}-large", "--format=State%20"],
+                capture_output=True, text=True, timeout=90,
+            ).stdout
+        except Exception:
+            done = ""
+        states: dict[str, int] = {}
+        for line in done.splitlines():
+            state = line.strip().split()[0] if line.strip() else ""
+            if state:
+                states[state] = states.get(state, 0) + 1
+        if states:
+            top = sorted(states.items(), key=lambda item: -item[1])
+            print()
+            print(f"== job states (sacct --name {job_name}-small,{job_name}-large, 4 days) ==")
+            print("   " + ", ".join(f"{state} {count}" for state, count in top))
 
 # --- why the in-flight studies are where they are --------------------------------------------
 # A directory holding the tables and the sequences with no manifest looks the same whether the
