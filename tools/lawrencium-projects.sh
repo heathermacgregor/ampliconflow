@@ -42,15 +42,30 @@ RUNS_ROOT="$(resolve_root "${RUNS_ROOT:-}" "$WORK/runs" "/global/scratch/users/$
 RELEASES_ROOT="$(resolve_root "${RELEASES_ROOT:-}" "$WORK/releases" "/global/scratch/users/$USER/ampliconflow-releases")"
 LOCKS="${LOCKS:-$BATCH_DIR/locks}"
 
-# The study list the batch was emitted from, else the two shipped lists.
-STUDIES="${STUDIES:-}"
-if [ -z "$STUDIES" ]; then
-  for candidate in "$BATCH_DIR/studies.txt" "$HERE/release_01.txt" "$HERE/studies_post_microbeatlas.txt"; do
-    [ -f "$candidate" ] && { STUDIES="$candidate"; break; }
+# The batch's own lists, in the order it writes them. lawrencium-go.sh splits the sorted list
+# into studies-small.txt and studies-large.txt and emits one array per half, so the report has
+# to read BOTH halves: reading only studies.txt, which the split leaves behind, made studies
+# that were already released fall outside the list the report compared against, and the
+# summary said "done: 0" while the releases sat on disk. An explicit STUDIES still wins, and
+# ":" separates several lists.
+LIST_SEP=":"
+LISTS="${STUDIES:-}"
+if [ -z "$LISTS" ]; then
+  split=()
+  for candidate in "$BATCH_DIR/studies-small.txt" "$BATCH_DIR/studies-large.txt" \
+                   "$BATCH_DIR/small/studies.txt" "$BATCH_DIR/large/studies.txt"; do
+    [ -s "$candidate" ] && split+=("$candidate")
   done
+  if [ "${#split[@]}" -gt 0 ]; then
+    for candidate in "${split[@]}"; do LISTS="${LISTS:+$LISTS$LIST_SEP}$candidate"; done
+  else
+    for candidate in "$BATCH_DIR/studies.txt" "$HERE/release_01.txt" "$HERE/studies_post_microbeatlas.txt"; do
+      [ -f "$candidate" ] && { LISTS="$candidate"; break; }
+    done
+  fi
 fi
 
-python3 - "$STUDIES" "$RUNS_ROOT" "$RELEASES_ROOT" "$LOCKS" "$SHOW_DONE" "$SHOW_TODO" "$LIST_LIMIT" <<'PY'
+python3 - "$LISTS" "$RUNS_ROOT" "$RELEASES_ROOT" "$LOCKS" "$SHOW_DONE" "$SHOW_TODO" "$LIST_LIMIT" <<'PY'
 import json
 import os
 import re
@@ -58,8 +73,9 @@ import sys
 import time
 from pathlib import Path
 
-studies_path, runs_root, releases_root, locks_dir, show_done, show_todo, list_limit = sys.argv[1:8]
+lists_arg, runs_root, releases_root, locks_dir, show_done, show_todo, list_limit = sys.argv[1:8]
 show_done, show_todo, list_limit = show_done == "1", show_todo == "1", int(list_limit)
+list_paths = [part for part in lists_arg.split(os.pathsep) if part]
 
 DATE_SUFFIX = re.compile(r"-\d{8}$")
 CONTRACT_FILES = ("manifest.json", "summary.json", "checksums.txt")
@@ -168,21 +184,31 @@ if Path(locks_dir).is_dir():
 
 # --- roots first, so the reader sees which paths were actually read -------------------------
 print("== roots ==")
-print(f"   study list : {studies_path or '<none found>'}")
+print(f"   study lists: {', '.join(list_paths) if list_paths else '<none found>'}")
 print(f"   runs       : {runs_root}{'' if Path(runs_root).is_dir() else ' (missing)'}")
 print(f"   releases   : {releases_root}{'' if Path(releases_root).is_dir() else ' (missing)'}")
 print(f"   locks      : {locks_dir}{'' if Path(locks_dir).is_dir() else ' (missing)'}")
 
-if not studies_path or not Path(studies_path).is_file():
+readable = [path for path in list_paths if Path(path).is_file()]
+if not readable:
     print()
     print("no study list found; pass STUDIES=/path/to/studies.txt")
     raise SystemExit(0)
 
 studies = []
-for line in Path(studies_path).read_text(encoding="utf-8").splitlines():
-    accession = line.split("#", 1)[0].strip()
-    if accession:
-        studies.append(accession)
+seen: set[str] = set()
+counts = []
+for path in readable:
+    found = 0
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        accession = line.split("#", 1)[0].strip()
+        if not accession:
+            continue
+        found += 1
+        if accession not in seen:
+            seen.add(accession)
+            studies.append(accession)
+    counts.append((Path(path).name, found))
 
 def _age_suffix(facts):
     return f"; release dir {age(facts['mtime'])} old" if facts else ""
@@ -206,14 +232,20 @@ for study in studies:
         todo.append(study)
 
 
+study_set = set(studies)
+released_off_list = sorted(s for s, f in best.items() if f["state"] == "released" and s not in study_set)
+other_off_list = sorted(s for s, f in best.items() if f["state"] != "released" and s not in study_set)
+label = " + ".join(f"{name} ({count})" for name, count in counts)
+
 print()
-print(f"== summary (list: {Path(studies_path).name}, {len(studies)} studies) ==")
+print(f"== summary (lists: {label}, {len(studies)} studies) ==")
 print(f"   done (released) : {len(done)}")
 print(f"   in progress     : {len(in_progress)}")
 print(f"   yet to run      : {len(todo)}")
-
-extra = [s for s in best if s not in set(studies)]
-print(f"   released but not in this list: {len(extra)}")
+if released_off_list:
+    print(f"   released but not in these lists: {len(released_off_list)}")
+if other_off_list:
+    print(f"   release dirs not in these lists : {len(other_off_list)} (no manifest yet)")
 
 if show_done and done:
     print()
@@ -240,14 +272,24 @@ if show_todo and todo:
             print(f"   ... and {len(todo) - shown} more (raise LIST_LIMIT)")
             break
 
-if extra:
+if released_off_list:
     print()
-    print("== released, not in the study list (processed from another list) ==")
-    for study in sorted(extra)[:20]:
+    print("== released, not in these lists (processed from another list) ==")
+    print("   study              subfragment | samples | features | reads | released")
+    for study in released_off_list[:20]:
         facts = best[study]
-        print("   %-18s %s %s" % (study, facts["state"], facts["dir"].name))
-    if len(extra) > 20:
-        print(f"   ... and {len(extra) - 20} more")
+        print("   %-18s %-14s | %7s | %8s | %9s | %s" % (
+            study, facts["region"], facts["samples"], facts["features"], facts["reads"], facts["created"]))
+    if len(released_off_list) > 20:
+        print(f"   ... and {len(released_off_list) - 20} more")
+if other_off_list:
+    print()
+    print("== release dirs, not in these lists (no manifest yet) ==")
+    for study in other_off_list[:20]:
+        facts = best[study]
+        print("   %-18s %s (%s)" % (study, facts["state"], facts["dir"].name))
+    if len(other_off_list) > 20:
+        print(f"   ... and {len(other_off_list) - 20} more")
 
 print()
 print("== accounting check ==")
