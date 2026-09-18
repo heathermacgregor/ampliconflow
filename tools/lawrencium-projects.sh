@@ -1,27 +1,46 @@
 #!/bin/bash
-# Which projects are done on Lawrencium, and which have not run yet.
+# Which projects are done on Lawrencium, which are running, and which have not started.
 #
-#   bash tools/lawrencium-projects.sh              # done vs yet-to-run, with the assigned subfragment
+#   bash tools/lawrencium-projects.sh              # done vs running vs yet-to-run
 #   SHOW_DONE=0 bash tools/lawrencium-projects.sh  # hide the per-study done lines
 #   SHOW_TODO=0 bash tools/lawrencium-projects.sh  # hide the per-study yet-to-run lines
+#   LIST_LIMIT=10 bash tools/lawrencium-projects.sh
+#   RUNS_ROOT=... RELEASES_ROOT=... bash tools/lawrencium-projects.sh
 #
 # Read-only: it starts nothing and cancels nothing.
 #
-# "Done" means a release was published (a manifest.json under RELEASES_ROOT). The subfragment
-# is the region that release assigned, read from its summary.json (top-level `region`, else the
-# method-cohort labels; cohorts are regions). "Yet to run" means a study in the study list with
-# no release, no run directory and no lock. Anything between those two shows as running/started.
+# "Done" means a published release: the release directory holds manifest.json, which `publish`
+# writes LAST, beside checksums.txt. A release directory WITHOUT that manifest is a study in
+# flight: `publish` creates the directory, fills it with the tables, sequences and tree, and
+# only then writes the manifest. Counting only the complete releases is what made this tool
+# report "3 done" while the releases root held two dozen directories, so every directory on
+# disk is classified now (released / staging / empty) and the accounting section reconciles
+# the counts with the directory listing a person can see for themselves.
+#
+# The subfragment is the region the release assigned, read from its summary.json (top-level
+# `region`, else the method-cohort labels; cohorts are regions).
 set -euo pipefail
 
 WORK="${WORK:-$HOME/amplicon}"
 BATCH_DIR="${BATCH_DIR:-$WORK/batch}"
-RUNS_ROOT="${RUNS_ROOT:-/global/scratch/users/$USER/ampliconflow-runs}"
-RELEASES_ROOT="${RELEASES_ROOT:-/global/scratch/users/$USER/ampliconflow-releases}"
-LOCKS="${LOCKS:-$BATCH_DIR/locks}"
 SHOW_DONE="${SHOW_DONE:-1}"
 SHOW_TODO="${SHOW_TODO:-1}"
 LIST_LIMIT="${LIST_LIMIT:-0}"   # 0 = print every yet-to-run study
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# The launcher (tools/lawrencium-run-batch.sh) writes runs to $WORK/runs and releases to
+# $WORK/releases; earlier runs used the scratch paths. An explicit env var wins, then the
+# launcher's path, then scratch, so the default is right either way.
+resolve_root() { # <env value> <candidate...>
+  local value="$1"; shift
+  [ -n "$value" ] && { printf '%s' "$value"; return; }
+  local candidate
+  for candidate in "$@"; do [ -d "$candidate" ] && { printf '%s' "$candidate"; return; }; done
+  printf '%s' "$1"
+}
+RUNS_ROOT="$(resolve_root "${RUNS_ROOT:-}" "$WORK/runs" "/global/scratch/users/$USER/ampliconflow-runs")"
+RELEASES_ROOT="$(resolve_root "${RELEASES_ROOT:-}" "$WORK/releases" "/global/scratch/users/$USER/ampliconflow-releases")"
+LOCKS="${LOCKS:-$BATCH_DIR/locks}"
 
 # The study list the batch was emitted from, else the two shipped lists.
 STUDIES="${STUDIES:-}"
@@ -31,147 +50,214 @@ if [ -z "$STUDIES" ]; then
   done
 fi
 
-say() { printf '%s\n' "$*"; }
+python3 - "$STUDIES" "$RUNS_ROOT" "$RELEASES_ROOT" "$LOCKS" "$SHOW_DONE" "$SHOW_TODO" "$LIST_LIMIT" <<'PY'
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
 
-# --- one line per release: study, region, samples, features, reads, created -----------------
-# Reads summary.json (the light file); never reads the parquet tables. Falls back to the
-# manifest for counts when summary.json is missing.
-release_line() { # <release_dir> <study>
-  local dir="$1" study="$2" summary="$1/summary.json" manifest="$1/manifest.json"
-  python3 - "$summary" "$manifest" "$study" <<'PY' 2>/dev/null || printf '%s\t-\t-\t-\t-\t-\n' "$study"
-import json, sys
-summary_path, manifest_path, study = sys.argv[1], sys.argv[2], sys.argv[3]
+studies_path, runs_root, releases_root, locks_dir, show_done, show_todo, list_limit = sys.argv[1:8]
+show_done, show_todo, list_limit = show_done == "1", show_todo == "1", int(list_limit)
 
-def load(p):
+DATE_SUFFIX = re.compile(r"-\d{8}$")
+CONTRACT_FILES = ("manifest.json", "summary.json", "checksums.txt")
+CONTRACT_DIRS = ("studies", "samples", "runs", "features", "tables", "sequences", "tree")
+
+
+def study_of(name: str) -> str:
+    """The study in a release dir name `<study>-<YYYYMMDD>`."""
+    return DATE_SUFFIX.sub("", name)
+
+
+def load(path: Path) -> dict:
     try:
-        with open(p) as fh:
-            return json.load(fh)
+        return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return {}
 
-s, m = load(summary_path), load(manifest_path)
-region = s.get("region")
-if not region:
-    groups = (s.get("cohorts") or {}).get("groups") or []
-    labels = [g.get("label") for g in groups if isinstance(g, dict) and g.get("label")]
-    region = ", ".join(labels) if labels else "-"
-c = s.get("counts") or m.get("counts") or {}
-created = s.get("created_at") or m.get("created_at") or "-"
-print("%s\t%s\t%s\t%s\t%s\t%s" % (
-    study, region, c.get("samples", "-"), c.get("features", "-"), c.get("reads", "-"), created))
+
+def mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def age(seconds: float) -> str:
+    minutes = int(max(0.0, time.time() - seconds) // 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}h{minutes:02d}m" if hours else f"{minutes}m"
+
+
+def entries(path: Path) -> list[str]:
+    try:
+        return sorted(p.name for p in path.iterdir())
+    except OSError:
+        return []
+
+
+def release_facts(directory: Path) -> dict:
+    """Everything the report wants about one release directory."""
+    names = entries(directory)
+    manifest = load(directory / "manifest.json") if "manifest.json" in names else {}
+    summary = load(directory / "summary.json") if "summary.json" in names else {}
+    if "manifest.json" in names:
+        state = "released"
+    elif names:
+        state = "staging"
+    else:
+        state = "empty"
+    region = summary.get("region")
+    if not region:
+        groups = (summary.get("cohorts") or {}).get("groups") or []
+        labels = [g.get("label") for g in groups if isinstance(g, dict) and g.get("label")]
+        region = ", ".join(labels) if labels else "-"
+    counts = summary.get("counts") or manifest.get("counts") or {}
+    created = summary.get("created_at") or manifest.get("created_at") or "-"
+    study = manifest.get("study_accession") or summary.get("study_accession") or study_of(directory.name)
+    artifacts = [n for n in CONTRACT_FILES if n in names] + [n for n in CONTRACT_DIRS if n in names]
+    return {
+        "dir": directory,
+        "state": state,
+        "study": study,
+        "region": region,
+        "samples": counts.get("samples", "-"),
+        "features": counts.get("features", "-"),
+        "reads": counts.get("reads", "-"),
+        "created": created,
+        "mtime": mtime(directory),
+        "artifacts": artifacts,
+    }
+
+
+# --- the releases root: every directory, classified ------------------------------------------
+best: dict[str, dict] = {}
+release_dirs = 0
+quarantined = 0
+released_dirs = 0
+staging_dirs = 0
+empty_dirs = 0
+if Path(releases_root).is_dir():
+    for directory in sorted(p for p in Path(releases_root).iterdir() if p.is_dir()):
+        if directory.name.startswith("_stale-"):
+            quarantined += 1
+            continue
+        release_dirs += 1
+        facts = release_facts(directory)
+        released_dirs += facts["state"] == "released"
+        staging_dirs += facts["state"] == "staging"
+        empty_dirs += facts["state"] == "empty"
+        prev = best.get(facts["study"])
+        rank = {"released": 2, "staging": 1, "empty": 0}
+        if prev is None or (rank[facts["state"]], facts["mtime"]) > (rank[prev["state"]], prev["mtime"]):
+            best[facts["study"]] = facts
+
+# --- runs and locks: what has started -------------------------------------------------------
+started: set[str] = set()
+if Path(runs_root).is_dir():
+    for directory in Path(runs_root).iterdir():
+        if directory.is_dir() and not directory.name.startswith("_stale-") and directory.name != ".tmp":
+            started.add(directory.name)
+running: set[str] = set()
+if Path(locks_dir).is_dir():
+    for directory in Path(locks_dir).iterdir():
+        if directory.is_dir():
+            running.add(directory.name)
+
+# --- roots first, so the reader sees which paths were actually read -------------------------
+print("== roots ==")
+print(f"   study list : {studies_path or '<none found>'}")
+print(f"   runs       : {runs_root}{'' if Path(runs_root).is_dir() else ' (missing)'}")
+print(f"   releases   : {releases_root}{'' if Path(releases_root).is_dir() else ' (missing)'}")
+print(f"   locks      : {locks_dir}{'' if Path(locks_dir).is_dir() else ' (missing)'}")
+
+if not studies_path or not Path(studies_path).is_file():
+    print()
+    print("no study list found; pass STUDIES=/path/to/studies.txt")
+    raise SystemExit(0)
+
+studies = []
+for line in Path(studies_path).read_text(encoding="utf-8").splitlines():
+    accession = line.split("#", 1)[0].strip()
+    if accession:
+        studies.append(accession)
+
+def _age_suffix(facts):
+    return f"; release dir {age(facts['mtime'])} old" if facts else ""
+
+
+done, in_progress, todo = [], [], []
+for study in studies:
+    facts = best.get(study)
+    if facts and facts["state"] == "released":
+        done.append((study, facts))
+    elif study in running:
+        in_progress.append((study, f"running (lock held){_age_suffix(facts)}", facts))
+    elif facts:
+        shown = ",".join(facts["artifacts"][:4]) or "empty dir"
+        in_progress.append(
+            (study, f"{facts['state']} (no manifest.json; {age(facts['mtime'])} old; {shown})", facts)
+        )
+    elif study in started:
+        in_progress.append((study, "started (run dir; no release yet)", None))
+    else:
+        todo.append(study)
+
+
+print()
+print(f"== summary (list: {Path(studies_path).name}, {len(studies)} studies) ==")
+print(f"   done (released) : {len(done)}")
+print(f"   in progress     : {len(in_progress)}")
+print(f"   yet to run      : {len(todo)}")
+
+extra = [s for s in best if s not in set(studies)]
+print(f"   released but not in this list: {len(extra)}")
+
+if show_done and done:
+    print()
+    print("== done (release published; subfragment = assigned region) ==")
+    print("   study              subfragment | samples | features | reads | released")
+    for study, facts in done:
+        print("   %-18s %-14s | %7s | %8s | %9s | %s" % (
+            study, facts["region"], facts["samples"], facts["features"], facts["reads"], facts["created"]))
+
+if in_progress:
+    print()
+    print("== in progress (no complete release yet) ==")
+    for study, state, _facts in in_progress:
+        print("   %-18s %s" % (study, state))
+
+if show_todo and todo:
+    print()
+    print(f"== yet to run ({len(todo)}) ==")
+    shown = 0
+    for study in todo:
+        print(f"   {study}")
+        shown += 1
+        if list_limit > 0 and shown >= list_limit:
+            print(f"   ... and {len(todo) - shown} more (raise LIST_LIMIT)")
+            break
+
+if extra:
+    print()
+    print("== released, not in the study list (processed from another list) ==")
+    for study in sorted(extra)[:20]:
+        facts = best[study]
+        print("   %-18s %s %s" % (study, facts["state"], facts["dir"].name))
+    if len(extra) > 20:
+        print(f"   ... and {len(extra) - 20} more")
+
+print()
+print("== accounting check ==")
+if Path(releases_root).is_dir():
+    print(f"   release dirs on disk : {release_dirs} "
+          f"({released_dirs} released, {staging_dirs} staging, {empty_dirs} empty)")
+    if quarantined:
+        print(f"   quarantined          : {quarantined} under _stale-*")
+if Path(runs_root).is_dir():
+    print(f"   run dirs on disk     : {len(started)}")
+print(f"   locks held           : {len(running)}")
+print(f"   studies in the list  : {len(studies)}")
 PY
-}
-
-say "== roots =="
-say "   study list : ${STUDIES:-<none found>}"
-say "   runs       : $RUNS_ROOT"
-say "   releases   : $RELEASES_ROOT"
-say "   locks      : $LOCKS"
-if [ -z "$STUDIES" ] || [ ! -f "$STUDIES" ]; then
-  say ""
-  say "no study list found; pass STUDIES=/path/to/studies.txt"
-  exit 0
-fi
-
-# --- gather what exists ---------------------------------------------------------------------
-# newest release per study, keyed by the release's own study_accession (dir names are
-# <study>-<date>, but the manifest is authoritative).
-declare -A released_dir released_region released_counts released_at released_when
-if [ -d "$RELEASES_ROOT" ]; then
-  while IFS= read -r dir; do
-    [ -f "$dir/manifest.json" ] || continue
-    acc="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("study_accession",""))' "$dir/manifest.json" 2>/dev/null || true)"
-    [ -n "$acc" ] || continue
-    mtime="$(stat -c %Y "$dir" 2>/dev/null || echo 0)"
-    prev="${released_when[$acc]:-0}"
-    if [ "$mtime" -ge "$prev" ]; then
-      released_when["$acc"]="$mtime"
-      released_dir["$acc"]="$dir"
-    fi
-  done < <(find "$RELEASES_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name '_stale-*' 2>/dev/null)
-fi
-
-declare -A running started
-if [ -d "$LOCKS" ]; then
-  while IFS= read -r lock; do running["$(basename "$lock")"]=1; done < <(find "$LOCKS" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)
-fi
-if [ -d "$RUNS_ROOT" ]; then
-  while IFS= read -r rundir; do
-    base="$(basename "$rundir")"
-    case "$base" in _stale-*|.tmp) continue ;; esac
-    [ -z "${released_dir[$base]:-}" ] && started["$base"]=1
-  done < <(find "$RUNS_ROOT" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)
-fi
-
-# --- classify the list ----------------------------------------------------------------------
-done_lines=(); run_lines=(); todo_lines=()
-ndone=0; nrun=0; ntodo=0
-while IFS= read -r study; do
-  study="$(printf '%s' "$study" | tr -d '[:space:]')"
-  [ -n "$study" ] || continue
-  case "$study" in '#'*) continue ;; esac
-  if [ -n "${released_dir[$study]:-}" ]; then
-    ndone=$((ndone + 1))
-    line="$(release_line "${released_dir[$study]}" "$study")"
-    done_lines+=("   $(printf '%s' "$line" | awk -F'\t' '{printf "%-18s %-14s | %7s | %8s | %9s | %s", $1, $2, $3, $4, $5, $6}')")
-  elif [ -n "${running[$study]:-}" ] || [ -n "${started[$study]:-}" ]; then
-    nrun=$((nrun + 1))
-    state="started"; [ -n "${running[$study]:-}" ] && state="running (lock held)"
-    run_lines+=("$(printf '   %-18s %s' "$study" "$state")")
-  else
-    ntodo=$((ntodo + 1))
-    todo_lines+=("   $study")
-  fi
-done < "$STUDIES"
-
-nlist=$((ndone + nrun + ntodo))
-
-say ""
-say "== summary (list: $(basename "$STUDIES"), $nlist studies) =="
-say "   done (released) : $ndone"
-say "   in progress     : $nrun"
-say "   yet to run      : $ntodo"
-
-# releases whose study is not in the list (processed from another list)
-extra=0
-for acc in "${!released_dir[@]}"; do
-  if ! grep -qxF "$acc" "$STUDIES" 2>/dev/null; then
-    [ -f "${released_dir[$acc]}/manifest.json" ] && extra=$((extra + 1)) || true
-  fi
-done
-say "   released but not in this list: $extra"
-
-if [ "$SHOW_DONE" = 1 ] && [ "$ndone" -gt 0 ]; then
-  say ""
-  say "== done (release published; subfragment = assigned region) =="
-  say "   study              subfragment | samples | features | reads | released"
-  for line in "${done_lines[@]}"; do say "$line"; done
-fi
-
-if [ "$nrun" -gt 0 ]; then
-  say ""
-  say "== in progress (no release yet) =="
-  for line in "${run_lines[@]}"; do say "$line"; done
-fi
-
-if [ "$SHOW_TODO" = 1 ] && [ "$ntodo" -gt 0 ]; then
-  say ""
-  say "== yet to run ($ntodo) =="
-  shown=0
-  for line in "${todo_lines[@]}"; do
-    say "$line"
-    shown=$((shown + 1))
-    if [ "$LIST_LIMIT" -gt 0 ] && [ "$shown" -ge "$LIST_LIMIT" ]; then
-      say "   ... and $((ntodo - shown)) more (raise LIST_LIMIT)"
-      break
-    fi
-  done
-fi
-
-say ""
-say "== accounting check =="
-if [ -d "$RELEASES_ROOT" ]; then
-  say "   release dirs on disk: $(find "$RELEASES_ROOT" -mindepth 1 -maxdepth 1 -type d ! -name '_stale-*' 2>/dev/null | wc -l)"
-  stale="$(find "$RELEASES_ROOT" -mindepth 1 -maxdepth 1 -type d -name '_stale-*' 2>/dev/null | wc -l)"
-  [ "$stale" -gt 0 ] && say "   ($stale quarantined set(s) under _stale-*)"
-fi
