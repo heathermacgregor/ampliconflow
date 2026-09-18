@@ -92,3 +92,39 @@ def test_a_deep_tree_does_not_exhaust_the_stack():
     assert tree_length(nwk) == round(0.01 * (5000 + 4998 - 1) + 0.01, 6) or tree_length(nwk) > 0
     assert faith_pd(nwk, {f"t{i}": 1 for i in range(1, 5001)}) > 0
     assert faith_pd(nwk, {"t1": 1}) > 0
+
+
+def test_an_empty_alignment_from_a_killed_run_is_rebuilt_not_reused(tmp_path: Path) -> None:
+    """A zero-byte features.aligned.fa must not be handed to FastTree.
+
+    Lawrencium, 2026-09-17: "fasttree failed (1): Cannot read .../features.aligned.fa". The
+    file existed, so the aligner was skipped and an empty file went to the builder.
+    """
+    features = tmp_path / "features.fa"
+    features.write_text(">f1\nACGT\n>f2\nACGA\n")
+    tree_dir = tmp_path / "tree"
+    tree_dir.mkdir()
+    (tree_dir / "features.aligned.fa").write_text("")   # the stale artifact
+    calls: list[list[str]] = []
+
+    result = build_tree(features, tree_dir, runner=_runner(calls), finder=_finder)
+
+    assert result is not None
+    assert Path(result.alignment).read_text().startswith(">f1")
+    assert Path(result.tree).exists()
+    assert any(Path(argv[0]).name == "mafft" and "--auto" in argv for argv in calls)
+
+
+def test_an_empty_tree_from_a_killed_run_is_rebuilt(tmp_path: Path) -> None:
+    features = tmp_path / "features.fa"
+    features.write_text(">f1\nACGT\n>f2\nACGA\n")
+    tree_dir = tmp_path / "tree"
+    tree_dir.mkdir()
+    (tree_dir / "features.aligned.fa").write_text(">f1\nACGT-\n>f2\nACGA-\n")
+    (tree_dir / "tree.nwk").write_text("")              # the stale artifact
+    calls: list[list[str]] = []
+
+    result = build_tree(features, tree_dir, runner=_runner(calls), finder=_finder)
+
+    assert result is not None
+    assert Path(result.tree).read_text().startswith("((f1")

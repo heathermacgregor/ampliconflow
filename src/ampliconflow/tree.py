@@ -59,6 +59,20 @@ class TreeRun:
         }
 
 
+def _usable(path: Path) -> bool:
+    """Whether a stage's output is worth keeping: present and not empty.
+
+    A run killed mid-stage leaves a zero-byte file behind. `exists()` called that done, so the
+    next attempt skipped the aligner and handed an empty file to FastTree, which fails with
+    "Cannot read .../features.aligned.fa" and reads like a fasttree problem when it is a stale
+    artifact (Lawrencium, 2026-09-17). Empty is not a product of either stage.
+    """
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
 def _version(argv: list[str], runner: Runner) -> str | None:
     """The tool's version, from wherever it prints it (mafft uses stderr, fasttree stdout)."""
     code, out, err = runner(argv)
@@ -89,16 +103,20 @@ def build_tree(
     target.mkdir(parents=True, exist_ok=True)
     alignment = target / ALIGNED_SUFFIX
     tree = target / TREE_SUFFIX
-    if force or not alignment.exists():
+    if force or not _usable(alignment):
         code, out, err = run([aligner, "--auto", "--thread", str(threads), str(features_fa)])
         if code != 0 or not out.strip():
             raise EngineError(f"{ALIGNER} failed ({code}): {(err or out).strip()[:200]}")
         formats.write_text(alignment, out if out.endswith("\n") else out + "\n")
-    if force or not tree.exists():
+        if not _usable(alignment):
+            raise EngineError(f"{ALIGNER} wrote no alignment to {alignment}")
+    if force or not _usable(tree):
         code, out, err = run([builder, "-nt", "-quiet", str(alignment)])
         if code != 0 or not out.strip():
             raise EngineError(f"{BUILDER} failed ({code}): {(err or out).strip()[:200]}")
         formats.write_text(tree, out if out.endswith("\n") else out + "\n")
+        if not _usable(tree):
+            raise EngineError(f"{BUILDER} wrote no tree to {tree}")
     return TreeRun(
         alignment=str(alignment),
         tree=str(tree),
