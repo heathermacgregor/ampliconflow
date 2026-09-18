@@ -19,6 +19,11 @@
 #
 # The subfragment is the region the release assigned, read from its summary.json (top-level
 # `region`, else the method-cohort labels; cohorts are regions).
+#
+# A directory with the tables and the sequences but no manifest looks identical whether the
+# task was refused by the release gate, crashed or was cancelled, so the report also reads the
+# task logs and counts what actually happened: published, refused (with the failing check),
+# crashed, skipped, unfinished. SHOW_LOGS=0 hides that section.
 set -euo pipefail
 
 WORK="${WORK:-$HOME/amplicon}"
@@ -26,6 +31,7 @@ BATCH_DIR="${BATCH_DIR:-$WORK/batch}"
 SHOW_DONE="${SHOW_DONE:-1}"
 SHOW_TODO="${SHOW_TODO:-1}"
 LIST_LIMIT="${LIST_LIMIT:-0}"   # 0 = print every yet-to-run study
+SHOW_LOGS="${SHOW_LOGS:-1}"     # 0 = hide the task-log outcome section
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Where the batch actually writes. lawrencium-go.sh keeps runs and releases OFF the quota'd
@@ -68,6 +74,7 @@ resolve_root() { # <name> <env value>
 RUNS_ROOT="$(resolve_root runs "${RUNS_ROOT:-}")"
 RELEASES_ROOT="$(resolve_root releases "${RELEASES_ROOT:-}")"
 LOCKS="${LOCKS:-$BATCH_DIR/locks}"
+LOGS_DIR="${LOGS_DIR:-$BATCH_DIR/logs}"
 
 # The batch's own lists, in the order it writes them. lawrencium-go.sh splits the sorted list
 # into studies-small.txt and studies-large.txt and emits one array per half, so the report has
@@ -99,7 +106,7 @@ if [ -z "$LISTS" ]; then
   fi
 fi
 
-python3 - "$LISTS" "$RUNS_ROOT" "$RELEASES_ROOT" "$LOCKS" "$SHOW_DONE" "$SHOW_TODO" "$LIST_LIMIT" "$ROOTS_SOURCE" <<'PY'
+python3 - "$LISTS" "$RUNS_ROOT" "$RELEASES_ROOT" "$LOCKS" "$SHOW_DONE" "$SHOW_TODO" "$LIST_LIMIT" "$ROOTS_SOURCE" "$LOGS_DIR" "$SHOW_LOGS" <<'PY'
 import json
 import os
 import re
@@ -107,8 +114,10 @@ import sys
 import time
 from pathlib import Path
 
-lists_arg, runs_root, releases_root, locks_dir, show_done, show_todo, list_limit, roots_source = sys.argv[1:9]
+(lists_arg, runs_root, releases_root, locks_dir, show_done, show_todo, list_limit,
+ roots_source, logs_dir, show_logs) = sys.argv[1:11]
 show_done, show_todo, list_limit = show_done == "1", show_todo == "1", int(list_limit)
+show_logs = show_logs == "1"
 list_paths = [part for part in lists_arg.split(os.pathsep) if part]
 
 DATE_SUFFIX = re.compile(r"-\d{8}$")
@@ -351,4 +360,72 @@ if Path(runs_root).is_dir():
     print(f"   run dirs on disk     : {len(started)}")
 print(f"   locks held           : {len(running)}")
 print(f"   studies in the list  : {len(studies)}")
+
+# --- why the in-flight studies are where they are --------------------------------------------
+# A directory holding the tables and the sequences with no manifest looks the same whether the
+# task was refused by the release gate, crashed, or was cancelled mid-publish, and the report
+# cannot tell them apart. The task log can: the worker writes its timeline there, with the
+# study in every line. Read the tail of each log (the end state is at the end) and count what
+# happened, so "why so few releases" is answered here instead of by hand at a shell prompt.
+LOG_TAIL_BYTES = 500_000
+LOG_FILES = 600
+
+
+def tail_text(path: Path) -> str:
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - LOG_TAIL_BYTES))
+            return handle.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+logs = Path(logs_dir)
+if logs.is_dir():
+    files = sorted((f for f in logs.glob("*.out") if f.is_file()),
+                   key=mtime, reverse=True)[:LOG_FILES]
+    published = refused = crashed = skipped = unfinished = 0
+    reasons: dict[str, int] = {}
+    for path in files:
+        text = tail_text(path)
+        if "already released; skip" in text or "refused by the release gate earlier; skip" in text:
+            skipped += 1
+            continue
+        if "published " in text:
+            published += 1
+            continue
+        if "fails the quality gate" in text:
+            refused += 1
+            for line in text.splitlines():
+                if "fails the quality gate" not in line:
+                    continue
+                detail = line.split("quality gate:", 1)[-1]
+                for item in detail.split(";"):
+                    name = item.strip().split("(")[0].strip()
+                    if name:
+                        reasons[name] = reasons.get(name, 0) + 1
+            continue
+        if "Traceback (most recent call last)" in text or "Error:" in text:
+            crashed += 1
+            continue
+        unfinished += 1
+    if show_logs:
+        print()
+        print(f"== task logs ({logs_dir}) ==")
+        print(f"   logs read        : {len(files)}"
+              + (f" (newest: {files[0].name})" if files else ""))
+        print(f"   published        : {published}")
+        print(f"   refused by gate  : {refused}")
+        print(f"   crashed          : {crashed}")
+        print(f"   skipped          : {skipped} (already released, or refused earlier)")
+        print(f"   unfinished       : {unfinished}")
+        if reasons:
+            top = sorted(reasons.items(), key=lambda item: -item[1])[:5]
+            print("   the gate refuses on: " + ", ".join(f"{name} ({count})" for name, count in top))
+        if files:
+            print(f"   newest task ({files[0].name}) ends with:")
+            for line in tail_text(files[0]).splitlines()[-6:]:
+                print(f"      {line}")
 PY
