@@ -180,7 +180,12 @@ def _read_entry(name: str, payload: bytes, facts: SupplementFacts, *, depth: int
         tables = (
             _ods_tables(payload, name) if suffix in SHEET_SUFFIXES else _xlsx_tables(payload, name)
         )
-        _collect_tables(tables, facts, name)
+        if tables:
+            facts.tables.extend(tables)
+        else:
+            # 23 supplements were fetched and yielded nothing with no reason recorded, which
+            # makes a bad sniffer indistinguishable from a table-less supplement (2026-09-19).
+            facts.unread.append(f"{name}: no table accepted ({_sheet_report(payload)})")
     elif suffix in DOC_SUFFIXES:
         tables = _docx_tables(payload, name)
         kind = "table" if tables else "document"
@@ -231,6 +236,28 @@ def _read_entry(name: str, payload: bytes, facts: SupplementFacts, *, depth: int
         entry.unread = "PDF text could not be extracted (no pdftotext, and pypdf failed)"
         facts.unread.append(f"{name}: PDF text could not be extracted")
     facts.files.append(entry)
+
+
+def _sheet_report(data: bytes) -> str:
+    """What the reader saw in a sheet file that produced no accepted table.
+
+    A reason that says "3 rows, widest 2 columns" tells a sniffer problem from a supplement that
+    is prose, which "no table found inside" never could.
+    """
+    try:
+        entries = _entries(data)
+    except Exception:  # noqa: BLE001 - the report must never be the thing that fails
+        entries = None
+    if entries:
+        return f"{len(entries)} entr{'y' if len(entries) == 1 else 'ies'} in the container"
+    try:
+        rows = list(csv.reader(io.StringIO(data.decode("utf-8", "replace"))))
+    except Exception:  # noqa: BLE001
+        return "not readable as delimited text"
+    if not rows:
+        return "no rows"
+    width = max(len(row) for row in rows)
+    return f"{len(rows)} row(s), widest {width} column(s)"
 
 
 def _collect_tables(tables: list[SupplementTable], facts: SupplementFacts, name: str) -> None:

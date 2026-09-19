@@ -186,6 +186,13 @@ def bucket_artifact(artifact: dict[str, Any]) -> dict[str, Any]:
     return artifact
 
 
+def _evidence_names_the_accession(publication: Any) -> bool:
+    """Whether a record's own evidence block carries the study accession."""
+    evidence = getattr(publication, "evidence", None) or {}
+    match = (evidence.get("match") or {}) if isinstance(evidence, dict) else {}
+    return bool(match.get("accession"))
+
+
 def _first(pattern: re.Pattern[str], text: str) -> str | None:
     """First regex match in a string, or None."""
     match = pattern.search(text or "")
@@ -884,8 +891,16 @@ class PublicationFinder:
                             score >= TITLE_CANDIDATE_THRESHOLD
                             and shared >= TITLE_CANDIDATE_MIN_SHARED
                         ):
-                            publication.match = "candidate"
-                            self.candidates.append(publication)
+                            if score >= 0.999 and _evidence_names_the_accession(publication):
+                                # An exact title plus the accession in the record's own evidence
+                                # is stronger than an affiliation we may simply have failed to
+                                # extract. The organization stays the tie-breaker for a loose
+                                # title, not a veto on an exact one (2026-09-19).
+                                publication.match = "verified"
+                                found.append(publication)
+                            else:
+                                publication.match = "candidate"
+                                self.candidates.append(publication)
 
         # Last resort, and the one that matches a plain web search: a paywalled paper names
         # its accession only in its data-availability statement, which the open indexes do
