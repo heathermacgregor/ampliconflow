@@ -226,9 +226,7 @@ def report(ledger: Ledger, studies: list[str], jobs: dict, show: int = 20) -> No
         print(f"  STRANDED {a:20s} {newest.path}")
     if jobs:
         print(f"failed jobs         : {jobs['failed_jobs']}")
-        print(
-            f"  published anyway  : {jobs['published_live']}   (exit code only, the release is on disk)"
-        )
+        print(f"  published anyway  : {jobs['published_live']}  (exit code only, release on disk)")
         print(f"  published, gone   : {jobs['published_missing']}")
         print(f"  gate-refused      : {jobs['gate_refused']}")
         print(f"  no log            : {jobs['no_log']}")
