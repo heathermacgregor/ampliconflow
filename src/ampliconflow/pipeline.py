@@ -792,7 +792,12 @@ def run_pipeline(
                     f"({stats.get('note', 'no reads aligned')}); the unfiltered reads were kept"
                 )
                 continue
-            reads_by_run[accession] = target
+            # The filter removes its own output when it dropped nothing (a full second copy of
+            # the reads is not worth the disk) and returns the path to use instead. Taking the
+            # returned path is the contract; assuming the filtered name pointed the engine at a
+            # file that no longer existed and dada2 stopped with "input file missing" on every
+            # run whose reads were already all 16S (PRJDB6782, 133 of 233 runs, 2026-09-19).
+            reads_by_run[accession] = Path(str(stats.get("output") or target))
         if filtered_stats:
             kept = sum(int(stats["kept"]) for stats in filtered_stats.values())
             total = sum(int(stats["reads"]) for stats in filtered_stats.values())
