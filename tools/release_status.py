@@ -89,15 +89,17 @@ def scan_releases(root: Path) -> Ledger:
     for summary in root.rglob("summary.json"):
         rel = summary.parent.relative_to(root)
         parts = rel.parts
-        if len(parts) == 2 and parts[0].startswith(QUARANTINE_PREFIX):
-            name = parts[1]
+        if any(part.startswith(QUARANTINE_PREFIX) for part in parts):
+            name = parts[-1]
             ledger.stale[accession(name)].append(
                 Release(summary.parent, name, accession(name), True)
             )
-        elif len(parts) == 1:
-            ledger.live[accession(rel.name)] = Release(
-                summary.parent, rel.name, accession(rel.name), False
-            )
+        else:
+            # any depth: a strict depth-1 rule silently dropped 19 of the 110 release
+            # directories on Lawrencium (2026-09-18)
+            key = accession(rel.name)
+            if key not in ledger.live:
+                ledger.live[key] = Release(summary.parent, rel.name, key, False)
     return ledger
 
 
