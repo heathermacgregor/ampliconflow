@@ -1745,9 +1745,21 @@ def enrich_publications(
             ENASource(cache=response_cache, store=RawStore(cfg.path("raw"))).sample_rows(accession)
             or None
         )
+    if not samples and run_dir:
+        # The run already holds the archive sample rows the pipeline ingested, and the enrich
+        # path must use them: the ENA fetch can come back empty, and then the paper has nothing
+        # to merge against and every release reports no sample metadata (Rue, 2026-09-19).
+        existing = Path(run_dir) / "metadata" / f"{accession}.samples.json"
+        if existing.exists():
+            samples = formats.read_json(existing) or None
+            if samples:
+                artifact["samples_source"] = str(existing)
     if samples:
         artifact["samples"], artifact["link"] = link_artifact(artifact, samples)
-    if samples and isinstance(artifact.get("samples"), dict) and artifact["samples"]:
+    sample_records = artifact.get("samples") if isinstance(artifact.get("samples"), dict) else {}
+    if not sample_records and isinstance(samples, dict):
+        sample_records = samples
+    if sample_records:
         # Either source may carry any field, so the archive record and the paper (with its SI)
         # merge field by field, and the merge keeps where each value came from and what
         # disagreed, rather than letting one source overwrite the other (Rue, 2026-09-19).
@@ -1764,11 +1776,29 @@ def enrich_publications(
             ]
             if part
         )
-        for record in artifact["samples"].values():
-            if isinstance(record, dict) and prose:
-                merged = merge_fields(record, prose)
-                record["fields"] = merged
-                record["field_summary"] = summarise(merged)
+        merged_samples: dict[str, dict] = {}
+        counts = {"fields": 0, "from_paper": 0, "conflicts": 0}
+        for key, record in sample_records.items():
+            if not isinstance(record, dict):
+                continue
+            merged = merge_fields(record, prose) if prose else {
+                field: {"value": value, "source": "archive"}
+                for field, value in record.items() if value not in (None, "")
+            }
+            summary = summarise(merged)
+            for name in counts:
+                counts[name] += summary[name]
+            merged_samples[str(key)] = {
+                "fields": merged,
+                "summary": summary,
+                "source": "archive" if not prose else "archive + paper",
+            }
+        artifact["sample_fields"] = merged_samples
+        artifact["sample_fields_summary"] = {
+            "samples": len(merged_samples),
+            "prose_characters": len(prose),
+            **counts,
+        }
     artifact = bucket_artifact(artifact)
     formats.write_json(cfg.path("publications", f"{accession}.json"), artifact)
     if run_dir:
