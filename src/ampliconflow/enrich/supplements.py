@@ -85,6 +85,29 @@ def read_supplement(data: bytes, *, label: str) -> SupplementFacts:
     return facts
 
 
+def _tables_from_pdf_text(text: str, name: str) -> list[SupplementTable]:
+    """The rows a PDF still shows as ruled: lines that split into three or more cells.
+
+    Narrow on purpose, because spacing is all a PDF leaves. Three or more cells on a line, at
+    least three such lines, and the first line is the header.
+    """
+    import re as _re
+
+    rows: list[list[str]] = []
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        cells = [cell.strip() for cell in _re.split(r"\t|\s{2,}", stripped)]
+        if len(cells) >= 3 and sum(1 for cell in cells if cell) >= 3:
+            rows.append(cells)
+    if len(rows) < 3:
+        return []
+    width = max(len(row) for row in rows)
+    rows = [row + [""] * (width - len(row)) for row in rows]
+    return [SupplementTable(label=f"{name}:table 1", columns=rows[0], rows=rows[1:])]
+
+
 def _read_archive(data: bytes, label: str, facts: SupplementFacts, *, depth: int) -> None:
     """Read a container (ZIP or TAR); every entry is handled by `_read_entry`."""
     entries = _entries(data)
@@ -148,13 +171,27 @@ def _read_entry(name: str, payload: bytes, facts: SupplementFacts, *, depth: int
                 _read_entry(inner_name, inner, facts, depth=depth + 1)
             return
     elif suffix == ".pdf":
+        # A PDF has no structure left, only spacing, but the tree already reads PDFs for the
+        # finder (enrich/pdf.py, pdftotext then pypdf). Refusing them here threw away the
+        # supplementary tables a paper never put in ENA: 8 supplements and every PDF inside the
+        # article's supplement list (2026-09-19).
+        from .pdf import extract_text
+
+        text, _how = extract_text(payload)
+        if text:
+            kind = "document"
+            found = _tables_from_pdf_text(text, name)
+            if found:
+                facts.tables.extend(found)
+            facts.files.append(SupplementFile(name=name, bytes=len(payload), kind=kind))
+            return
         kind = "document"
     elif suffix in IMAGE_SUFFIXES:
         kind = "image"
     entry = SupplementFile(name=name, bytes=len(payload), kind=kind)
     if suffix == ".pdf":
-        entry.unread = "PDF text is not read here (the finder reads PDFs)"
-        facts.unread.append(f"{name}: PDF not read here")
+        entry.unread = "PDF text could not be extracted (no pdftotext, and pypdf failed)"
+        facts.unread.append(f"{name}: PDF text could not be extracted")
     facts.files.append(entry)
 
 

@@ -43,7 +43,7 @@ def test_coordinates_keep_their_sign():
 
 
 def test_an_empty_text_adds_nothing():
-    assert merge_fields({"depth": 5}, "") == {"depth": {"value": 5, "source": "archive"}}
+    assert merge_fields({"depth": 5}, "") == {"depth": {"value": 5, "source": "archive", "scope": "sample"}}
 
 
 def test_summarise_counts_additions_and_conflicts():
@@ -51,3 +51,40 @@ def test_summarise_counts_additions_and_conflicts():
     counts = summarise(merged)
     assert counts["from_paper"] == 1
     assert counts["conflicts"] == 1
+
+
+def test_a_bare_n_is_not_a_latitude():
+    merged = merge_fields({}, "Samples were washed in 0.5 N NaOH for 10 min.")
+    assert "latitude" not in merged
+
+
+def test_an_oven_temperature_is_not_the_sample_temperature():
+    merged = merge_fields({}, "The soil was dried at 80 °C overnight, then the DNA was extracted.")
+    assert "temperature" not in merged
+
+
+def test_a_soil_temperature_in_context_is_kept():
+    merged = merge_fields({}, "Soil temperature was 12.5 °C at the time of sampling.")
+    assert merged["temperature"]["value"] == 12.5
+
+
+def test_paper_values_are_marked_study_scoped_and_archive_values_sample_scoped():
+    merged = merge_fields({"depth": 5}, "Samples came from 20 cm depth.")
+    assert merged["depth"]["scope"] == "sample"
+    assert merged["depth"]["conflict"]["scope"] == "study"
+
+
+def test_an_out_of_range_ph_is_dropped():
+    merged = merge_fields({}, "pH 114 was recorded by the instrument in error.")
+    assert "ph" not in merged
+
+
+def test_a_lone_hemisphere_letter_is_not_a_coordinate():
+    merged = merge_fields({}, "Samples were eluted with 0.5 N NaOH and 0.2 E buffer.")
+    assert "latitude" not in merged and "longitude" not in merged
+
+
+def test_a_coordinate_pair_is_read_together():
+    merged = merge_fields({}, "The site is 34.40 N, 132.71 E in Hiroshima.")
+    assert merged["latitude"]["value"] == 34.4
+    assert merged["longitude"]["value"] == 132.71
