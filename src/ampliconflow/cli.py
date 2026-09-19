@@ -1747,6 +1747,28 @@ def enrich_publications(
         )
     if samples:
         artifact["samples"], artifact["link"] = link_artifact(artifact, samples)
+    if samples and isinstance(artifact.get("samples"), dict) and artifact["samples"]:
+        # Either source may carry any field, so the archive record and the paper (with its SI)
+        # merge field by field, and the merge keeps where each value came from and what
+        # disagreed, rather than letting one source overwrite the other (Rue, 2026-09-19).
+        from .enrich.merge import merge_fields, summarise
+
+        prose = "\n".join(
+            part
+            for part in [
+                *[str((pub or {}).get("abstract") or "") for pub in (artifact.get("publications") or [])],
+                *[str((pub or {}).get("methods") or "") for pub in (artifact.get("publications") or [])],
+                str((artifact.get("article") or {}).get("text") or ""),
+                *[str(cap.get("text") if isinstance(cap, dict) else cap)
+                  for cap in ((artifact.get("article") or {}).get("captions") or [])],
+            ]
+            if part
+        )
+        for record in artifact["samples"].values():
+            if isinstance(record, dict) and prose:
+                merged = merge_fields(record, prose)
+                record["fields"] = merged
+                record["field_summary"] = summarise(merged)
     artifact = bucket_artifact(artifact)
     formats.write_json(cfg.path("publications", f"{accession}.json"), artifact)
     if run_dir:
