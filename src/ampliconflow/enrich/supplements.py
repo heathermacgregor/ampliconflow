@@ -85,6 +85,44 @@ def read_supplement(data: bytes, *, label: str) -> SupplementFacts:
     return facts
 
 
+def read_single_file(data: bytes, *, name: str) -> SupplementFacts:
+    """Read one supplementary file that arrived on its own, not inside an archive.
+
+    A JATS article points at its supplements as individual files, so this handles a bare payload:
+    a PDF is read for its text and ruled rows, anything else is recorded as a file with its kind
+    and, when it cannot be read here, the reason.
+    """
+    facts = SupplementFacts()
+    lower = name.lower()
+    suffix = lower[lower.rfind(".") :] if "." in lower else ""
+    if data[:4] == b"%PDF" or suffix == ".pdf":
+        from .pdf import extract_text
+
+        text, _how = extract_text(data)
+        if text:
+            facts.files.append(SupplementFile(name=name, bytes=len(data), kind="document"))
+            found = _tables_from_pdf_text(text, name)
+            if found:
+                facts.tables.extend(found)
+            else:
+                facts.unread.append(f"{name}: text read, no ruled table found")
+            return facts
+        facts.files.append(
+            SupplementFile(
+                name=name,
+                bytes=len(data),
+                kind="document",
+                unread="PDF text could not be extracted",
+            )
+        )
+        facts.unread.append(f"{name}: PDF text could not be extracted")
+        return facts
+    _read_entry(name, data, facts, depth=0)
+    if not facts.tables and facts.files:
+        facts.unread.append(f"{name}: no table could be read from the file")
+    return facts
+
+
 def _tables_from_pdf_text(text: str, name: str) -> list[SupplementTable]:
     """The rows a PDF still shows as ruled: lines that split into three or more cells.
 

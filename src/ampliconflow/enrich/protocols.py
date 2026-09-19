@@ -108,6 +108,7 @@ def article_facts(xml: str) -> ArticleFacts:
     tables: list[TableCapture] = []
     links: list[str] = []
     supplements: list[str] = []
+    supplement_links: list[str] = []
     availability: str | None = None
 
     for element in root.iter():
@@ -129,6 +130,13 @@ def article_facts(xml: str) -> ArticleFacts:
             value = _plain(element)
             if value:
                 supplements.append(value)
+            # The file itself lives in a `media` or `graphic` child's href, which this reader
+            # never captured, so an article could point at its supplement and nothing fetched it
+            # ("supplementary files (N): not fetched", 2026-09-19).
+            for child in element.iter():
+                for attribute, href in (child.attrib or {}).items():
+                    if local(attribute) == "href" and href and href not in supplement_links:
+                        supplement_links.append(href)
 
     for section in root.iter():
         if local(section.tag) != "sec":
@@ -281,6 +289,7 @@ class ArticleFacts(BaseModel):
     tables: list[TableCapture] = []
     links: list[str] = []
     supplements: list[str] = []
+    supplement_links: list[str] = []
     data_availability: str | None = None
     unread: list[str] = []
 

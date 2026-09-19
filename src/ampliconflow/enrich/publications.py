@@ -43,7 +43,7 @@ from . import fulltext
 from .pdf import extract_text
 from .protocols import ArticleFacts, article_facts, methods_from_text
 from .review import Review, identifier_query
-from .supplements import SupplementFacts, read_supplement
+from .supplements import SupplementFacts, read_single_file, read_supplement
 
 EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 EUROPE_PMC_FULL_TEXT = "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML"
@@ -1018,6 +1018,40 @@ class PublicationFinder:
                 # whole step down instead.
                 publication.supplement_error = f"{type(error).__name__}: {error}"
 
+    def read_article_supplements(
+        self, facts: Any, publication: Publication, *, accession: str
+    ) -> None:
+        """Fetch the supplementary files an article points at and read them.
+
+        The JATS names them and this reader used to record only their number, "supplementary
+        files (N): not fetched", so the per-sample table a paper keeps there was never seen. Each
+        file is fetched and read with `read_single_file`, and what could not be read is recorded.
+        """
+        links = list(getattr(facts, "supplement_links", []) or [])
+        if not links:
+            return
+        fetched = 0
+        for url in links:
+            short = url.rsplit("/", 1)[-1] or url
+            data = self._get_bytes(url, accession=accession, level=f"supplement_file_{_slug(short)}")
+            if not data:
+                facts.unread.append(f"{short}: not fetched")
+                continue
+            try:
+                part = read_single_file(data, name=short)
+            except Exception as error:  # noqa: BLE001 - one unreadable file is not the study
+                facts.unread.append(f"{short}: {type(error).__name__}")
+                continue
+            fetched += 1
+            if publication.supplement is None:
+                publication.supplement = part
+            else:
+                publication.supplement.tables.extend(part.tables)
+                publication.supplement.files.extend(part.files)
+                publication.supplement.unread.extend(part.unread)
+        facts.unread = [note for note in facts.unread if not note.startswith("supplementary files (")]
+        facts.unread.append(f"supplementary files fetched: {fetched} of {len(links)}")
+
     def read_full_text(self, publications: list[Publication], *, accession: str) -> None:
         """Read each open-access paper: methods into `methods`, the rest into `article`.
 
@@ -1037,6 +1071,7 @@ class PublicationFinder:
                 publication.methods = facts.methods or None
                 publication.article = facts
                 publication.full_text_source = "jats"
+                self.read_article_supplements(facts, publication, accession=accession)
                 continue
             # No open-access XML: try the publisher's PDF for the DOI. `full_text_source`
             # records which reader answered, so a release never passes off one as the other.
