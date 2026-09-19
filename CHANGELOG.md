@@ -5,6 +5,16 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+### Added
+- `tools/release_status.py` and `tools/lawrencium-releases.sh`: the release ledger. Counts
+  releases by walking the release root (a directory holding `summary.json`), collapses the
+  `-YYYYMMDD` suffix so dated copies of one study count once, reports quarantined copies under
+  `_stale-*` in their own bucket, and prints a study whose only copy is quarantined as STRANDED.
+  `--restore-quarantine` and `--prune-quarantine` are dry runs until `--apply`; restore runs
+  first, and prune only touches directories inside `_stale-*`. The failure section uses
+  `sacct -X`, splits FAILED into gate-refused versus crashed by reading each task's own log
+  tail, and names the failed studies with no release.
+
 ## [0.1.0] - 2026-09-14
 
 First release: the end-to-end pipeline, the release contract, and the quality gate.
