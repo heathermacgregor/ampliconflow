@@ -95,8 +95,9 @@ def scan_releases(root: Path) -> Ledger:
                 Release(summary.parent, name, accession(name), True)
             )
         else:
-            # any depth: a strict depth-1 rule silently dropped 19 of the 110 release
-            # directories on Lawrencium (2026-09-18)
+            # any depth: releases are named <STUDY>-<YYYYMMDD> at the root, but a nested
+            # layout should not be invisible, and the accession dedup already collapses
+            # the dated copies (Lawrencium 2026-09-18: 110 release dirs, 91 accessions)
             key = accession(rel.name)
             if key not in ledger.live:
                 ledger.live[key] = Release(summary.parent, rel.name, key, False)
