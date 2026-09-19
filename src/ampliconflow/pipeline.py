@@ -501,6 +501,22 @@ def _slug(text: str) -> str:
     return _SLUG.sub("-", text.lower()).strip("-")[:80] or "group"
 
 
+# The table stage is the one publish reads. A run interrupted at or before it kept every stage
+# name in the manifest with an empty table/ directory: on Lawrencium 2026-09-19, 13 studies read
+# as finished, published nothing, and were re-run on every resubmission.
+def _table_stage_wrote_a_table(out_dir: Path) -> bool:
+    """Whether the table stage left a count table behind, here or under a method group."""
+    roots = [out_dir]
+    groups = out_dir / "groups"
+    if groups.is_dir():
+        roots.extend(sorted(path for path in groups.iterdir() if path.is_dir()))
+    for root in roots:
+        table = root / "table"
+        if table.is_dir() and any(item.name.endswith(".parquet") for item in table.iterdir()):
+            return True
+    return False
+
+
 def _read_source_label(feature_reads) -> str:
     names = {str(path) for path in feature_reads.values()}
     if names and all(name.endswith(".merged.fastq.gz") for name in names):
@@ -923,12 +939,22 @@ def run_pipeline(
     if feature_run is not None:
         stages.extend(feature_run.stages)
         feature_run.read_source = _read_source_label(reads_by_run)
+    # A stage with nothing on disk is not done, whatever the run believes.
+    missing_stages = (
+        ["table"] if "table" in stages and not _table_stage_wrote_a_table(out_dir) else []
+    )
+    if missing_stages:
+        stages = [stage for stage in stages if stage not in missing_stages]
     for group_run in group_runs.values():
         group_run.read_source = _read_source_label(reads_by_run)
     if excluded_runs:
         notes.append(
             f"{len(excluded_runs)} run(s) excluded as not 16S and not released: "
             + ", ".join(sorted(excluded_runs))
+        )
+    if missing_stages:
+        notes.append(
+            "stage(s) with nothing on disk, not recorded as done: " + ", ".join(missing_stages)
         )
     if group_runs:
         notes.append(
@@ -1032,7 +1058,7 @@ def run_pipeline(
         stages=stages,
         artifacts={accession: path for accession, path in per_run.items()},
         tool_versions=_tool_versions(),
-        exit_status=0 if kept_passed else 1,
+        exit_status=0 if kept_passed and not missing_stages else 1,
         created_at=datetime.now(timezone.utc),
         per_run=per_run,
         verdicts=verdicts,
