@@ -315,7 +315,7 @@ def install_release(
     folder name is `<dataset>-<date>` unless one is given.
     """
     release_dir = Path(release_dir)
-    manifest_path = release_dir / MANIFEST_NAME
+    manifest_path = formats.resolve_json(release_dir / MANIFEST_NAME)
     if not manifest_path.exists():
         raise ConfigError(f"no {MANIFEST_NAME} in {release_dir}; run publish first")
     manifest = formats.read_json(manifest_path)
@@ -355,7 +355,7 @@ def write_release(
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
 
-    manifest_path = run_dir / MANIFEST_NAME
+    manifest_path = formats.resolve_json(run_dir / MANIFEST_NAME)
     if not manifest_path.exists():
         raise ConfigError(f"no run manifest at {manifest_path}")
     run_manifest = RunManifest.model_validate(formats.read_json(manifest_path))
@@ -1415,7 +1415,7 @@ def write_release(
     }
     if quality is not None:
         manifest["quality"] = quality
-    formats.write_json(out / "manifest.json", manifest)
+    formats.write_json(out / MANIFEST_NAME, manifest, pretty_under_bytes=None)
 
     checksum_lines = [f"{entry['sha256']}  {entry['path']}" for entry in files]
     (out / "checksums.txt").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")

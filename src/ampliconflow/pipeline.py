@@ -1067,4 +1067,4 @@ def run_pipeline(
 
 def read_manifest(out: str | Path) -> RunManifest:
     """Load the manifest written by `run_pipeline`."""
-    return RunManifest.model_validate_json(formats.read_text(Path(out) / MANIFEST_NAME))
+    return RunManifest.model_validate_json(formats.read_text(formats.resolve_json(Path(out) / MANIFEST_NAME)))

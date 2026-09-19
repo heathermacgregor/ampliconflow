@@ -226,7 +226,7 @@ def import_legacy_h5ad(
             },
         }
     )
-    formats.write_json(out / MANIFEST_NAME, manifest.model_dump(mode="json"))
+    formats.write_json(out / MANIFEST_NAME, manifest.model_dump(mode="json"), pretty_under_bytes=None)
     formats.write_json(
         out / STATE_NAME,
         {"source": str(path), "producer": producer, "engine_revision": engine_revision},

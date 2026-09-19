@@ -15,6 +15,13 @@ from .errors import AmpliconflowError
 from .refs import taxonomy as taxonomy_refs
 
 
+def _manifest_path(out: Path) -> Path:
+    """The run manifest's real name: plain, or gzipped when it passed the size threshold."""
+    from .storage import formats
+
+    return formats.resolve_json(Path(out) / "manifest.json")
+
+
 def _table_reads(value: str) -> int | None:
     """`--table-reads`: "full"/"all" writes every read; otherwise the integer cap.
 
@@ -1261,7 +1268,7 @@ def tree_cmd(cfg, run_dir, threads, force):
         raise click.ClickException(str(error)) from error
     if result is None:
         raise click.ClickException("mafft and fasttree are not installed; no tree built")
-    manifest_path = run_path / "manifest.json"
+    manifest_path = formats.resolve_json(run_path / "manifest.json")
     if manifest_path.is_file():
         record = read_manifest(run_path)
         processing = dict(record.processing or {})
@@ -2009,7 +2016,7 @@ def _run_summary(result) -> dict:
         "feature_table": None
         if manifest.feature_table is None
         else manifest.feature_table.model_dump(),
-        "manifest": str(result.out / "manifest.json"),
+        "manifest": str(_manifest_path(result.out)),
     }
 
 

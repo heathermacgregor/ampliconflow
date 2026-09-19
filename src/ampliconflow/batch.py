@@ -57,7 +57,7 @@ else
   fi
 fi
 trap 'rm -rf "$LOCK" 2>/dev/null || true' EXIT
-if ls {releases_root}/"$ACC"-*/manifest.json >/dev/null 2>&1; then
+if ls {releases_root}/"$ACC"-*/manifest.json {releases_root}/"$ACC"-*/manifest.json.gz >/dev/null 2>&1; then
   log "already released; skip"; exit 0
 fi
 # A study the release gate refused leaves refused.json behind. Skipping it is what stops the

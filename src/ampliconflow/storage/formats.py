@@ -34,7 +34,9 @@ def sha256_file(path: str | Path) -> str:
     return digest.hexdigest()
 
 
-def write_json(path: Path, payload: Any, *, pretty_under_bytes: int = TEXT_KEEP_BYTES) -> Path:
+def write_json(
+    path: Path, payload: Any, *, pretty_under_bytes: int | None = TEXT_KEEP_BYTES
+) -> Path:
     """Write JSON pretty when small, otherwise compact and gzipped (.json.gz).
 
     Returns the path actually written.
@@ -42,7 +44,7 @@ def write_json(path: Path, payload: Any, *, pretty_under_bytes: int = TEXT_KEEP_
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     pretty = json.dumps(payload, indent=1) + "\n"
-    if len(pretty.encode("utf-8")) <= pretty_under_bytes:
+    if pretty_under_bytes is None or len(pretty.encode("utf-8")) <= pretty_under_bytes:
         path.write_text(pretty, encoding="utf-8")
         return path
     gz_path = path.with_suffix(path.suffix + ".gz")
@@ -60,11 +62,11 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def write_text(path: Path, text: str, *, keep_under_bytes: int = TEXT_KEEP_BYTES) -> Path:
+def write_text(path: Path, text: str, *, keep_under_bytes: int | None = TEXT_KEEP_BYTES) -> Path:
     """Write text plainly when small, otherwise gzipped. Returns path written."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if len(text.encode("utf-8")) <= keep_under_bytes:
+    if keep_under_bytes is None or len(text.encode("utf-8")) <= keep_under_bytes:
         path.write_text(text, encoding="utf-8")
         return path
     gz_path = path.with_suffix(path.suffix + ".gz")
@@ -80,6 +82,21 @@ def read_text(path: Path) -> str:
         with gzip.open(path, "rt", encoding="utf-8") as handle:
             return handle.read()
     return path.read_text(encoding="utf-8")
+
+
+def resolve_json(path: Path) -> Path:
+    """The path a JSON companion actually has, plain or gzipped.
+
+    write_json/write_text switch to .gz above the size threshold, so a large manifest.json
+    lands as manifest.json.gz. A caller that must accept either form asks here rather than
+    assuming the plain name (2026-09-19: 42 Lawrencium tasks raised "no run manifest" on
+    exactly the studies big enough to be gzipped).
+    """
+    path = Path(path)
+    if path.exists():
+        return path
+    gzipped = path.with_suffix(path.suffix + ".gz")
+    return gzipped if gzipped.exists() else path
 
 
 def write_table(

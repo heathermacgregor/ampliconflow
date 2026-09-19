@@ -214,7 +214,7 @@ def validate_release(release_dir: str | Path) -> list[str]:
     if not root.is_dir():
         return [f"{root} is not a directory"]
 
-    manifest_path = root / "manifest.json"
+    manifest_path = formats.resolve_json(root / "manifest.json")
     if not manifest_path.exists():
         return [f"no manifest.json in {root}"]
     manifest = formats.read_json(manifest_path)
