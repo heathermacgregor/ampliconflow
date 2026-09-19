@@ -1799,6 +1799,8 @@ def enrich_publications(
             "prose_characters": len(prose),
             **counts,
         }
+    from .enrich.publications import bucket_artifact
+
     artifact = bucket_artifact(artifact)
     formats.write_json(cfg.path("publications", f"{accession}.json"), artifact)
     if run_dir:
