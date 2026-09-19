@@ -377,6 +377,13 @@ def find(
     "--ignore-gate", is_flag=True, default=False, help="Do not fail the command when the gate fails"
 )
 @click.pass_obj
+@click.option(
+    "--exclude-run",
+    "exclude_runs",
+    multiple=True,
+    metavar="ACCESSION",
+    help="Leave this run out of the release (repeatable); it is still QC-ed as evidence",
+)
 def run(
     cfg,
     target,
@@ -397,6 +404,7 @@ def run(
     min_quality,
     force,
     read_filter,
+    exclude_runs,
     s16_method,
     window,
     mismatches,
@@ -655,6 +663,7 @@ def run(
             taxonomy_ref=taxonomy_ref_value,
             table_mode=settings.table_mode,
             cluster_identity=settings.cluster_identity,
+            exclude_runs=tuple(exclude_runs),
             min_feature_size=settings.min_feature_size,
             sintax_cutoff=settings.sintax_cutoff,
             table_format=settings.table_format,

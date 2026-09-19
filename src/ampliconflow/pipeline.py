@@ -573,6 +573,7 @@ def run_pipeline(
     taxonomy_ref: str | Path | None = None,
     table_mode: str = "asv",
     cluster_identity: float = 0.97,
+    exclude_runs: tuple[str, ...] = (),
     min_feature_size: int = 8,
     sintax_cutoff: float = 0.80,
     table_format: str = "parquet",
@@ -602,7 +603,12 @@ def run_pipeline(
         "chemistry": {},
         "instrument_model": {},
     }
-    excluded_runs: dict[str, str] = {}
+    # Runs the operator took out of the release: a run whose QC warning the gate would
+    # refuse, or a known-bad library. They are QC-ed as evidence, then leave the feature
+    # path, exactly as a not-16S run does.
+    excluded_runs: dict[str, str] = {
+        accession: "excluded on request, not released" for accession in exclude_runs
+    }
     per_run: dict[str, str] = {}
     counts: dict[str, int] = {}
     reads_by_run: dict[str, Path] = {}
@@ -948,10 +954,17 @@ def run_pipeline(
     for group_run in group_runs.values():
         group_run.read_source = _read_source_label(reads_by_run)
     if excluded_runs:
-        notes.append(
-            f"{len(excluded_runs)} run(s) excluded as not 16S and not released: "
-            + ", ".join(sorted(excluded_runs))
-        )
+        not16s = sorted(a for a, why in excluded_runs.items() if why.startswith("not 16S"))
+        requested = sorted(a for a, why in excluded_runs.items() if not why.startswith("not 16S"))
+        if not16s:
+            notes.append(
+                f"{len(not16s)} run(s) excluded as not 16S and not released: " + ", ".join(not16s)
+            )
+        if requested:
+            notes.append(
+                f"{len(requested)} run(s) excluded on request and not released: "
+                + ", ".join(requested)
+            )
     if missing_stages:
         notes.append(
             "stage(s) with nothing on disk, not recorded as done: " + ", ".join(missing_stages)
