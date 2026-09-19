@@ -113,6 +113,79 @@ class Publication(BaseModel):
     provenance: dict[str, Any] = Field(default_factory=dict)
 
 
+# A web hit is not always a paper. An archive page carries the sample attributes, a data dump
+# carries the tables, and only a paper carries the methods. They are kept in their own lists so
+# a release can say what it has and a caller can use each for what it is good at (Rue, 2026-09-19).
+ARCHIVE_HOSTS = (
+    "ncbi.nlm.nih.gov", "ebi.ac.uk", "ddbj.nig.ac.jp", "seqout.org", "omicsdi.org",
+    "microbeatlas.org", "qiita.ucsd.edu", "mg-rast.org", "ebi.ac.uk/ena",
+)
+DATA_DUMP_HOSTS = (
+    "zenodo.org", "figshare.com", "datadryad.org", "dryad.org", "osf.io", "mendeley.com",
+    "kaggle.com", "dataverse", "gigadb.org", "protocols.io",
+)
+
+
+def _field(record: Any, name: str, default: Any = None) -> Any:
+    """One field from a record that may be a model or the dict it was written as."""
+    if isinstance(record, dict):
+        return record.get(name, default)
+    return getattr(record, name, default)
+
+
+def record_kind(record: Any) -> str:
+    """What a finder record is: ``paper``, ``archive_page``, ``data_dump`` or ``other``.
+
+    The host decides first, because a Zenodo deposit has a DOI and a year and would otherwise
+    look like a paper. A paper is a DOI with a journal or a year behind it.
+    """
+    evidence = _field(record, "evidence", {}) or {}
+    url = str(_field(record, "url") or (evidence.get("url") if isinstance(evidence, dict) else "")
+              or _field(record, "id") or "")
+    host = url.split("//")[-1].split("/")[0].lower()
+    if any(known in host for known in DATA_DUMP_HOSTS):
+        return "data_dump"
+    doi = str(_field(record, "doi") or "").strip()
+    if doi and (_field(record, "journal") or _field(record, "year")):
+        return "paper"
+    if any(known in host for known in ARCHIVE_HOSTS):
+        return "archive_page"
+    if doi:
+        return "paper"  # a DOI without a journal is still a publication record
+    return "other"
+
+
+def bucket_artifact(artifact: dict[str, Any]) -> dict[str, Any]:
+    """Split an artifact's confirmed records into papers, archive pages and data dumps.
+
+    ``publications`` keeps the papers only. The other two get their own lists, because a release
+    that called an NCBI BioProject page a publication was claiming something that was not true.
+    """
+    records = list(artifact.get("publications") or [])
+    papers: list[Any] = []
+    archive: list[Any] = []
+    dumps: list[Any] = []
+    other: list[Any] = []
+    for record in records:
+        kind = record_kind(record)
+        if kind == "paper":
+            papers.append(record)
+        elif kind == "archive_page":
+            archive.append(record)
+        elif kind == "data_dump":
+            dumps.append(record)
+        else:
+            other.append(record)
+    artifact["publications"] = papers
+    if archive:
+        artifact["archive_pages"] = archive
+    if dumps:
+        artifact["data_dumps"] = dumps
+    if other:
+        artifact["other_matches"] = other
+    return artifact
+
+
 def _first(pattern: re.Pattern[str], text: str) -> str | None:
     """First regex match in a string, or None."""
     match = pattern.search(text or "")

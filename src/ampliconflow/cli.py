@@ -1747,6 +1747,7 @@ def enrich_publications(
         )
     if samples:
         artifact["samples"], artifact["link"] = link_artifact(artifact, samples)
+    artifact = bucket_artifact(artifact)
     formats.write_json(cfg.path("publications", f"{accession}.json"), artifact)
     if run_dir:
         formats.write_json(Path(run_dir) / "metadata" / f"{accession}.enrichment.json", artifact)
