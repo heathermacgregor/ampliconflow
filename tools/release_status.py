@@ -148,21 +148,37 @@ def job_states(days: int = 6) -> list[tuple[str, str, str]]:
     return rows
 
 
-def log_tail(logs: Path, jobid: str, lines: int = 5) -> str:
+def log_text(logs: Path, jobid: str, limit: int = 800_000) -> str:
+    """The tail of a task's log: the array's log file is named <jobid>_<index>.out."""
     path = logs / f"{jobid.split('.')[0]}.out"
     if not path.is_file():
         return ""
     try:
-        with path.open(errors="replace") as handle:
-            return "".join(handle.readlines()[-lines:])
+        with path.open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - limit))
+            return handle.read().decode("utf-8", "replace")
     except OSError:
         return ""
 
 
 def classify_failures(rows, lists, live, logs: Path) -> dict:
-    """A gate refusal is not a crash, and only the task's own tail tells them apart."""
-    refused = crashed = 0
+    """Sort FAILED tasks by what actually happened, not by the exit code.
+
+    A task that published and whose release is on disk is not a failure: the array's exit code
+    is spurious. Only the task's own log can tell these apart, so the last chunk of the log is
+    searched for the publish line and for the gate refusal.
+    """
+    counts = {
+        "published_live": 0,
+        "published_missing": 0,
+        "gate_refused": 0,
+        "no_log": 0,
+        "real_failure": 0,
+    }
     studies: set[str] = set()
+    retry: list[str] = []
     for job, jobid, state in rows:
         if state != "FAILED":
             continue
@@ -175,16 +191,26 @@ def classify_failures(rows, lists, live, logs: Path) -> dict:
                 study = ordered[index]
         if study:
             studies.add(study)
-        if GATE_REFUSAL in log_tail(logs, jobid):
-            refused += 1
+        text = log_text(logs, jobid)
+        published = "publish ->" in text
+        if not text:
+            kind = "no_log"
+        elif study in live and published:
+            kind = "published_live"
+        elif published:
+            kind = "published_missing"
+        elif GATE_REFUSAL in text:
+            kind = "gate_refused"
         else:
-            crashed += 1
+            kind = "real_failure"
+        counts[kind] += 1
+        if kind in ("published_missing", "real_failure") and study:
+            retry.append(study)
     return {
-        "failed_jobs": refused + crashed,
-        "gate_refused": refused,
-        "crashed": crashed,
+        **counts,
+        "failed_jobs": sum(counts.values()),
         "failed_studies": sorted(studies),
-        "failed_without_release": sorted(s for s in studies if s not in live),
+        "failed_without_release": sorted(set(retry)),
     }
 
 
@@ -200,8 +226,13 @@ def report(ledger: Ledger, studies: list[str], jobs: dict, show: int = 20) -> No
         print(f"  STRANDED {a:20s} {newest.path}")
     if jobs:
         print(f"failed jobs         : {jobs['failed_jobs']}")
-        print(f"  gate-refused      : {jobs['gate_refused']}   (the gate working, not a crash)")
-        print(f"  crashed           : {jobs['crashed']}")
+        print(
+            f"  published anyway  : {jobs['published_live']}   (exit code only, the release is on disk)"
+        )
+        print(f"  published, gone   : {jobs['published_missing']}")
+        print(f"  gate-refused      : {jobs['gate_refused']}")
+        print(f"  no log            : {jobs['no_log']}")
+        print(f"  real failures     : {jobs['real_failure']}")
         print(f"  failed studies    : {len(jobs['failed_studies'])}")
         print(f"  failed, no release: {len(jobs['failed_without_release'])}")
         for s in jobs["failed_without_release"][:show]:

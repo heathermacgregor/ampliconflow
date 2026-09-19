@@ -90,23 +90,27 @@ def test_study_lists_read_one_accession_per_task(tmp_path):
     ] == ["PRJNA3"]
 
 
-def test_failures_split_gate_refusals_from_crashes(tmp_path):
+def test_failures_are_sorted_by_what_happened_not_by_exit_code(tmp_path):
     logs = tmp_path / "logs"
     logs.mkdir()
     (logs / "26099706_0.out").write_text("run done\ngate failed for at least one run\n")
     (logs / "26099706_1.out").write_text("Traceback (most recent call last):\nboom\n")
-    rows = [
-        ("ampflow-batch-small", "26099706_0", "FAILED"),
-        ("ampflow-batch-small", "26099706_1", "FAILED"),
-        ("ampflow-batch-small", "26099706_2", "COMPLETED"),
-    ]
-    lists = {"ampflow-batch-small": ["PRJEB1", "PRJEB2", "PRJEB3"]}
-    result = release_status.classify_failures(rows, lists, {"PRJEB2": object()}, logs)
-    assert result["failed_jobs"] == 2
+    (logs / "26099706_2.out").write_text("publish -> /releases/PRJEB3-20260918\ndone\n")
+    (logs / "26099706_3.out").write_text("publish -> /releases/PRJEB9-20260918\ndone\n")
+    rows = [("ampflow-batch-small", f"26099706_{i}", "FAILED") for i in range(4)]
+    rows.append(("ampflow-batch-small", "26099706_4", "COMPLETED"))
+    lists = {"ampflow-batch-small": ["PRJEB1", "PRJEB2", "PRJEB3", "PRJEB9", "PRJEB5"]}
+    live = {"PRJEB3": object()}
+    result = release_status.classify_failures(rows, lists, live, logs)
+
+    assert result["failed_jobs"] == 4
     assert result["gate_refused"] == 1
-    assert result["crashed"] == 1
-    assert result["failed_studies"] == ["PRJEB1", "PRJEB2"]
-    assert result["failed_without_release"] == ["PRJEB1"]
+    assert result["real_failure"] == 1
+    assert result["published_live"] == 1  # exit code 1 but the release is on disk
+    assert result["published_missing"] == 1  # published, but no live release now
+    assert result["failed_studies"] == ["PRJEB1", "PRJEB2", "PRJEB3", "PRJEB9"]
+    # a gate refusal is a decision, not a retry; the rest with no live release are the queue
+    assert result["failed_without_release"] == ["PRJEB2", "PRJEB9"]
 
 
 def test_missing_roots_report_zero_rather_than_raising(tmp_path):
