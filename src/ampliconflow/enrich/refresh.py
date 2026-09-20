@@ -106,7 +106,8 @@ def rebuild_enrichment(
     from .publications import bucket_artifact
 
     directory = Path(run_dir)
-    path = formats.resolve_json(directory / "metadata" / f"{accession}.enrichment.json")
+    plain = directory / "metadata" / f"{accession}.enrichment.json"
+    path = formats.resolve_json(plain)
     if not path.exists():
         return {"accession": accession, "skipped": "no enrichment artifact"}
     artifact = formats.read_json(path)
@@ -127,7 +128,9 @@ def rebuild_enrichment(
         **counts,
     }
     artifact = bucket_artifact(artifact)
-    formats.write_json(path, artifact)
+    # Written under the plain name: the writer decides the form and removes the other, so the
+    # artifact never ends up as `....json.gz.gz` beside a stale plain copy (2026-09-19).
+    formats.write_json(plain, artifact)
     return {
         "accession": accession,
         "samples": len(records),

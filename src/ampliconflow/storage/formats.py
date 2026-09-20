@@ -34,6 +34,17 @@ def sha256_file(path: str | Path) -> str:
     return digest.hexdigest()
 
 
+def _base_name(path: Path) -> Path:
+    """The name a payload is written under.
+
+    A caller that hands a gzipped name means that file: appending a second `.gz` produced
+    `artifact.json.gz.gz` during the enrich rebuild, beside the stale plain file it was meant to
+    replace (2026-09-19).
+    """
+    path = Path(path)
+    return path.with_suffix("") if path.suffix == ".gz" else path
+
+
 def _drop_stale_sibling(path: Path) -> None:
     """Writing in one form removes the other, so a reader never finds the older file.
 
@@ -56,7 +67,7 @@ def write_json(
 
     Returns the path actually written.
     """
-    path = Path(path)
+    path = _base_name(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     pretty = json.dumps(payload, indent=1) + "\n"
     if pretty_under_bytes is None or len(pretty.encode("utf-8")) <= pretty_under_bytes:
@@ -81,7 +92,7 @@ def read_json(path: Path) -> Any:
 
 def write_text(path: Path, text: str, *, keep_under_bytes: int | None = TEXT_KEEP_BYTES) -> Path:
     """Write text plainly when small, otherwise gzipped. Returns path written."""
-    path = Path(path)
+    path = _base_name(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     if keep_under_bytes is None or len(text.encode("utf-8")) <= keep_under_bytes:
         path.write_text(text, encoding="utf-8")
