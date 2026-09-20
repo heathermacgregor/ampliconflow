@@ -58,9 +58,6 @@ DROP_PREFIXES = (
     "broker_name",
     "checklist",
     "study_alias",
-    "sample_alias",
-    "experiment_alias",
-    "run_alias",
     "first_public",
     "last_updated",
 )

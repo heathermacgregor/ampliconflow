@@ -149,6 +149,37 @@ def label_keys(value: str) -> tuple[str, ...]:
     return tuple(keys)
 
 
+def label_prefix_keys(value: str) -> tuple[str, ...]:
+    """Keys for an archive label that spells more than the paper does.
+
+    A paper names a sample `Pi06` while the archive names each run of it `Pi06d.f`: the
+    sample letter, then the strand. Each component of the archive's label also contributes
+    its own prefixes, cut only at a non-digit boundary, so `Pi06` finds `Pi06d.f` and `Pi1`
+    never finds `Pi17e.f` (2026-09-19).
+    """
+    keys: list[str] = []
+    for component in SEPARATORS.split((value or "").lower()):
+        if not _identifier_like(component):
+            continue
+        for index in range(2, len(component) + 1):
+            if index < len(component) and component[index].isdigit() and component[index - 1].isdigit():
+                continue
+            prefix = component[:index]
+            if _identifier_like(prefix) and prefix not in keys:
+                keys.append(prefix)
+    return tuple(keys)
+
+
+def _identifier_like(value: str) -> bool:
+    """A sample id mixes letters and digits; a bare number or a word does not.
+
+    The guard is what keeps the prefix key from matching a marker column: without it a cell
+    reading `12` found a sample and a row of counts linked itself to one (2026-09-19, caught
+    by `test_a_row_without_numbers_never_costs_a_scan_per_sample`).
+    """
+    return bool(re.search(r"[a-z]", value)) and bool(re.search(r"[0-9]", value))
+
+
 def excel_serial_to_date(value: str) -> str | None:
     """An Excel serial number as an ISO date, for the ``43300`` papers print as a date."""
     text = (value or "").strip()
@@ -192,6 +223,7 @@ def link_samples(
     # first, and a loose key only ever adds a candidate.
     by_label: dict[str, list[str]] = {}
     by_label_variant: dict[str, list[str]] = {}
+    by_label_prefix: dict[str, list[str]] = {}
     for accession, row in samples.items():
         by_accession_labels[accession.lower()] = accession
         for value in row_labels(row):
@@ -201,6 +233,8 @@ def link_samples(
             by_label.setdefault(keys[0], []).append(accession)
             for key in keys[1:]:
                 by_label_variant.setdefault(key, []).append(accession)
+            for key in label_prefix_keys(value):
+                by_label_prefix.setdefault(key, []).append(accession)
 
     linked: set[str] = set()
     for table in tables:
@@ -212,6 +246,7 @@ def link_samples(
                 by_accession_labels,
                 by_label,
                 by_label_variant,
+                by_label_prefix,
                 linked,
                 tolerance_km,
             )
@@ -405,6 +440,7 @@ def _match_row(
     by_accession_labels: dict[str, str],
     by_label: dict[str, list[str]],
     by_label_variant: dict[str, list[str]],
+    by_label_prefix: dict[str, list[str]],
     linked: set[str],
     tolerance_km: float,
 ) -> Link | None:
@@ -425,6 +461,12 @@ def _match_row(
                 candidates = [a for a in by_label_variant.get(key, []) if a not in linked]
                 if candidates:
                     strategy = "label:variant"
+                    break
+        if not candidates and _identifier_like(keys[0]):
+            for key in keys:
+                candidates = [a for a in by_label_prefix.get(key, []) if a not in linked]
+                if candidates:
+                    strategy = "label:prefix"
                     break
         if not candidates:
             continue
