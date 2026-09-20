@@ -92,6 +92,7 @@ class Publication(BaseModel):
     abstract: str | None = None
     methods: str | None = None  # the methods text, when a full text was read
     full_text_source: str | None = None  # jats, or pdf:pdftotext / pdf:pypdf
+    full_text_error: str | None = None  # why a full text could not be read, when it could not
     # How the paper names the study accession when the match was made on the accession:
     # `declared` (its own data-availability statement), `reused` (someone else's dataset),
     # `mentioned`, or `absent`. A `reused` hit is a lead, not a match (issue 3).
@@ -1021,7 +1022,9 @@ class PublicationFinder:
         in its `unread` list rather than appearing covered.
         """
         for publication in publications:
-            if not (publication.pmcid and publication.open_access):
+            # A PMC id is enough: the flag understates, and a supplement we can fetch is worth
+            # more than a supplement we assumed we could not (2026-09-19).
+            if not publication.pmcid:
                 continue
             data = self._get_bytes(
                 EUROPE_PMC_SUPPLEMENT.format(pmcid=publication.pmcid),
@@ -1127,9 +1130,12 @@ class PublicationFinder:
         `article = None`, and the caller falls back to the abstract rather than pretending.
         """
         for publication in publications:
+            # A PMC id is the archive's own statement that the text exists, and Europe PMC's
+            # `open_access` flag understates it: measured 2026-09-19, five studies carry a PMC id
+            # the flag calls closed, so the attempt is made whenever a PMC id exists.
             xml = (
                 self.europepmc_full_text(publication.pmcid, accession=accession)
-                if publication.pmcid and publication.open_access
+                if publication.pmcid
                 else None
             )
             if xml:
@@ -1147,11 +1153,22 @@ class PublicationFinder:
                     data = self._get_bytes(
                         url, accession=accession, level=f"pdf_{_slug(publication.doi)}"
                     )
-                    if data:
+                    if data and bytes(data).lstrip()[:4] != b"%PDF":
+                        # A publisher that answers with a landing page, a consent wall or a block
+                        # page returns bytes that are not a PDF. Naming that beats a silent empty
+                        # read (2026-09-19: two of three sampled open-access links were not PDFs).
+                        publication.full_text_error = (
+                            f"{url} answered {len(data)} bytes that are not a PDF"
+                        )
+                    elif data:
                         text, how = extract_text(data)
                         if text:
                             publication.methods = methods_from_text(text) or None
                             publication.full_text_source = f"pdf:{how}"
+                        else:
+                            publication.full_text_error = (
+                                f"{url} gave a PDF with no extractable text"
+                            )
 
 
 def _slug(text: str) -> str:
