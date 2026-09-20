@@ -21,6 +21,7 @@ def refresh_metadata(
     *,
     source: Any = None,
     backup: bool = True,
+    attributes: bool = True,
 ) -> dict[str, Any]:
     """Re-read one study's sample rows and merge them into the run dir's sample table.
 
@@ -28,6 +29,10 @@ def refresh_metadata(
     has and the archive does not is kept, because the stored file holds mapped columns the portal
     rows never carry; and a sample the archive no longer returns is kept rather than dropped.
     Returns how many rows there are, which fields arrived, and how many rows gained a title.
+
+    ``attributes=False`` asks the portal row alone: one request per study instead of the sample XML
+    as well. The title and alias are in the portal row, so a batch pass runs light this way, and the
+    submitted attributes can be added later for the studies that still need them (2026-09-19).
     """
     if source is None:
         from ..sources.ena import ENASource
@@ -38,7 +43,7 @@ def refresh_metadata(
     stored: dict[str, Any] = formats.read_json(resolved) if resolved.exists() else {}
 
     fresh: dict[str, Any] = {}
-    for key, row in (source.sample_rows(accession) or {}).items():
+    for key, row in (source.sample_rows(accession, attributes=attributes) or {}).items():
         row = dict(row or {})
         attributes = row.pop("attributes", None)
         mapped = dict(metadata_module.map_archive_fields(row))

@@ -66,3 +66,19 @@ def test_no_backup_when_asked(tmp_path):
     _write(tmp_path / "metadata" / "PRJTEST.samples.json", {"S1": {"sample_accession": "S1"}})
     refresh_metadata(tmp_path, "PRJTEST", source=_StubSource({}), backup=False)
     assert not (tmp_path / "metadata" / "PRJTEST.samples.json.bak").exists()
+
+
+def test_the_attribute_fetch_can_be_left_out(tmp_path):
+    """A batch pass asks the portal row alone: one request per study, not the XML as well."""
+
+    class _Recording:
+        def __init__(self):
+            self.seen = None
+
+        def sample_rows(self, accession, attributes=True):
+            self.seen = attributes
+            return {"S1": {"sample_accession": "S1", "sample_title": "Pi06d.f"}}
+
+    source = _Recording()
+    refresh_metadata(tmp_path, "PRJTEST", source=source, attributes=False)
+    assert source.seen is False
