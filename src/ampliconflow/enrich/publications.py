@@ -1045,9 +1045,22 @@ class PublicationFinder:
         links = list(getattr(facts, "supplement_links", []) or [])
         if not links:
             return
+        have: set[str] = set()
+        supplement = getattr(publication, "supplement", None)
+        if supplement is not None:
+            have = {file.name.rsplit("/", 1)[-1] for file in (supplement.files or [])}
         fetched = 0
+        covered = 0
         for url in links:
             short = url.rsplit("/", 1)[-1] or url
+            if short in have:
+                # The Europe PMC bundle already delivered this file, so calling it "not fetched"
+                # was wrong: the tables from it are in the supplement (2026-09-19).
+                covered += 1
+                continue
+            if not url.lower().startswith("http"):
+                facts.unread.append(f"{short}: named but no URL to fetch")
+                continue
             data = self._get_bytes(url, accession=accession, level=f"supplement_file_{_slug(short)}")
             if not data:
                 facts.unread.append(f"{short}: not fetched")
@@ -1065,7 +1078,9 @@ class PublicationFinder:
                 publication.supplement.files.extend(part.files)
                 publication.supplement.unread.extend(part.unread)
         facts.unread = [note for note in facts.unread if not note.startswith("supplementary files (")]
-        facts.unread.append(f"supplementary files fetched: {fetched} of {len(links)}")
+        facts.unread.append(
+            f"supplementary files: {covered} already read, {fetched} fetched, of {len(links)}"
+        )
 
     def read_full_text(self, publications: list[Publication], *, accession: str) -> None:
         """Read each open-access paper: methods into `methods`, the rest into `article`.

@@ -130,13 +130,14 @@ def article_facts(xml: str) -> ArticleFacts:
             value = _plain(element)
             if value:
                 supplements.append(value)
-            # The file itself lives in a `media` or `graphic` child's href, which this reader
-            # never captured, so an article could point at its supplement and nothing fetched it
-            # ("supplementary files (N): not fetched", 2026-09-19).
-            for child in element.iter():
-                for attribute, href in (child.attrib or {}).items():
-                    if local(attribute) == "href" and href and href not in supplement_links:
-                        supplement_links.append(href)
+        elif kind == "media":
+            # A JATS `supplementary-material` often holds only the link text ("Click here for
+            # additional data file.") while the file itself is a `media` element elsewhere in
+            # the document, so media hrefs are collected wherever they sit (2026-09-19: the
+            # in-element scan found none of them and every article read "not fetched").
+            for attribute, href in (element.attrib or {}).items():
+                if local(attribute) == "href" and href and href not in supplement_links:
+                    supplement_links.append(href)
 
     for section in root.iter():
         if local(section.tag) != "sec":
@@ -156,6 +157,7 @@ def article_facts(xml: str) -> ArticleFacts:
         tables=tables,
         links=sorted(set(links)),
         supplements=supplements,
+        supplement_links=sorted(dict.fromkeys(supplement_links)),
         data_availability=availability,
     )
     if supplements:
