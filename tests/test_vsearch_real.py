@@ -48,7 +48,12 @@ def test_real_vsearch_end_to_end_assigns_taxonomy(tmp_path: Path) -> None:
         min_feature_size=2,
         threads=1,
     )
-    assert run.stages == ["denoise", "cluster", "taxonomy", "table"]
+    expected = ["denoise", "cluster", "taxonomy", "table"]
+    # A tree is built too when the aligner and the builder are both on PATH (this test
+    # runs where vsearch is, and thar has mafft and fasttree as well).
+    if shutil.which("mafft") and shutil.which("fasttree"):
+        expected.append("tree")
+    assert run.stages == expected
     assert run.features == 1
     # The ranks are clean names, with the sintax bootstrap suffix stripped.
     data = formats.read_table(tmp_path / "out" / "table" / "taxonomy.parquet")
