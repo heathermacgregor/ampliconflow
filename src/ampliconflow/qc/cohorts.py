@@ -21,7 +21,7 @@ Origin: new. The legacy pipeline assumed one method per project.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from ..models import QcVerdict
@@ -45,6 +45,25 @@ class MethodKey:
         platform = f" on {self.platform}" if self.platform else ""
         chemistry = f" [{self.chemistry}]" if self.chemistry else ""
         return f"{gene} {region}{platform}{chemistry}"
+
+    @property
+    def region_label(self) -> str:
+        """Gene and region only: what names a table, a sequence file and the release region.
+
+        Platform and chemistry stay out. They are properties of the instrument and the
+        library, not of the region, and letting them into the name made one region look like
+        several in the corpus (PRJEB100807 read as `v4` and `v4-short-read-...`: one region
+        wearing two names). They stay on the group, to tell two groups that share a region
+        apart only where that is needed.
+        """
+        gene = self.target_gene or "unknown"
+        return f"{gene} {self.subfragment or 'region unknown'}"
+
+    @property
+    def platform_label(self) -> str | None:
+        """The instrument and library description, or None when neither is known."""
+        parts = [part for part in (self.platform, self.chemistry) if part]
+        return " / ".join(parts) if parts else None
 
 
 # A chemistry the archive declares is evidence about the library; a chemistry read off the
@@ -131,6 +150,28 @@ class CohortReport:
             return None
         return max(self.groups.items(), key=lambda item: len(item[1]))[0]
 
+    @property
+    def dominant_region(self) -> str | None:
+        """The region of the largest group: the study's region once its run noise is collapsed.
+
+        A per-run region is an inference, and a study whose runs disagree is still one study.
+        The dominant call is what the study is; the per-run calls stay on the runs.
+        """
+        dominant = self.dominant
+        return dominant.subfragment if dominant else None
+
+    def region_shares(self) -> dict[str, float]:
+        """Run share per region, so a mixture is reported rather than implied by a file name."""
+        if not self.total_runs:
+            return {}
+        counts: dict[str, int] = defaultdict(int)
+        for key, runs in self.groups.items():
+            counts[key.subfragment or "region unknown"] += len(runs)
+        return {
+            region: count / self.total_runs
+            for region, count in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+        }
+
     def shares(self) -> dict[str, float]:
         if not self.total_runs:
             return {}
@@ -201,3 +242,20 @@ def evidence_lines(
             f"and cannot be compared directly: {', '.join(uncomparable[:5])}"
         )
     return tuple(lines)
+
+
+def group_ids(keys: Sequence[MethodKey]) -> dict[MethodKey, str]:
+    """A table, directory and file id per method group: the region, and the platform only
+    when two groups share one region.
+
+    Platform and chemistry are real properties of a library, so two groups that share a region
+    stay two tables. They must not be read as two regions, so the region leads the id and the
+    platform appears only where it is needed to tell the two apart.
+    """
+    ids: dict[MethodKey, str] = {}
+    for key in keys:
+        region = key.region_label
+        shared = sum(1 for other in keys if other.region_label == region) > 1
+        platform = key.platform_label
+        ids[key] = f"{region} [{platform}]" if shared and platform else region
+    return ids

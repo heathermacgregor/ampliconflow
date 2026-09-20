@@ -38,6 +38,7 @@ from .qc import (
     check_primers,
     cohort_report,
     evidence_lines,
+    group_ids,
     identity,
     infer_instrument,
     orientation_report,
@@ -929,6 +930,7 @@ def run_pipeline(
         )
     if engine is not None and reads_by_run:
         if cohort.mixed:
+            ids = group_ids(list(cohort.groups))
             for method_key, accessions_in_group in cohort.groups.items():
                 subset = {
                     accession: reads_by_run[accession]
@@ -937,12 +939,13 @@ def run_pipeline(
                 }
                 if not subset:
                     continue
-                group_runs[method_key.label] = _feature_stages(
-                    engine, subset, out_dir / "groups" / _slug(method_key.label)
+                group_id = ids[method_key]
+                group_runs[group_id] = _feature_stages(
+                    engine, subset, out_dir / "groups" / _slug(group_id)
                 )
-                recorded = group_runs[method_key.label].artifacts.get("counts")
+                recorded = group_runs[group_id].artifacts.get("counts")
                 if recorded:
-                    group_tables[method_key.label] = recorded
+                    group_tables[group_id] = recorded
         else:
             feature_run = _feature_stages(engine, reads_by_run, out_dir)
     stages = ["discover", "qc"] + (["trim"] if do_trim else [])

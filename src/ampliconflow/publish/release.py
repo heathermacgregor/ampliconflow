@@ -281,6 +281,21 @@ def _single_value(values: list[str | None]) -> str | None:
     return present.pop() if len(present) == 1 else None
 
 
+def _modal_value(values: list[str | None]) -> str | None:
+    """The most common non-empty value, ties broken by the value itself.
+
+    A per-run region is an inference, and a study whose runs disagree is still one study: the
+    modal call is what the study is, while the per-run calls stay on the runs.
+    """
+    counts: dict[str, int] = {}
+    for value in values:
+        if value:
+            counts[value] = counts.get(value, 0) + 1
+    if not counts:
+        return None
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+
+
 def _target_gene(verdict: QcVerdict | None) -> str | None:
     if verdict is None or verdict.target_gene is None:
         return None
@@ -522,9 +537,13 @@ def write_release(
         or _single_value([run_field(run, "target_gene") for run in runs])
         or "16S"
     )
-    region = _single_value(
-        [verdicts[run].subfragment if run in verdicts else run_field(run, "region") for run in runs]
-    )
+    run_regions = [
+        verdicts[run].subfragment if run in verdicts else run_field(run, "region") for run in runs
+    ]
+    # A unanimous measured call wins; the paper's declared region fills a gap (it states the
+    # design, so it is evidence for the study rather than one run); the modal call covers a
+    # study whose runs disagree on an inferred region.
+    region = _single_value(run_regions) or published_region or _modal_value(run_regions)
 
     # features.parquet: one row per feature, taxonomy split into ranks.
     feature_columns: dict[str, list[Any]] = {
@@ -1300,6 +1319,9 @@ def write_release(
         "fingerprint_chemistry": [
             {"label": label, "runs": count} for label, count in cohort.fingerprint_chemistry
         ],
+        # The region mixture, so a study that runs several regions says so in its own summary
+        # rather than only in its file names.
+        "region_shares": cohort.region_shares(),
     }
     formats.write_json(out / "summary.json", summary)
 

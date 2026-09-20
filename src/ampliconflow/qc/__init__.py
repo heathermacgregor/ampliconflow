@@ -10,7 +10,14 @@ Import surface:
 from __future__ import annotations
 
 from . import gene, primers, subfragment
-from .cohorts import CohortReport, cohort_report, evidence_lines, group_by_method, method_key
+from .cohorts import (
+    CohortReport,
+    cohort_report,
+    evidence_lines,
+    group_by_method,
+    group_ids,
+    method_key,
+)
 from .fingerprint import FingerprintReport
 from .fingerprint import fingerprint as read_fingerprint
 from .gate import Check, GateResult, Thresholds, evaluate
@@ -87,6 +94,7 @@ __all__ = [
     "read_fingerprint",
     "gene",
     "group_by_method",
+    "group_ids",
     "identify_subfragment",
     "identity_call",
     "infer_instrument",
