@@ -159,7 +159,10 @@ def _enrichment(run_dir: Path, study: str) -> dict[str, Any]:
 
     `ampflow enrich publications --run-dir DIR` leaves this next to the run's metadata.
     """
-    path = run_dir / METADATA_DIR / f"{study}.enrichment.json"
+    # Resolved, not assumed plain: the enrichment artifact now carries the archive record and the
+    # paper's linked row for every sample, so it passes the size threshold and is written gzipped,
+    # exactly as a large manifest was (2026-09-19: publish read the stale plain file beside it).
+    path = formats.resolve_json(run_dir / METADATA_DIR / f"{study}.enrichment.json")
     return formats.read_json(path) if path.exists() else {}
 
 
