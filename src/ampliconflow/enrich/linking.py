@@ -462,7 +462,7 @@ def _match_row(
                 if candidates:
                     strategy = "label:variant"
                     break
-        if not candidates and _identifier_like(keys[0]):
+        if keys and not candidates and _identifier_like(keys[0]):
             for key in keys:
                 candidates = [a for a in by_label_prefix.get(key, []) if a not in linked]
                 if candidates:

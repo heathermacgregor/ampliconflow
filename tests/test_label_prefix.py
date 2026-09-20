@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ampliconflow.enrich.linking import label_prefix_keys, link_samples
-from ampliconflow.enrich.supplements import SupplementTable
+from ampliconflow.enrich.protocols import SupplementTable
 
 
 def _table(rows):
@@ -38,3 +38,10 @@ def test_the_keys_cut_only_at_a_non_digit_boundary():
     assert "pi06" in label_prefix_keys("Pi06d.f")
     assert "pi1" not in label_prefix_keys("Pi17e.f")
     assert "pi01" in label_prefix_keys("Pi01a.b")
+
+
+def test_a_cell_with_no_key_at_all_does_not_crash():
+    """A separator-only cell yields no key; the prefix guard must not index one."""
+    samples = {"SAMEA1": {"sample_title": "Pi06d.f"}}
+    result = link_samples([_table([["---", "0.5"]])], samples)
+    assert result.links == []
