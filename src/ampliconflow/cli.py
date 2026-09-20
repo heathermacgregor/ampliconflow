@@ -1797,39 +1797,15 @@ def enrich_publications(
         # Either source may carry any field, so the archive record and the paper (with its SI)
         # merge field by field, and the merge keeps where each value came from and what
         # disagreed, rather than letting one source overwrite the other (Rue, 2026-09-19).
-        from .enrich.merge import merge_fields, summarise
+        from .enrich.merge import merge_sample_records, prose_from_artifact
 
-        prose = "\n".join(
-            part
-            for part in [
-                *[str((pub or {}).get("abstract") or "") for pub in (artifact.get("publications") or [])],
-                *[str((pub or {}).get("methods") or "") for pub in (artifact.get("publications") or [])],
-                str((artifact.get("article") or {}).get("text") or ""),
-                *[str(cap.get("text") if isinstance(cap, dict) else cap)
-                  for cap in ((artifact.get("article") or {}).get("captions") or [])],
-            ]
-            if part
+        prose = prose_from_artifact(artifact)
+        merged_samples, counts = merge_sample_records(
+            sample_records,
+            linked_records,
+            prose,
+            (artifact.get("link") or {}).get("sample_table"),
         )
-        merged_samples: dict[str, dict] = {}
-        counts = {"fields": 0, "from_paper": 0, "conflicts": 0}
-        table_of_sample = (artifact.get("link") or {}).get("sample_table") or {}
-        for key, record in sample_records.items():
-            if not isinstance(record, dict):
-                continue
-            paper_fields = {
-                field: (value, str(table_of_sample.get(key) or "paper table"))
-                for field, value in (linked_records.get(key) or {}).items()
-                if value not in (None, "")
-            }
-            merged = merge_fields(record, prose, paper_fields)
-            summary = summarise(merged)
-            for name in counts:
-                counts[name] += summary[name]
-            merged_samples[str(key)] = {
-                "fields": merged,
-                "summary": summary,
-                "source": "archive" if not prose else "archive + paper",
-            }
         artifact["sample_fields"] = merged_samples
         artifact["sample_fields_summary"] = {
             "samples": len(merged_samples),

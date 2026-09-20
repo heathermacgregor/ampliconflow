@@ -77,3 +77,56 @@ def refresh_metadata(
         "fields_added": fields_added,
         "titles_added": titles_added,
     }
+
+
+def _read_samples(directory: Path, accession: str) -> dict[str, Any]:
+    """A run dir's sample table, plain or gzipped, or an empty table."""
+    from ..storage import formats as storage
+
+    path = storage.resolve_json(directory / "metadata" / f"{accession}.samples.json")
+    return storage.read_json(path) if path.exists() else {}
+
+
+def rebuild_enrichment(
+    run_dir: str | Path, accession: str, *, samples: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Recompute an artifact's link and merged fields from its stored tables and the sample table.
+
+    No network: the artifact already holds the paper's tables and text, so once the sample table has
+    been refreshed the link and the merge can be recomputed here, which is how the corrected
+    provenance reaches every study that was enriched before the fix (2026-09-19).
+    """
+    from .linking import link_artifact
+    from .merge import merge_sample_records, prose_from_artifact
+    from .publications import bucket_artifact
+
+    directory = Path(run_dir)
+    path = formats.resolve_json(directory / "metadata" / f"{accession}.enrichment.json")
+    if not path.exists():
+        return {"accession": accession, "skipped": "no enrichment artifact"}
+    artifact = formats.read_json(path)
+    if samples is None:
+        samples = _read_samples(directory, accession)
+    if samples:
+        artifact["samples"], artifact["link"] = link_artifact(artifact, samples)
+    linked_records = artifact.get("samples") if isinstance(artifact.get("samples"), dict) else {}
+    records = samples if isinstance(samples, dict) and samples else linked_records
+    prose = prose_from_artifact(artifact)
+    merged, counts = merge_sample_records(
+        records, linked_records, prose, (artifact.get("link") or {}).get("sample_table")
+    )
+    artifact["sample_fields"] = merged
+    artifact["sample_fields_summary"] = {
+        "samples": len(merged),
+        "prose_characters": len(prose),
+        **counts,
+    }
+    artifact = bucket_artifact(artifact)
+    formats.write_json(path, artifact)
+    return {
+        "accession": accession,
+        "samples": len(records),
+        "linked": (artifact.get("link") or {}).get("linked"),
+        "fields": counts["fields"],
+        "from_paper": counts["from_paper"],
+    }

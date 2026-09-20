@@ -170,6 +170,54 @@ def merge_fields(
     return merged
 
 
+def prose_from_artifact(artifact: dict[str, Any]) -> str:
+    """The paper's own words for a study: abstracts, methods, the article text and its captions."""
+    parts = [
+        *[str((pub or {}).get("abstract") or "") for pub in (artifact.get("publications") or [])],
+        *[str((pub or {}).get("methods") or "") for pub in (artifact.get("publications") or [])],
+        str((artifact.get("article") or {}).get("text") or ""),
+        *[
+            str(cap.get("text") if isinstance(cap, dict) else cap)
+            for cap in ((artifact.get("article") or {}).get("captions") or [])
+        ],
+    ]
+    return "\n".join(part for part in parts if part)
+
+
+def merge_sample_records(
+    archive: dict[str, Any],
+    linked: dict[str, Any],
+    prose: str,
+    table_of_sample: dict[str, str] | None = None,
+) -> tuple[dict[str, Any], dict[str, int]]:
+    """The merged per-sample fields and their totals, for archive rows and the paper's linked rows.
+
+    Shared by the enrich command and the rebuild pass, so a study re-derived from a stored artifact
+    reads exactly as one just enriched (2026-09-19).
+    """
+    table_of_sample = table_of_sample or {}
+    merged_samples: dict[str, Any] = {}
+    counts = {"fields": 0, "from_paper": 0, "conflicts": 0}
+    for key, record in (archive or {}).items():
+        if not isinstance(record, dict):
+            continue
+        paper_fields = {
+            field: (value, str(table_of_sample.get(key) or "paper table"))
+            for field, value in ((linked or {}).get(key) or {}).items()
+            if value not in (None, "")
+        }
+        merged = merge_fields(record, prose, paper_fields)
+        summary = summarise(merged)
+        for name in counts:
+            counts[name] += summary[name]
+        merged_samples[str(key)] = {
+            "fields": merged,
+            "summary": summary,
+            "source": "archive" if not prose else "archive + paper",
+        }
+    return merged_samples, counts
+
+
 def summarise(merged: dict[str, Any]) -> dict[str, int]:
     """Counts for a release: fields the paper added, fields it contradicts, study-scoped ones."""
     added = sum(1 for value in merged.values() if value.get("source") == "paper")
