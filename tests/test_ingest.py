@@ -44,6 +44,12 @@ SAMPLE_ROWS = [
     {"sample_accession": "SAMEA1", "host": "soil", "collection_date": "2019-06-01", "depth": "5"},
     {"sample_accession": "SAMEA2", "host": "soil", "collection_date": "2019-06-02", "depth": "10"},
 ]
+# The ENA `sample` report carries no title or alias unless they are asked for, so the mock
+# answers the same way: the labeled rows come back only when the request names the fields.
+SAMPLE_LABELED_ROWS = [
+    {**row, "sample_title": f"Sample {row['sample_accession']}", "sample_alias": f"R_{index}"}
+    for index, row in enumerate(SAMPLE_ROWS, start=1)
+]
 
 
 def handler(request: httpx.Request) -> httpx.Response:
@@ -60,7 +66,9 @@ def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, json=[row] if row else [])
         if result == "sample":
             if query.startswith("study_accession="):
-                return httpx.Response(200, json=SAMPLE_ROWS)
+                fields = params.get("fields", "")
+                rows = SAMPLE_LABELED_ROWS if "sample_title" in fields else SAMPLE_ROWS
+                return httpx.Response(200, json=rows)
             return httpx.Response(200, json=[{"sample_accession": params.get("accession")}])
         return httpx.Response(200, json=[{"accession": params.get("accession"), "result": result}])
     return httpx.Response(200, text="<ROOT/>")
@@ -85,6 +93,24 @@ def test_ingest_study_writes_run_and_sample_tables(tmp_path: Path) -> None:
     assert samples["SAMEA1"]["host"] == "soil"
     assert samples["SAMEA1"]["depth_m"] == "5"  # depth -> depth_m
     assert samples["SAMEA1"]["collection_date"] == "2019-06-01"
+
+
+@respx.mock
+def test_ingest_keeps_the_submitter_sample_id(tmp_path: Path) -> None:
+    """The sample table carries ``sample_title``/``sample_alias``, the label a paper links on.
+
+    The sample report's default fields omit both, so an ingest that asks for no fields
+    erases the labels a metadata refresh restored, once per pipeline run.
+    """
+    respx.route(host="www.ebi.ac.uk").mock(side_effect=handler)
+    source = ENASource(store=tmp_path / "raw")
+
+    summary = ingest_study(source, "PRJEB1", tmp_path / "out", max_runs=1)
+
+    samples = json.loads(Path(summary["samples_path"]).read_text())
+    assert samples["SAMEA1"]["sample_title"] == "Sample SAMEA1"
+    assert samples["SAMEA1"]["sample_alias"] == "R_1"
+    assert samples["SAMEA2"]["sample_alias"] == "R_2"
 
 
 @respx.mock

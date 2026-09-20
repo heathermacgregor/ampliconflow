@@ -124,6 +124,21 @@ RUN_FIELDS = (
     "country",
 )
 
+# The `sample` result's own columns. Its default set is only
+# sample_accession/description/study_accession, which omits the sample title and alias: the
+# submitter's own sample id, and the key a paper's table links on. Asking for them
+# explicitly is what keeps the label in the sample table a pipeline run writes. The sample
+# report rejects the run-level fields (experiment_title, run_alias, library_name), so only
+# the sample-level spellings can be carried here.
+SAMPLE_FIELDS = (
+    "sample_accession",
+    "study_accession",
+    "sample_title",
+    "sample_alias",
+    "sample_description",
+    "description",
+)
+
 
 def _layout(text: str | None) -> LibraryLayout:
     return LibraryLayout.PAIRED if (text or "").upper() == "PAIRED" else LibraryLayout.SINGLE
@@ -545,7 +560,7 @@ class ENASource:
         """
         study = self.fetch_portal("study", study_accession)
         runs = self._study_rows("read_run", study_accession, RUN_FIELDS)
-        samples = self._study_rows("sample", study_accession, None)
+        samples = self._study_rows("sample", study_accession, SAMPLE_FIELDS)
 
         rows = runs.payload if isinstance(runs.payload, list) else []
         limit = len(rows) if max_runs is None else min(max_runs, len(rows))
