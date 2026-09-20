@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ampliconflow.enrich.linking import label_prefix_keys, link_samples
-from ampliconflow.enrich.protocols import SupplementTable
+from ampliconflow.enrich.supplements import SupplementTable
 
 
 def _table(rows):
