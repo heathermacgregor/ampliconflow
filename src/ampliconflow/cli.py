@@ -750,6 +750,37 @@ def status(cfg, run_dir):
         click.echo(f"  note: {line}")
 
 
+@main.command("refresh-metadata")
+@click.argument("accession")
+@click.option(
+    "--run-dir",
+    type=click.Path(path_type=str),
+    required=True,
+    help="Run directory whose metadata/ is refreshed",
+)
+@click.option("--no-backup", is_flag=True, default=False, help="Do not keep a .bak of the table")
+@click.pass_obj
+def refresh_metadata_cmd(cfg, accession, run_dir, no_backup):
+    """Re-read a study's sample rows from the archive into a run directory.
+
+    A run dir keeps the sample table its ingest wrote. A field that ingest did not ask for, the
+    sample title and alias above all, is missing from it for ever, and that is where a submitter's
+    own sample id survives, so the linker has nothing to match a paper's table against.
+    """
+    from .enrich.refresh import refresh_metadata
+
+    summary = refresh_metadata(run_dir, accession, backup=not no_backup)
+    if cfg.as_json:
+        click.echo(json.dumps(summary, indent=2, sort_keys=True))
+        return
+    click.echo(
+        f"{summary['accession']}: {summary['samples']} sample(s), "
+        f"{summary['titles_added']} gained a title"
+    )
+    if summary["fields_added"]:
+        click.echo("    fields added: " + ", ".join(summary["fields_added"]))
+
+
 @main.command()
 @click.argument("table")
 @click.pass_obj
