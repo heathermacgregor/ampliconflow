@@ -1756,9 +1756,12 @@ def enrich_publications(
                 artifact["samples_source"] = str(existing)
     if samples:
         artifact["samples"], artifact["link"] = link_artifact(artifact, samples)
-    sample_records = artifact.get("samples") if isinstance(artifact.get("samples"), dict) else {}
-    if not sample_records and isinstance(samples, dict):
-        sample_records = samples
+    # Two records per sample, and both are merged now: the archive's own row and the paper's
+    # linked table row. The linked row used to stand in for the archive row, which labelled
+    # every paper cell "archive" and dropped the archive's per-sample values entirely.
+    linked_records = artifact.get("samples") if isinstance(artifact.get("samples"), dict) else {}
+    archive_records = samples if isinstance(samples, dict) else {}
+    sample_records = archive_records or linked_records
     if sample_records:
         # Either source may carry any field, so the archive record and the paper (with its SI)
         # merge field by field, and the merge keeps where each value came from and what
@@ -1778,13 +1781,16 @@ def enrich_publications(
         )
         merged_samples: dict[str, dict] = {}
         counts = {"fields": 0, "from_paper": 0, "conflicts": 0}
+        table_of_sample = (artifact.get("link") or {}).get("sample_table") or {}
         for key, record in sample_records.items():
             if not isinstance(record, dict):
                 continue
-            merged = merge_fields(record, prose) if prose else {
-                field: {"value": value, "source": "archive"}
-                for field, value in record.items() if value not in (None, "")
+            paper_fields = {
+                field: (value, str(table_of_sample.get(key) or "paper table"))
+                for field, value in (linked_records.get(key) or {}).items()
+                if value not in (None, "")
             }
+            merged = merge_fields(record, prose, paper_fields)
             summary = summarise(merged)
             for name in counts:
                 counts[name] += summary[name]

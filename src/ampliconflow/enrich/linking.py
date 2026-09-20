@@ -429,6 +429,9 @@ def link_artifact(
         "unmatched_samples": linked.unmatched_samples,
         "unmatched_rows": linked.unmatched_rows,
         "columns": {label: mapping for label, mapping in renamed.items() if mapping},
+        # Which table each linked sample came from, so a consumer can name its source rather
+        # than calling every linked value "the archive" (2026-09-19).
+        "sample_table": {item.sample_accession: item.table for item in linked.links},
     }
     return payload, summary
 

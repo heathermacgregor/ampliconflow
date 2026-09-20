@@ -96,19 +96,42 @@ def _same(a: Any, b: Any) -> bool:
     return str(a).strip().lower() == str(b).strip().lower()
 
 
-def merge_fields(archive: dict[str, Any], prose: str) -> dict[str, Any]:
-    """Field, to value, source, scope and any conflict, merging the archive with the paper text.
+def merge_fields(
+    archive: dict[str, Any], prose: str, paper_fields: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Field, to value, source, scope and any conflict, merging the archive with the paper.
 
     The archive value stands and the paper is recorded beside it, because the archive is the
     structured record and a paper restates a subset. A paper value in a field the archive does
     not carry is an addition, carries ``scope: study`` (it is a fact about the study, not about
     one sample), and carries the sentence it came from.
+
+    ``paper_fields`` is the paper's own table row for this sample, already linked: a cell in
+    that row is the paper speaking about *this* sample, so it carries ``scope: sample`` and
+    names the table it came from. Before this, a linked value was labelled ``archive`` because
+    the merge saw only the linked row and called every field in it an archive field (2026-09-19).
     """
     merged: dict[str, Any] = {}
     for field, value in (archive or {}).items():
         if value in (None, ""):
             continue
         merged[field] = {"value": value, "source": "archive", "scope": SAMPLE_SCOPE}
+    for field, entry in (paper_fields or {}).items():
+        value, evidence = entry if isinstance(entry, tuple) else (entry, None)
+        if value in (None, ""):
+            continue
+        current = merged.get(field)
+        if current is None:
+            merged[field] = {
+                "value": value,
+                "source": "paper",
+                "scope": SAMPLE_SCOPE,
+                "evidence": evidence,
+            }
+        elif _same(current["value"], value):
+            current.setdefault("also_in", "paper")
+        else:
+            current["conflict"] = {"paper": value, "scope": SAMPLE_SCOPE, "evidence": evidence}
     text = prose or ""
     coordinate_match = PROSE_PATTERNS["coordinates"].search(text)
     if coordinate_match:
