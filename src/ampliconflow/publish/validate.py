@@ -304,7 +304,7 @@ def validate_release(release_dir: str | Path) -> list[str]:
         regions = runs.get("region", [])
         unevidenced = [
             str(run)
-            for run, gene, region in zip(accessions, genes, regions)
+            for run, gene, region in zip(accessions, genes, regions, strict=False)
             if str(gene or "").strip() != "16S"
             and str(region or "").strip().lower() in ("", "unknown", "none", "nan")
         ]

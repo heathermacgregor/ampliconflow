@@ -49,7 +49,9 @@ def test_a_real_pdf_is_read(monkeypatch):
     publication = Publication(source="europepmc", id="3", doi="10.1/y", open_access=False)
     finder = _Finder(payload=b"%PDF-1.4 fake")
     monkeypatch.setattr(
-        pubs, "extract_text", lambda data: ("Methods: DNA was extracted with a DNeasy kit.", "pypdf")
+        pubs,
+        "extract_text",
+        lambda data: ("Methods: DNA was extracted with a DNeasy kit.", "pypdf"),
     )
     monkeypatch.setattr(pubs, "methods_from_text", lambda text: text)
     finder.read_full_text([publication], accession="PRJTEST")

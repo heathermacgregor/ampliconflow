@@ -34,8 +34,7 @@ def test_an_absent_field_says_nothing():
 
 def test_declared_accession_reads_as_declared():
     text = (
-        "Data availability. Raw reads have been deposited in the ENA under BioProject "
-        "PRJEB24081."
+        "Data availability. Raw reads have been deposited in the ENA under BioProject PRJEB24081."
     )
     assert accession_role(text, "PRJEB24081") == "declared"
 

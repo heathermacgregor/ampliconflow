@@ -104,7 +104,7 @@ def test_an_empty_alignment_from_a_killed_run_is_rebuilt_not_reused(tmp_path: Pa
     features.write_text(">f1\nACGT\n>f2\nACGA\n")
     tree_dir = tmp_path / "tree"
     tree_dir.mkdir()
-    (tree_dir / "features.aligned.fa").write_text("")   # the stale artifact
+    (tree_dir / "features.aligned.fa").write_text("")  # the stale artifact
     calls: list[list[str]] = []
 
     result = build_tree(features, tree_dir, runner=_runner(calls), finder=_finder)
@@ -121,7 +121,7 @@ def test_an_empty_tree_from_a_killed_run_is_rebuilt(tmp_path: Path) -> None:
     tree_dir = tmp_path / "tree"
     tree_dir.mkdir()
     (tree_dir / "features.aligned.fa").write_text(">f1\nACGT-\n>f2\nACGA-\n")
-    (tree_dir / "tree.nwk").write_text("")              # the stale artifact
+    (tree_dir / "tree.nwk").write_text("")  # the stale artifact
     calls: list[list[str]] = []
 
     result = build_tree(features, tree_dir, runner=_runner(calls), finder=_finder)

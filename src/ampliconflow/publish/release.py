@@ -604,10 +604,12 @@ def write_release(
     taxonomy_header = ["feature_id", "sequence_hash", *RANKS, "assignment"]
     with gzip.open(out / "taxonomy.tsv.gz", "wt", encoding="utf-8") as handle:
         handle.write("\t".join(taxonomy_header) + "\n")
-        for row in range(len(feature_ids)):
+        for feature_index in range(len(feature_ids)):
             handle.write(
                 "\t".join(
-                    "" if feature_columns[name][row] is None else str(feature_columns[name][row])
+                    ""
+                    if feature_columns[name][feature_index] is None
+                    else str(feature_columns[name][feature_index])
                     for name in taxonomy_header
                 )
                 + "\n"
@@ -935,7 +937,7 @@ def write_release(
         ((fid, value) for fid, value in zip(feature_ids, totals, strict=True) if value),
         key=lambda kv: (-kv[1], kv[0]),
     )
-    summary = {
+    summary: dict[str, Any] = {
         "dataset_id": dataset,
         "title": release_title,
         "study_accession": study_accession,
@@ -1487,7 +1489,7 @@ def _methods_text(manifest, summary: Mapping[str, Any], cohort) -> dict[str, Any
     if isinstance(tree, dict) and tree.get("method"):
         sentences.append(f"Features were aligned and a phylogeny built with {tree['method']}.")
 
-    if cohort is not None and getattr(cohort, "total_runs", 0):
+    if cohort is not None and cohort.total_runs:
         label = "group" if len(cohort.groups) == 1 else "groups"
         sentences.append(
             f"The study comprised {len(cohort.groups)} method {label} over {cohort.total_runs} "

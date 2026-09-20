@@ -43,7 +43,9 @@ def test_coordinates_keep_their_sign():
 
 
 def test_an_empty_text_adds_nothing():
-    assert merge_fields({"depth": 5}, "") == {"depth": {"value": 5, "source": "archive", "scope": "sample"}}
+    assert merge_fields({"depth": 5}, "") == {
+        "depth": {"value": 5, "source": "archive", "scope": "sample"}
+    }
 
 
 def test_summarise_counts_additions_and_conflicts():

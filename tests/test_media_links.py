@@ -6,7 +6,8 @@ from ampliconflow.enrich.protocols import article_facts
 
 JATS = """<article xmlns:xlink="http://www.w3.org/1999/xlink">
   <body><sec><p>Sampling followed the protocol.</p></sec></body>
-  <supplementary-material id="SM1"><p>Click here for additional data file.</p></supplementary-material>
+  <supplementary-material id="SM1">
+    <p>Click here for additional data file.</p></supplementary-material>
   <media xlink:href="Data_Sheet_1.DOCX" mimetype="application"/>
   <media xlink:href="https://example.org/extra.xlsx" mimetype="application"/>
 </article>"""

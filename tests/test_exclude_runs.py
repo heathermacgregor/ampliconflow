@@ -5,9 +5,9 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from ampliconflow import pipeline
-
 from test_pipeline import MOCK, _fake_vsearch
+
+from ampliconflow import pipeline
 
 
 def test_a_run_excluded_on_request_is_not_released(tmp_path: Path) -> None:

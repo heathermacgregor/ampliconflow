@@ -369,7 +369,7 @@ class ENASource:
         header = lines[0].split("\t")
         rows: dict[str, dict[str, Any]] = {}
         for line in lines[1:]:
-            record = dict(zip(header, line.split("\t"), strict=False))
+            record: dict[str, Any] = dict(zip(header, line.split("\t"), strict=False))
             accession = (record.get("sample_accession") or "").strip()
             if not accession:
                 continue

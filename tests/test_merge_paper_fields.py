@@ -18,9 +18,7 @@ def test_a_linked_cell_is_the_paper_and_names_its_table():
 
 
 def test_the_archive_value_stands_when_the_table_disagrees():
-    merged = merge_fields(
-        {"ph": "6.0"}, "", paper_fields={"ph": ("5.1", "table 1")}
-    )
+    merged = merge_fields({"ph": "6.0"}, "", paper_fields={"ph": ("5.1", "table 1")})
     assert merged["ph"]["value"] == "6.0"
     assert merged["ph"]["source"] == "archive"
     assert merged["ph"]["conflict"]["paper"] == "5.1"

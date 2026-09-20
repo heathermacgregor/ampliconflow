@@ -279,8 +279,8 @@ def validate_trimming(
     after: str | Path,
     *,
     max_reads: int = 1000,
-    pre_primers: object | None = None,
-    pre_stats: object | None = None,
+    pre_primers: primer_qc.PrimerReport | None = None,
+    pre_stats: read_metrics.ReadStats | None = None,
 ) -> TrimValidation:
     """Compare a file before and after trimming and state the outcome.
 

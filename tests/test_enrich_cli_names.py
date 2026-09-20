@@ -47,14 +47,44 @@ def test_the_enrich_command_imports_every_name_it_calls():
         for alias in child.names
     }
     called = _called_names(function)
-    known_builtins = {"str", "len", "int", "float", "bool", "set", "dict", "list", "tuple", "sorted",
-                      "print", "range", "enumerate", "zip", "any", "all", "sum", "min", "max", "type",
-                      "isinstance", "getattr", "hasattr", "round", "open", "Path", "json", "time",
-                      "next", "iter", "sorted"}
+    known_builtins = {
+        "str",
+        "len",
+        "int",
+        "float",
+        "bool",
+        "set",
+        "dict",
+        "list",
+        "tuple",
+        "sorted",
+        "print",
+        "range",
+        "enumerate",
+        "zip",
+        "any",
+        "all",
+        "sum",
+        "min",
+        "max",
+        "type",
+        "isinstance",
+        "getattr",
+        "hasattr",
+        "round",
+        "open",
+        "Path",
+        "json",
+        "time",
+        "next",
+        "iter",
+    }
     undefined = {
         name
         for name in called
-        if name not in imported and name not in module_level and name not in known_builtins
+        if name not in imported
+        and name not in module_level
+        and name not in known_builtins
         and not name.startswith("_")
     }
     assert not undefined, f"names called but never imported: {sorted(undefined)}"

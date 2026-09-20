@@ -411,6 +411,10 @@ def fetch(
                     target.write_bytes(stream.read())
                     extracted[wanted] = target
             if reference.needs == "taxonomy":
+                if archive_seqs is None or archive_taxa is None:
+                    raise ConfigError(
+                        f"{reference.url} is a taxonomy reference but names no members"
+                    )
                 count = build_sintax_fasta(extracted[archive_seqs], extracted[archive_taxa], built)
             else:
                 # Identity use: the sequences are the whole product.
@@ -448,7 +452,7 @@ def fetch(
     # UDB hash when vsearch was present and the FASTA hash when it was not, so the value the
     # release records depended on whether vsearch happened to be installed (found on thar,
     # 2026-09-16).
-    udb_sha256 = identity(udb, clock=clock)["sha256"] if udb.is_file() else None
+    udb_sha256 = (identity(udb, clock=clock) or {}).get("sha256") if udb.is_file() else None
     payload = {
         **canonical,
         "source_url": reference.url,

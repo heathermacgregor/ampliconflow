@@ -10,7 +10,10 @@ from ampliconflow.enrich.publications import PublicationFinder
 def _publication(link: str, file_name: str):
     article = SimpleNamespace(
         supplement_links=[link],
-        unread=[f"{link}: named but no URL to fetch", "supplementary files: 0 already read, 0 fetched, of 1"],
+        unread=[
+            f"{link}: named but no URL to fetch",
+            "supplementary files: 0 already read, 0 fetched, of 1",
+        ],
     )
     supplement = SimpleNamespace(files=[SimpleNamespace(name=file_name)], tables=[])
     return SimpleNamespace(article=article, supplement=supplement)

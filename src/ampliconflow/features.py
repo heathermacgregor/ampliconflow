@@ -69,7 +69,7 @@ class FeatureRun:
     alignment: str | None = None
     tree: str | None = None
     tree_method: str | None = None
-    tree_versions: dict[str, str] = field(default_factory=dict)
+    tree_versions: dict[str, str | None] = field(default_factory=dict)
     tree_skipped: str | None = None
     artifacts: dict[str, str] = field(default_factory=dict)
 
@@ -152,7 +152,7 @@ def _chimera_stats(run: FeatureRun, cluster_dir: Path) -> None:
 
 def _restore_sample_names(
     per_sample: Mapping[str, dict[str, int]], samples: Mapping[str, object]
-) -> dict[str, dict[str, int]]:
+) -> tuple[dict[str, dict[str, int]], int]:
     """The DADA2 table's columns are the filtered file names; name them by sample again.
 
     The denoise script filters each input to `<sample>.filt.fastq.gz` and dereplicates

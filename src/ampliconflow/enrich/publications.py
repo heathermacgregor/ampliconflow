@@ -118,12 +118,27 @@ class Publication(BaseModel):
 # carries the tables, and only a paper carries the methods. They are kept in their own lists so
 # a release can say what it has and a caller can use each for what it is good at (Rue, 2026-09-19).
 ARCHIVE_HOSTS = (
-    "ncbi.nlm.nih.gov", "ebi.ac.uk", "ddbj.nig.ac.jp", "seqout.org", "omicsdi.org",
-    "microbeatlas.org", "qiita.ucsd.edu", "mg-rast.org", "ebi.ac.uk/ena",
+    "ncbi.nlm.nih.gov",
+    "ebi.ac.uk",
+    "ddbj.nig.ac.jp",
+    "seqout.org",
+    "omicsdi.org",
+    "microbeatlas.org",
+    "qiita.ucsd.edu",
+    "mg-rast.org",
+    "ebi.ac.uk/ena",
 )
 DATA_DUMP_HOSTS = (
-    "zenodo.org", "figshare.com", "datadryad.org", "dryad.org", "osf.io", "mendeley.com",
-    "kaggle.com", "dataverse", "gigadb.org", "protocols.io",
+    "zenodo.org",
+    "figshare.com",
+    "datadryad.org",
+    "dryad.org",
+    "osf.io",
+    "mendeley.com",
+    "kaggle.com",
+    "dataverse",
+    "gigadb.org",
+    "protocols.io",
 )
 
 
@@ -141,8 +156,12 @@ def record_kind(record: Any) -> str:
     look like a paper. A paper is a DOI with a journal or a year behind it.
     """
     evidence = _field(record, "evidence", {}) or {}
-    url = str(_field(record, "url") or (evidence.get("url") if isinstance(evidence, dict) else "")
-              or _field(record, "id") or "")
+    url = str(
+        _field(record, "url")
+        or (evidence.get("url") if isinstance(evidence, dict) else "")
+        or _field(record, "id")
+        or ""
+    )
     host = url.split("//")[-1].split("/")[0].lower()
     if any(known in host for known in DATA_DUMP_HOSTS):
         return "data_dump"
@@ -233,7 +252,6 @@ class PublicationFinder:
         self.failures: list[str] = []
         self.candidates: list[Publication] = []
         self.raw = raw
-        self.failures: list[str] = []
 
     # -- fetching ---------------------------------------------------------------
 
@@ -1100,7 +1118,9 @@ class PublicationFinder:
             if not url.lower().startswith("http"):
                 facts.unread.append(f"{short}: named but no URL to fetch")
                 continue
-            data = self._get_bytes(url, accession=accession, level=f"supplement_file_{_slug(short)}")
+            data = self._get_bytes(
+                url, accession=accession, level=f"supplement_file_{_slug(short)}"
+            )
             if not data:
                 facts.unread.append(f"{short}: not fetched")
                 continue
@@ -1116,7 +1136,9 @@ class PublicationFinder:
                 publication.supplement.tables.extend(part.tables)
                 publication.supplement.files.extend(part.files)
                 publication.supplement.unread.extend(part.unread)
-        facts.unread = [note for note in facts.unread if not note.startswith("supplementary files (")]
+        facts.unread = [
+            note for note in facts.unread if not note.startswith("supplementary files (")
+        ]
         facts.unread.append(
             f"supplementary files: {covered} already read, {fetched} fetched, of {len(links)}"
         )

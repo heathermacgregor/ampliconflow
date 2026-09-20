@@ -1,8 +1,8 @@
 """A file written in one form leaves no older copy in the other.
 
-A manifest or an enrichment artifact that was plain while small and gzipped once it grew leaves both
-names on disk; a reader asking for the plain name then reads the older file (2026-09-19: publish read
-a stale enrichment artifact while the enrich rebuild had written a fresh gzipped one).
+A manifest or an enrichment artifact that was plain while small and gzipped once it grew leaves
+both names on disk; a reader asking for the plain name then reads the older file (2026-09-19:
+publish read a stale enrichment artifact while the enrich rebuild had written a fresh gzipped one).
 """
 
 from __future__ import annotations

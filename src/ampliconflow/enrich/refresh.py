@@ -45,10 +45,10 @@ def refresh_metadata(
     fresh: dict[str, Any] = {}
     for key, row in (source.sample_rows(accession, attributes=attributes) or {}).items():
         row = dict(row or {})
-        attributes = row.pop("attributes", None)
+        attrs = row.pop("attributes", None)
         mapped = dict(metadata_module.map_archive_fields(row))
-        if attributes:
-            mapped["attributes"] = dict(attributes)
+        if attrs:
+            mapped["attributes"] = dict(attrs)
         for name, value in (stored.get(key) or {}).items():
             mapped.setdefault(name, value)
         mapped.setdefault("sample_accession", key)

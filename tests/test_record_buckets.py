@@ -12,19 +12,42 @@ def test_a_paper_needs_a_doi_and_a_journal_or_year():
 
 
 def test_an_archive_page_is_not_a_paper():
-    assert record_kind({"url": "https://www.ncbi.nlm.nih.gov/bioproject/1378275",
-                        "title": "soil metagenome (ID 1378275) - BioProject - NCBI"}) == "archive_page"
+    assert (
+        record_kind(
+            {
+                "url": "https://www.ncbi.nlm.nih.gov/bioproject/1378275",
+                "title": "soil metagenome (ID 1378275) - BioProject - NCBI",
+            }
+        )
+        == "archive_page"
+    )
     assert record_kind({"url": "https://seqout.org/p/PRJDB37670"}) == "archive_page"
 
 
 def test_a_data_dump_is_its_own_kind_even_with_a_doi_and_a_year():
-    assert record_kind({"url": "https://zenodo.org/records/3947784", "doi": "10.5281/zenodo.3947784",
-                        "year": 2020}) == "data_dump"
-    assert record_kind({"url": "https://figshare.com/articles/x", "doi": "10.6084/m9.x"}) == "data_dump"
+    assert (
+        record_kind(
+            {
+                "url": "https://zenodo.org/records/3947784",
+                "doi": "10.5281/zenodo.3947784",
+                "year": 2020,
+            }
+        )
+        == "data_dump"
+    )
+    assert (
+        record_kind({"url": "https://figshare.com/articles/x", "doi": "10.6084/m9.x"})
+        == "data_dump"
+    )
 
 
 def test_noise_is_other():
-    assert record_kind({"url": "https://www.youtube.com/watch?v=6OglzLv6TBI", "title": "sunky - YouTube"}) == "other"
+    assert (
+        record_kind(
+            {"url": "https://www.youtube.com/watch?v=6OglzLv6TBI", "title": "sunky - YouTube"}
+        )
+        == "other"
+    )
 
 
 def test_bucket_artifact_separates_the_lists():

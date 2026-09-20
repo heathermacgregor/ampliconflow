@@ -9,6 +9,7 @@ threshold. The writer's size policy and the readers' fixed name disagreed.
 from __future__ import annotations
 
 import gzip
+import os
 
 from ampliconflow.publish.validate import validate_release
 from ampliconflow.storage import formats
@@ -22,11 +23,18 @@ def test_resolve_json_finds_the_gzipped_companion(tmp_path):
     assert formats.resolve_json(plain) == tmp_path / "manifest.json.gz"
 
 
-def test_resolve_json_prefers_the_plain_file(tmp_path):
+def test_resolve_json_takes_the_newer_of_two(tmp_path):
+    """With both names on disk one is stale, and the reader must take the newer one."""
     plain = tmp_path / "x.json"
+    gzipped = tmp_path / "x.json.gz"
     plain.write_text("{}")
-    with gzip.open(tmp_path / "x.json.gz", "wt") as handle:
+    with gzip.open(gzipped, "wt") as handle:
         handle.write("{}")
+    os.utime(plain, (1000, 1000))
+    os.utime(gzipped, (2000, 2000))
+    assert formats.resolve_json(plain) == gzipped
+    os.utime(gzipped, (500, 500))
+    os.utime(plain, (1500, 1500))
     assert formats.resolve_json(plain) == plain
 
 

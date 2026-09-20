@@ -58,6 +58,7 @@ from .qc import (
 )
 from .qc.figures import trimming_svg
 from .qc.filters import FilterChoice, choose_filter
+from .qc.primers import PrimerReport
 from .qc.reads import ReadStats
 from .qc.span import read_uc as read_uc_placements
 from .sources.local import LocalBundle, RunFiles, discover
@@ -187,8 +188,8 @@ def _payload(
     trim_validation: trim_module.TrimValidation | None,
     merged_path: Path | None,
     merge_stats: merge_module.MergeStats | None,
-    pre_primers: object | None = None,
-    pre_stats: object | None = None,
+    pre_primers: PrimerReport | None = None,
+    pre_stats: ReadStats | None = None,
     tmp_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Everything measured for one run, in one JSON document."""
@@ -750,12 +751,12 @@ def run_pipeline(
             + ", ".join(what)
             + " was taken from it (filled, not declared per run)"
         )
-        report_path = per_run.get(accession)
-        if report_path and Path(report_path).exists():
-            report = formats.read_json(report_path)
+        stored_path = per_run.get(accession)
+        if stored_path and Path(stored_path).exists():
+            report = formats.read_json(Path(stored_path))
             report["verdict"] = verdicts[accession].model_dump(mode="json")
             report["instrument_fill"] = filled[accession]
-            formats.write_json(Path(report_path), report)
+            formats.write_json(Path(stored_path), report)
 
     # The read-level 16S filter (opt-in; the batch turns it on). A run-level check answers
     # "is this run 16S", not "is this read 16S": a multilocus library passes the run check
@@ -763,7 +764,7 @@ def run_pipeline(
     # reach the denoiser. The legacy tree removed them for exactly this reason.
     read_filter_summary: dict[str, Any] | None = None
     if read_filter and identity_ref is not None and reads_by_run:
-        filtered_stats: dict[str, dict[str, object]] = {}
+        filtered_stats: dict[str, dict[str, Any]] = {}
         for accession, path in list(reads_by_run.items()):
             target = out_dir / "filtered" / f"{accession}.16s.fastq.gz"
             try:
@@ -829,9 +830,9 @@ def run_pipeline(
         if verdict.subfragment:
             continue
         note = ""
-        report_path = per_run.get(accession)
-        if report_path and Path(report_path).exists():
-            span = formats.read_json(Path(report_path)).get("region_span") or {}
+        stored_path = per_run.get(accession)
+        if stored_path and Path(stored_path).exists():
+            span = formats.read_json(Path(stored_path)).get("region_span") or {}
             note = str(span.get("note") or span.get("reason") or "").strip()
         key = note or "no region evidence recorded"
         region_missing[key] = region_missing.get(key, 0) + 1
@@ -873,10 +874,10 @@ def run_pipeline(
             after = read_stats(path, max_reads=job_list[0].max_reads if job_list else 10_000)
         except Exception:  # noqa: BLE001 - a figure is not worth a failed run
             continue
-        report_path = per_run.get(accession)
+        stored_path = per_run.get(accession)
         before_payload = None
-        if report_path and Path(report_path).exists():
-            before_payload = formats.read_json(Path(report_path)).get("reads")
+        if stored_path and Path(stored_path).exists():
+            before_payload = formats.read_json(Path(stored_path)).get("reads")
         if not before_payload:
             continue
         figure_path = out_dir / QC_DIR / f"{accession}.trimming.svg"
@@ -928,7 +929,7 @@ def run_pipeline(
         )
     if engine is not None and reads_by_run:
         if cohort.mixed:
-            for key, accessions_in_group in cohort.groups.items():
+            for method_key, accessions_in_group in cohort.groups.items():
                 subset = {
                     accession: reads_by_run[accession]
                     for accession in accessions_in_group
@@ -936,12 +937,12 @@ def run_pipeline(
                 }
                 if not subset:
                     continue
-                group_runs[key.label] = _feature_stages(
-                    engine, subset, out_dir / "groups" / _slug(key.label)
+                group_runs[method_key.label] = _feature_stages(
+                    engine, subset, out_dir / "groups" / _slug(method_key.label)
                 )
-                recorded = group_runs[key.label].artifacts.get("counts")
+                recorded = group_runs[method_key.label].artifacts.get("counts")
                 if recorded:
-                    group_tables[key.label] = recorded
+                    group_tables[method_key.label] = recorded
         else:
             feature_run = _feature_stages(engine, reads_by_run, out_dir)
     stages = ["discover", "qc"] + (["trim"] if do_trim else [])
@@ -991,7 +992,7 @@ def run_pipeline(
             )
     # Batch effects: everything that could make two runs differ for a technical reason.
     source_run = feature_run or next(iter(group_runs.values()), None)
-    if source_run is not None and getattr(source_run, "sample_names_unmapped", 0):
+    if source_run is not None and source_run.sample_names_unmapped:
         notes.append(
             f"{source_run.sample_names_unmapped} table column(s) carried a name the engine "
             "invented; they were matched to runs by position"
@@ -1111,4 +1112,6 @@ def run_pipeline(
 
 def read_manifest(out: str | Path) -> RunManifest:
     """Load the manifest written by `run_pipeline`."""
-    return RunManifest.model_validate_json(formats.read_text(formats.resolve_json(Path(out) / MANIFEST_NAME)))
+    return RunManifest.model_validate_json(
+        formats.read_text(formats.resolve_json(Path(out) / MANIFEST_NAME))
+    )

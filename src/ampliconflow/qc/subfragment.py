@@ -303,6 +303,8 @@ def identify_subfragment_scored(
             if not regions:
                 continue
             label = _collapse(regions)
+            if label is None:
+                continue
             votes[label] = votes.get(label, 0) + 1
             spans[label] = min(spans.get(label, span), span)
     if votes:

@@ -20,7 +20,11 @@ class _Result:
         self.tree = str(run / "tree" / "tree.nwk")
 
     def as_dict(self) -> dict:
-        return {"alignment": self.alignment, "tree": self.tree, "method": "mafft --auto + fasttree -nt"}
+        return {
+            "alignment": self.alignment,
+            "tree": self.tree,
+            "method": "mafft --auto + fasttree -nt",
+        }
 
 
 def test_tree_builds_into_the_run_directory(tmp_path: Path, monkeypatch) -> None:

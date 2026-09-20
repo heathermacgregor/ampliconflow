@@ -21,8 +21,11 @@ def test_a_read_timeout_is_retried_and_the_study_survives():
             raise httpx.ReadTimeout("read timed out")
         return httpx.Response(200, text="ok")
 
-    response = http_get(client_with(handler), "https://www.ebi.ac.uk/ena/browser/api/xml/PRJEB1",
-                        sleep=lambda _seconds: None)
+    response = http_get(
+        client_with(handler),
+        "https://www.ebi.ac.uk/ena/browser/api/xml/PRJEB1",
+        sleep=lambda _seconds: None,
+    )
     assert response.text == "ok"
     assert len(calls) == 3
 

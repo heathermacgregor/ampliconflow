@@ -162,7 +162,11 @@ def label_prefix_keys(value: str) -> tuple[str, ...]:
         if not _identifier_like(component):
             continue
         for index in range(2, len(component) + 1):
-            if index < len(component) and component[index].isdigit() and component[index - 1].isdigit():
+            if (
+                index < len(component)
+                and component[index].isdigit()
+                and component[index - 1].isdigit()
+            ):
                 continue
             prefix = component[:index]
             if _identifier_like(prefix) and prefix not in keys:
