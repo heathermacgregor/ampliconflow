@@ -34,6 +34,21 @@ def sha256_file(path: str | Path) -> str:
     return digest.hexdigest()
 
 
+def _drop_stale_sibling(path: Path) -> None:
+    """Writing in one form removes the other, so a reader never finds the older file.
+
+    See `resolve_json`: a plain file and its gzipped companion hold the same artefact at
+    different ages, and two of them on disk is how a stale read happens (2026-09-19).
+    """
+    path = Path(path)
+    other = path.with_suffix("") if path.suffix == ".gz" else path.with_suffix(path.suffix + ".gz")
+    if other != path and other.exists():
+        try:
+            other.unlink()
+        except OSError:
+            pass
+
+
 def write_json(
     path: Path, payload: Any, *, pretty_under_bytes: int | None = TEXT_KEEP_BYTES
 ) -> Path:
@@ -46,10 +61,12 @@ def write_json(
     pretty = json.dumps(payload, indent=1) + "\n"
     if pretty_under_bytes is None or len(pretty.encode("utf-8")) <= pretty_under_bytes:
         path.write_text(pretty, encoding="utf-8")
+        _drop_stale_sibling(path)
         return path
     gz_path = path.with_suffix(path.suffix + ".gz")
     with gzip.open(gz_path, "wt", encoding="utf-8") as handle:
         json.dump(payload, handle, separators=(",", ":"))
+    _drop_stale_sibling(gz_path)
     return gz_path
 
 
@@ -68,10 +85,12 @@ def write_text(path: Path, text: str, *, keep_under_bytes: int | None = TEXT_KEE
     path.parent.mkdir(parents=True, exist_ok=True)
     if keep_under_bytes is None or len(text.encode("utf-8")) <= keep_under_bytes:
         path.write_text(text, encoding="utf-8")
+        _drop_stale_sibling(path)
         return path
     gz_path = path.with_suffix(path.suffix + ".gz")
     with gzip.open(gz_path, "wt", encoding="utf-8") as handle:
         handle.write(text)
+    _drop_stale_sibling(gz_path)
     return gz_path
 
 
@@ -93,9 +112,15 @@ def resolve_json(path: Path) -> Path:
     exactly the studies big enough to be gzipped).
     """
     path = Path(path)
+    gzipped = path.with_suffix(path.suffix + ".gz")
+    if path.exists() and gzipped.exists():
+        # Both names on disk means one is stale: a file written plain when it was small and
+        # written gzipped once it grew leaves the older plain name behind, and a reader that
+        # asks for the plain name silently reads the old artefact (2026-09-19: the enrich
+        # rebuild wrote PRJEB10907 gzipped while publish read the plain file from before it).
+        return path if path.stat().st_mtime >= gzipped.stat().st_mtime else gzipped
     if path.exists():
         return path
-    gzipped = path.with_suffix(path.suffix + ".gz")
     return gzipped if gzipped.exists() else path
 
 
