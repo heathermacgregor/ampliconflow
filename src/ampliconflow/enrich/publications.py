@@ -186,6 +186,11 @@ def bucket_artifact(artifact: dict[str, Any]) -> dict[str, Any]:
     return artifact
 
 
+def _plain_name(name: str) -> str:
+    """A file name reduced to what two sources agree on: letters and digits, lowercase."""
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
 def _evidence_names_the_accession(publication: Any) -> bool:
     """Whether a record's own evidence block carries the study accession."""
     evidence = getattr(publication, "evidence", None) or {}
@@ -1027,11 +1032,42 @@ class PublicationFinder:
                 continue
             try:
                 publication.supplement = read_supplement(data, label=publication.pmcid)
+                self._reconcile_supplement_links(publication)
             except Exception as error:  # noqa: BLE001 - one unreadable supplement is not the study
                 # The docstring promises a supplement we cannot read leaves `supplement = None`.
                 # It said that before this guard existed, and a zip we could not parse took the
                 # whole step down instead.
                 publication.supplement_error = f"{type(error).__name__}: {error}"
+
+    @staticmethod
+    def _reconcile_supplement_links(publication: Any) -> None:
+        """A file the bundle delivered is covered, not "named but no URL to fetch".
+
+        The full text is read before the supplement bundle, so when the article's links were
+        resolved the bundle was not in hand and every link looked unfetched. The check runs
+        again here, once it is, comparing names with punctuation and case removed because one
+        source writes `Data_Sheet_1.DOCX` and the other may write it differently (2026-09-19).
+        """
+        article = getattr(publication, "article", None)
+        supplement = getattr(publication, "supplement", None)
+        if article is None or supplement is None:
+            return
+        links = list(getattr(article, "supplement_links", []) or [])
+        if not links:
+            return
+        have = {_plain_name(getattr(file, "name", "")) for file in (supplement.files or [])}
+        covered = sum(1 for link in links if _plain_name(str(link).rsplit("/", 1)[-1]) in have)
+        if not covered:
+            return
+        article.unread = [
+            note
+            for note in (getattr(article, "unread", []) or [])
+            if "named but no URL to fetch" not in note
+            and not note.startswith("supplementary files")
+        ]
+        article.unread.append(
+            f"supplementary files: {covered} of {len(links)} delivered with the bundle"
+        )
 
     def read_article_supplements(
         self, facts: Any, publication: Publication, *, accession: str
