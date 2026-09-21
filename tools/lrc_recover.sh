@@ -84,6 +84,7 @@ fi
 # ── 3. fasterq-dump reachable ─────────────────────────────────────────────────
 FQ=""
 for c in "$(command -v fasterq-dump 2>/dev/null)" \
+         "$HOME/sratoolkit/bin/fasterq-dump" \
          "$HOME/miniconda3/envs/metagenomics_env/bin/fasterq-dump" \
          /global/home/users/$USER/miniconda3/envs/metagenomics_env/bin/fasterq-dump; do
   [ -n "$c" ] && [ -x "$c" ] && { FQ=$c; break; }
@@ -109,7 +110,7 @@ if [ -n "$FQ" ]; then
   say ""
 else
   bad "fasterq-dump not found - the fallback will refuse ('not found; cannot expand .sra')"
-  note "install sratoolkit (conda: mamba install -c bioconda sratoolkit) or module load it"
+  note "install sratoolkit: curl -O https://ftp.ncbi.nlm.nih.gov/sra/sdk/current/sratoolkit.current-ubuntu64.tar.gz, untar to ~/sratoolkit, or mamba install -c bioconda sratoolkit"
 fi
 
 # ── 4. optional live proof ────────────────────────────────────────────────────
