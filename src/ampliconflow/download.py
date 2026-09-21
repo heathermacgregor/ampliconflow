@@ -20,6 +20,7 @@ from pathlib import Path
 import httpx
 
 from .errors import SourceError
+from .mirrors import DEFAULT_FASTERQ, fetch_run_from_ncbi
 from .models import Run
 from .qc.marker import non_16s_marker
 
@@ -148,23 +149,23 @@ def download_file(
             active.close()
 
 
-def _tasks(runs, dest_dir) -> list[tuple[str, Path, str | None]]:
+def _tasks(runs, dest_dir) -> list[tuple[str, Path, str | None, str]]:
     dest = Path(dest_dir)
-    tasks: list[tuple[str, Path, str | None]] = []
+    tasks: list[tuple[str, Path, str | None, str]] = []
     for run in runs:
         checksums = list(getattr(run, "checksums", []) or [])
         for index, url in enumerate(run.urls):
             md5 = checksums[index] if index < len(checksums) and checksums[index] else None
-            tasks.append((url, dest / local_name(url), md5))
+            tasks.append((url, dest / local_name(url), md5, run.accession))
     return tasks
 
 
 def _one(task, client, retries):
-    url, dest, md5 = task
+    url, dest, md5, accession = task
     try:
-        return download_file(url, dest, md5=md5, client=client, retries=retries)
+        record = download_file(url, dest, md5=md5, client=client, retries=retries)
     except SourceError as error:
-        return {
+        record = {
             "url": url,
             "path": str(dest),
             "bytes": 0,
@@ -172,20 +173,59 @@ def _one(task, client, retries):
             "md5_ok": None,
             "error": str(error),
         }
+    return {**record, "accession": accession}
 
 
-def download_study(runs, dest_dir, *, jobs: int = 4, retries: int = DEFAULT_RETRIES) -> dict:
-    """Download every run's reads under `dest_dir`. Returns a summary of the transfer."""
+def download_study(
+    runs,
+    dest_dir,
+    *,
+    jobs: int = 4,
+    retries: int = DEFAULT_RETRIES,
+    fallback: bool = True,
+    fasterq_dump: str = DEFAULT_FASTERQ,
+) -> dict:
+    """Download every run's reads under `dest_dir`. Returns a summary of the transfer.
+
+    A run whose ENA files all fail is retried once from NCBI SRA (mirrors.fetch_run_from_ncbi).
+    Those files are recorded `md5_ok=None` and `source="ncbi-sra"`, because NCBI serves `.sra`
+    and there is no ENA checksum to check against. `fallback=False` restores ENA-only.
+    """
     tasks = _tasks(runs, dest_dir)
     if not tasks:
-        return {"files": 0, "bytes": 0, "skipped": 0, "failed": 0, "results": []}
+        return {
+            "files": 0,
+            "bytes": 0,
+            "skipped": 0,
+            "failed": 0,
+            "fallback_runs": 0,
+            "fallback_failed": 0,
+            "results": [],
+        }
     with httpx.Client(follow_redirects=True, timeout=DEFAULT_TIMEOUT) as client:
         with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
             results = list(pool.map(lambda task: _one(task, client, retries), tasks))
+
+    fallback_runs: list[dict] = []
+    if fallback:
+        failed = [item for item in results if "error" in item]
+        for accession in dict.fromkeys(item["accession"] for item in failed):
+            record = fetch_run_from_ncbi(accession, dest_dir, fasterq_dump=fasterq_dump)
+            fallback_runs.append(record)
+            if record.get("ok"):
+                results = [
+                    item
+                    for item in results
+                    if not (item["accession"] == accession and "error" in item)
+                ]
+                results.extend({**item, "accession": accession} for item in record["files"])
+
     return {
         "files": len(results),
         "bytes": sum(item["bytes"] for item in results),
         "skipped": sum(1 for item in results if item["skipped"]),
         "failed": sum(1 for item in results if "error" in item),
+        "fallback_runs": sum(1 for record in fallback_runs if record.get("ok")),
+        "fallback_failed": sum(1 for record in fallback_runs if not record.get("ok")),
         "results": results,
     }
