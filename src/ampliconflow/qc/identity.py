@@ -256,9 +256,10 @@ def filter_reads_to_16s(
     if kept == 0:
         # An empty FASTQ is a file the engine cannot denoise (measured: dada2 fails per core
         # with a message that names its own function, not the file). Better to leave the
-        # caller with the unfiltered reads than to hand over nothing, so the file is removed
-        # and the result says what happened.
+        # caller with the unfiltered reads than to hand over nothing, so the file is removed,
+        # the result points back at the reads that were kept, and the note says what happened.
         target.unlink(missing_ok=True)
+        result["output"] = str(reads)
         result["note"] = "no reads aligned to the reference; the unfiltered reads were kept"
     return result
 

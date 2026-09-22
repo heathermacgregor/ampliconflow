@@ -270,6 +270,8 @@ def test_an_empty_filter_is_not_handed_to_the_engine(tmp_path):
     assert stats["kept"] == 0 and stats["share"] == 0.0
     assert "note" in stats
     assert not (tmp_path / "kept.fastq.gz").exists()
+    # the returned path points at the reads that were kept, never at the removed output
+    assert stats["output"] == str(reads)
 
 
 def test_the_read_filter_matches_labels_that_carry_an_illumina_suffix(tmp_path):
