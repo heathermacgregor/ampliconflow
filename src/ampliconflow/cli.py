@@ -1263,7 +1263,12 @@ def publish(
         raw_root=cfg.path("raw"),
         min_qc_pass_rate=min_qc_pass_rate,
         max_unclassified=max_unclassified,
-        fail_on_warnings=("amplicon length", "adapter read-through") if strict_release else (),
+        # `amplicon length` no longer blocks a release: the gate now decides per sample and
+        # drops a sample only when its own region call is confident and the reads contradict
+        # it (2026-09-23). Blocking the study instead kept 71 studies out on a cohort label
+        # that the audit showed to be an artifact in 13 of 40 cases. Adapter read-through
+        # stays blocking: it is a correctness signal, not a length guess.
+        fail_on_warnings=("adapter read-through",) if strict_release else (),
     )
     counts = manifest["counts"]
     click.echo(
