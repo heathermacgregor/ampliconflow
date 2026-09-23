@@ -20,8 +20,23 @@ import os
 import sys
 from collections import Counter, defaultdict
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
-from ampliconflow.qc.subfragment import expected_amplicon  # noqa: E402
+# The tool must run where the runs are, which is not always the repo. Prefer the
+# package, fall back to the same table so a checkout-free run still works.
+FALLBACK_BANDS = {
+    "V1-V2": (300, 400),
+    "V3": (150, 200),
+    "V3-V4": (400, 500),
+    "V4": (250, 350),
+    "V5-V6": (250, 350),
+    "V6-V8": (400, 500),
+    "V9": (100, 150),
+}
+try:
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+    from ampliconflow.qc.subfragment import expected_amplicon  # noqa: E402
+except Exception:  # pragma: no cover - the fallback is the point
+    def expected_amplicon(region: str):
+        return FALLBACK_BANDS.get(region)
 
 SLACK = 50
 
