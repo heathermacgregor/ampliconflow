@@ -29,6 +29,7 @@ from .. import __version__, vocab
 from ..errors import ConfigError
 from ..models import QcVerdict, RunManifest
 from ..qc import cohorts
+from ..qc.stats import QC_STAT_COLUMNS, qc_stats_from
 from ..storage import formats
 from ..table import FeatureTable, read_count_table, split_taxonomy
 from .exchange import write_biom, write_ro_crate
@@ -724,6 +725,9 @@ def write_release(
         {name for row in sample_rows.values() for name in row} - set(sample_columns)
     )
     sample_metadata_values: dict[str, list[Any]] = {name: [] for name in sample_metadata_names}
+    # The statistics behind each sample's verdict travel with the sample, so a consumer can
+    # re-apply their own thresholds instead of trusting a boolean (2026-09-23).
+    qc_stat_columns: dict[str, list[Any]] = {name: [] for name in QC_STAT_COLUMNS}
     paper_columns = {sample: _paper_columns(linked_samples.get(sample, {})) for sample in samples}
     extra_names = sorted({name for columns in paper_columns.values() for name in columns})
     extra_values: dict[str, list[Any]] = {name: [] for name in extra_names}
@@ -798,9 +802,18 @@ def write_release(
             extra_values[name].append(paper_columns[sample].get(name))
         for name in sample_metadata_names:
             sample_metadata_values[name].append(_text(row.get(name)))
+        # One run per sample is enough for the statistics: they describe the sample's reads,
+        # and a sample whose runs disagree is already surfaced by the per-run table.
+        qc_run = (runs_of_sample.get(sample) or [None])[0]
+        if qc_run is None:
+            stats = dict.fromkeys(QC_STAT_COLUMNS)
+        else:
+            stats = qc_stats_from(qc_reports.get(qc_run, {}), verdicts.get(qc_run))
+        for name in QC_STAT_COLUMNS:
+            qc_stat_columns[name].append(stats.get(name))
     _write_parquet(
         out / "samples.parquet",
-        {**sample_columns, **extra_values, **sample_metadata_values},
+        {**sample_columns, **extra_values, **sample_metadata_values, **qc_stat_columns},
     )
 
     # Keep the evidence with the release: the raw ingest tables and the per-run QC reports.
