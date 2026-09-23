@@ -66,6 +66,19 @@ class GateResult:
         return tuple(check for check in self.checks if check.status == WARN)
 
 
+def region_is_confident(labels: tuple[str, ...] | None) -> bool:
+    """A region call is confident only when it is one label and not 'region unknown'.
+
+    The cohort labels are inferred, and an audit on 2026-09-23 found 106 of 195 runs
+    carrying more than one label and 57 mentioning `region unknown`. A length check
+    against a label that is not confident must never drop a sample.
+    """
+    if not labels:
+        return False
+    known = [l for l in labels if l and l.strip().lower() != "region unknown"]
+    return len(known) == 1 and len(known) == len(labels)
+
+
 def evaluate(
     *,
     identity: IdentityCall,
@@ -74,6 +87,7 @@ def evaluate(
     thresholds: Thresholds | None = None,
     gene_report: object | None = None,
     fingerprint: object | None = None,
+    region_labels: tuple[str, ...] | None = None,
 ) -> GateResult:
     """Run every check and collect the outcome."""
     limits = thresholds or Thresholds()
@@ -132,6 +146,7 @@ def evaluate(
         if bounds is not None:
             ceiling = bounds[1] + AMPLICON_READ_SLACK
             over = float(read_stats.length_median) > ceiling
+            confident = region_is_confident(region_labels) if region_labels is not None else True
             checks.append(
                 Check(
                     "amplicon length",
@@ -140,10 +155,12 @@ def evaluate(
                     f"{read_stats.length_median:.0f} bp"
                     + (
                         " (longer than the fragment: the region call and the reads disagree)"
+                        if over and confident
+                        else " (region label not confident: warned, not dropped)"
                         if over
                         else ""
                     ),
-                    drop=over,
+                    drop=over and confident,
                 )
             )
 

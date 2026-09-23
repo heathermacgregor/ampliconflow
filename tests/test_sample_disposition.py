@@ -101,3 +101,34 @@ def test_study_blocked_only_when_every_sample_is_dropped():
     )
     assert summary["kept"] == 0
     assert summary["study_blocked"] is True
+
+
+def test_ambiguous_region_label_cannot_drop_a_sample():
+    # A study with two labels, or one that says "region unknown", must never lose a
+    # sample for its length. The audit found 106 of 195 runs carry two or more labels.
+    _, high = expected_amplicon("V4")
+    two_labels = evaluate(
+        identity=identity(),
+        read_stats=read_stats(median=high + 300),
+        gene_report=gene_report("V4"),
+        region_labels=("V4", "V5-V6"),
+    )
+    assert disposition(two_labels)[0] == KEEP
+    unknown = evaluate(
+        identity=identity(),
+        read_stats=read_stats(median=high + 300),
+        gene_report=gene_report("V4"),
+        region_labels=("region unknown",),
+    )
+    assert disposition(unknown)[0] == KEEP
+
+
+def test_confident_region_label_still_drops_a_contradicted_sample():
+    _, high = expected_amplicon("V4")
+    result = evaluate(
+        identity=identity(),
+        read_stats=read_stats(median=high + 300),
+        gene_report=gene_report("V4"),
+        region_labels=("V4",),
+    )
+    assert disposition(result)[0] == DROP
