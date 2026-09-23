@@ -39,6 +39,9 @@ class Check:
     name: str
     status: str
     detail: str
+    # When True this condition disqualifies the sample, even though the status is a warn.
+    # Samples are dropped individually; a study is never blocked or split for them.
+    drop: bool = False
 
 
 # How far a median read may pass the region's expected maximum before the check warns. An
@@ -77,12 +80,14 @@ def evaluate(
     checks: list[Check] = []
 
     if read_stats is not None:
-        status = PASS if read_stats.reads_examined >= limits.min_reads else WARN
+        thin = read_stats.reads_examined < limits.min_reads
+        status = WARN if thin else PASS
         checks.append(
             Check(
                 "reads sampled",
                 status,
                 f"{read_stats.reads_examined} reads (minimum {limits.min_reads})",
+                drop=thin,
             )
         )
         if read_stats.q30_rate is not None:
@@ -138,6 +143,7 @@ def evaluate(
                         if over
                         else ""
                     ),
+                    drop=over,
                 )
             )
 
@@ -211,3 +217,48 @@ def evaluate(
         )
 
     return GateResult(checks=tuple(checks))
+
+
+# ---------------------------------------------------------------------------
+# Sample-level disposition. A study is never blocked or split for a sample-level
+# reason: bad samples are dropped, the study continues with the survivors.
+# ---------------------------------------------------------------------------
+
+KEEP = "keep"
+DROP = "drop"
+
+
+def disposition(result: GateResult) -> tuple[str, str]:
+    """Decide one sample: keep it or drop it, with the reason.
+
+    A sample is dropped when a check fails, or when a check is flagged as
+    disqualifying even though its status is a warn (a read longer than its own
+    fragment, too few reads). Everything else is a warning and the sample stays.
+    """
+    for check in result.checks:
+        if check.drop and check.status != PASS:
+            return DROP, f"{check.name}: {check.detail}"
+    for check in result.failed:
+        return DROP, f"{check.name}: {check.detail}"
+    return KEEP, ""
+
+
+def study_summary(dispositions: list[tuple[str, str]]) -> dict:
+    """Roll sample dispositions up to a study without splitting it.
+
+    A study is kept whenever at least one sample survives. The only study-level
+    outcome is total loss, and then the reason is the union of sample reasons.
+    """
+    kept = [d for d, _ in dispositions if d == KEEP]
+    dropped = [reason for d, reason in dispositions if d == DROP]
+    by_reason: dict[str, int] = {}
+    for reason in dropped:
+        head = reason.split(":", 1)[0]
+        by_reason[head] = by_reason.get(head, 0) + 1
+    return {
+        "samples": len(dispositions),
+        "kept": len(kept),
+        "dropped": len(dropped),
+        "dropped_by_check": by_reason,
+        "study_blocked": len(kept) == 0,
+    }
