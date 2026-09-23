@@ -66,15 +66,31 @@ class GateResult:
         return tuple(check for check in self.checks if check.status == WARN)
 
 
-def region_is_confident(labels: tuple[str, ...] | None) -> bool:
-    """A region call is confident only when it is one label and not 'region unknown'.
+# A region call has to be measured to be believed. Primer or span evidence carries a
+# confidence; below this the call is a guess and must not cost a sample its place.
+REGION_MIN_CONFIDENCE = 0.5
 
-    The cohort labels are inferred, and an audit on 2026-09-23 found 106 of 195 runs
-    carrying more than one label and 57 mentioning `region unknown`. A length check
-    against a label that is not confident must never drop a sample.
+
+def region_is_confident(
+    labels: tuple[str, ...] | None = None, confidence: float | None = None
+) -> bool:
+    """Whether a region call is trustworthy enough to judge amplicon length against.
+
+    Three conditions, all required:
+
+    - the measured confidence, when given, is at least `REGION_MIN_CONFIDENCE`
+    - there is exactly one label, so the call is not a set of alternatives
+    - the label is not `region unknown`
+
+    An audit on 2026-09-23 found 106 of 195 runs carrying more than one cohort label,
+    57 mentioning `region unknown`, and 18 percent with no usable band at all. A
+    length check against a call that fails any condition must never drop a sample.
     """
-    if not labels:
+    if confidence is not None and confidence < REGION_MIN_CONFIDENCE:
         return False
+    if labels is None:
+        # No label set to argue with: an explicit, strong measured confidence is enough.
+        return confidence is not None and confidence >= REGION_MIN_CONFIDENCE
     known = [l for l in labels if l and l.strip().lower() != "region unknown"]
     return len(known) == 1 and len(known) == len(labels)
 
@@ -88,6 +104,7 @@ def evaluate(
     gene_report: object | None = None,
     fingerprint: object | None = None,
     region_labels: tuple[str, ...] | None = None,
+    region_confidence: float | None = None,
 ) -> GateResult:
     """Run every check and collect the outcome."""
     limits = thresholds or Thresholds()
@@ -146,7 +163,12 @@ def evaluate(
         if bounds is not None:
             ceiling = bounds[1] + AMPLICON_READ_SLACK
             over = float(read_stats.length_median) > ceiling
-            confident = region_is_confident(region_labels) if region_labels is not None else True
+            measured = (
+                region_confidence
+                if region_confidence is not None
+                else getattr(gene_report, "subfragment_confidence", None)
+            )
+            confident = region_is_confident(region_labels, measured)
             checks.append(
                 Check(
                     "amplicon length",

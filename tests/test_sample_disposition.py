@@ -40,12 +40,13 @@ def gene_report(region="V4"):
     return SimpleNamespace(subfragment=region)
 
 
-def result_for(region="V4", call="16S", reads=10_000, median=253.0):
+def result_for(region="V4", call="16S", reads=10_000, median=253.0, confidence=0.9):
     return evaluate(
         identity=identity(call),
         read_stats=read_stats(reads=reads, median=median),
         gene_report=gene_report(region),
         thresholds=Thresholds(),
+        region_confidence=confidence,
     )
 
 
@@ -85,8 +86,8 @@ def test_multi_region_study_is_not_split_only_pruned():
     # overshoots its own band. The study survives with the good sample.
     _, v4_high = expected_amplicon("V4")
     _, v3_high = expected_amplicon("V3")
-    good = disposition(result_for(region="V4", median=v4_high - 50))
-    bad = disposition(result_for(region="V3", median=v3_high + 400))
+    good = disposition(result_for(region="V4", median=v4_high - 50, confidence=0.9))
+    bad = disposition(result_for(region="V3", median=v3_high + 400, confidence=0.9))
     summary = study_summary([good, bad])
     assert summary["samples"] == 2
     assert summary["kept"] == 1
@@ -130,5 +131,30 @@ def test_confident_region_label_still_drops_a_contradicted_sample():
         read_stats=read_stats(median=high + 300),
         gene_report=gene_report("V4"),
         region_labels=("V4",),
+    )
+    assert disposition(result)[0] == DROP
+
+
+def test_low_confidence_region_call_cannot_drop_a_sample():
+    # A single label with a weak measured confidence is still a guess.
+    _, high = expected_amplicon("V4")
+    result = evaluate(
+        identity=identity(),
+        read_stats=read_stats(median=high + 300),
+        gene_report=gene_report("V4"),
+        region_labels=("V4",),
+        region_confidence=0.2,
+    )
+    assert disposition(result)[0] == KEEP
+
+
+def test_high_confidence_single_label_drops_a_contradicted_sample():
+    _, high = expected_amplicon("V4")
+    result = evaluate(
+        identity=identity(),
+        read_stats=read_stats(median=high + 300),
+        gene_report=gene_report("V4"),
+        region_labels=("V4",),
+        region_confidence=0.95,
     )
     assert disposition(result)[0] == DROP
