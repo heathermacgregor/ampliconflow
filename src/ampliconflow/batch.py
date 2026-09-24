@@ -1,7 +1,8 @@
 """Emit a Slurm job array that processes a study list, one study per task.
 
 The studies are independent, so a batch is embarrassingly parallel: each array task takes
-one accession from the list, runs it, publishes it, and drops the run directory. Nothing
+one accession from the list, runs it, publishes it, and drops the bulky
+intermediates (reads, trimmed, merged) whatever the outcome. Nothing
 here talks to Slurm: it writes plain shell and a study list, so the same batch runs on any
 cluster, or locally, by editing the sbatch header.
 """
@@ -56,7 +57,24 @@ else
     exit 0
   fi
 fi
-trap 'rm -rf "$LOCK" 2>/dev/null || true' EXIT
+# Strict bulk cleanup, armed the moment this task owns the run directory, so it runs on
+# every exit path: released, refused, failed or cancelled. The run directory keeps the
+# evidence (qc reports, ingest tables, the run manifest) and the count table, because
+# `publish` reads the small parquet table (a few MB against GB of reads) and keeping it
+# means a publish-side change can be re-applied without redoing the pipeline (`ca6b4c5`
+# swept it in with the bulk and losing it cost a re-run). What goes is reads/, trimmed/
+# and merged/. Reads are bytes off ENA, so a re-download is cheaper than a scratch full of
+# abandoned studies: on 2026-09-23 the failure and refusal paths had left 1.0 TB behind,
+# 314 GB of it refused studies that are skipped forever and will never be retried without
+# a code change.
+CLEANUP_TMP=""
+cleanup() {{
+  rm -rf "$RUNDIR"/reads "$RUNDIR"/trimmed "$RUNDIR"/merged 2>/dev/null || true
+  rm -rf "$LOCK" 2>/dev/null || true
+  if [ -n "$CLEANUP_TMP" ]; then rm -rf "$CLEANUP_TMP" 2>/dev/null || true; fi
+  return 0
+}}
+trap cleanup EXIT
 if ls {releases_root}/"$ACC"-*/manifest.json \
      {releases_root}/"$ACC"-*/manifest.json.gz >/dev/null 2>&1; then
   log "already released; skip"; exit 0
@@ -76,7 +94,7 @@ TMP_FREE=$(df -Pk "$TMP_ROOT" 2>/dev/null | awk 'NR==2 {{print $4}}')
 if [ -z "$TMP_FREE" ] || [ "$TMP_FREE" -lt 2097152 ]; then
   TMP_ROOT="{runs_root}/.tmp/${{SLURM_JOB_ID:-$$}}_${{SLURM_ARRAY_TASK_ID:-0}}"
   mkdir -p "$TMP_ROOT" 2>/dev/null || TMP_ROOT=/tmp
-  trap 'rm -rf "$TMP_ROOT" 2>/dev/null || true' EXIT
+  CLEANUP_TMP="$TMP_ROOT"
   log "node temp has ${{TMP_FREE:-unknown}} KB free; using $TMP_ROOT"
 fi
 export TMPDIR="$TMP_ROOT"
@@ -103,13 +121,7 @@ log "enrich done (${{SECONDS}}s)"
 RELEASE={releases_root}/"$ACC"-$(date +%Y%m%d)
 log "publish -> $RELEASE"
 {ampflow} publish "$RUNDIR" --out "$RELEASE" {publish_flags}
-# Keep the evidence (qc reports, ingest tables, the run manifest) and the count table.
-# Only the bulky intermediates go: reads/, trimmed/ and merged/. The table is the small
-# parquet `publish` reads (a few MB against GB of reads), so keeping it means a
-# publish-side change can be re-applied to this run directory without redoing the
-# pipeline. `ca6b4c5` swept it in with the bulk, and losing it cost a re-run.
-rm -rf "$RUNDIR"/reads "$RUNDIR"/trimmed "$RUNDIR"/merged
-log "published $RELEASE"
+log "published $RELEASE (bulk dropped by the exit trap)"
 if [ -d "$RELEASE" ]; then
   log "release files: $(find "$RELEASE" -type f | wc -l)"
 fi

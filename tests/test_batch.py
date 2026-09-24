@@ -51,6 +51,15 @@ def test_emit_writes_a_job_array(tmp_path):
     # stays re-publishable after a publish-side change.
     assert 'rm -rf "$RUNDIR"/reads "$RUNDIR"/trimmed "$RUNDIR"/merged' in worker
     assert '"$RUNDIR"/table' not in worker
+    # Strict: the bulk goes on every exit path, not only after a successful publish, so a
+    # refused or failed study does not leave its reads, trimmed and merged on scratch.
+    assert "trap cleanup EXIT" in worker
+    # Exactly one exit trap. A second `trap ... EXIT` overrides the first, and the temp-dir
+    # fallback used to do exactly that, which silently dropped the lock removal.
+    assert worker.count("trap ") == 1
+    assert worker.index('mkdir "$LOCK"') < worker.index("trap cleanup EXIT")
+    assert worker.index("trap cleanup EXIT") < worker.index("ampflow run --source ena")
+    assert 'CLEANUP_TMP="$TMP_ROOT"' in worker
 
 
 def test_emit_shares_locks_and_logs_and_bounds_the_enrich(tmp_path):
