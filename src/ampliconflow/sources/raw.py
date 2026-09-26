@@ -7,7 +7,7 @@ payload hash, and parse only afterwards. The raw submission, sample and experime
 sample table, and a parse-first design discards them.
 
 A record is written under `<root>/<accession>/<level>.json` (or `.xml` for a text payload)
-and listed in `<root>/index.json`. Nothing is parsed here: the store is the recoverable
+and listed in its accession's shard, `<root>/index.d/<accession>.json`. Nothing is parsed here: the store is the recoverable
 original that the metadata layer parses from.
 """
 
@@ -17,6 +17,7 @@ import fcntl
 import hashlib
 import json
 import os
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -25,6 +26,9 @@ from pathlib import Path
 from typing import Any
 
 INDEX_NAME = "index.json"
+INDEX_SHARD_DIR = "index.d"
+# A wedged writer must fail loudly in minutes, not sit in flock() for a whole job wall clock.
+LOCK_WAIT_SECONDS = 300
 
 
 def _sha256(payload: Any) -> str:
@@ -109,22 +113,64 @@ class RawStore:
         write the index, and an unlocked pair interleaves into a file no reader can parse.
         Measured: exactly that happened on 2026-09-15 and broke every fetch afterwards.
         """
-        with open(self.root / ".index.lock", "w") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+        path = self.root / ".index.lock"
+        deadline = time.monotonic() + LOCK_WAIT_SECONDS
+        # "a", not "w": a waiter has no reason to truncate the lock file, and on NFS, where
+        # flock is emulated, rewriting it can disturb the lock another process holds.
+        with open(path, "a") as handle:
+            while True:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError(
+                            f"index lock {path} still held after {LOCK_WAIT_SECONDS}s: "
+                            "another ampliconflow writer is wedged"
+                        ) from None
+                    time.sleep(0.5)
             try:
                 yield
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
+    def _shard_path(self, accession: str) -> Path:
+        return self.root / INDEX_SHARD_DIR / f"{accession}.json"
+
     def _write_index(self, record: RawRecord) -> None:
-        with self._lock():
-            index = self.index()
-            entries = [
-                entry for entry in index.get(record.accession, []) if entry["level"] != record.level
-            ]
-            entries.append(record.to_index())
-            index[record.accession] = entries
-            self._index_path().write_text(json.dumps(index, indent=2, sort_keys=True))
+        """Add this record to its accession's shard: O(1), and no global lock.
+
+        The single index.json was read, edited and rewritten in full for every fetched record,
+        138 MB at 125,618 accessions, behind one exclusive flock on NFS. With six array tasks
+        per node, every fetch queued on that lock and the wait was unbounded, so tasks sat in
+        flock() with no output until their wall clock ran out (measured 2026-09-25: six tasks,
+        20+ minutes silent, no run directory created). One small shard per accession removes the
+        contention. The legacy index.json is still read through `index()`, so old records resolve.
+        """
+        shard = self._shard_path(record.accession)
+        shard.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            value = json.loads(shard.read_text()) if shard.exists() else []
+            entries = value if isinstance(value, list) else []
+        except json.JSONDecodeError:
+            entries = []
+        entries = [entry for entry in entries if entry.get("level") != record.level]
+        entries.append(record.to_index())
+        temporary = shard.with_name(f".{shard.name}.{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(entries, indent=2, sort_keys=True))
+        os.replace(temporary, shard)
+
+    def entries_for(self, accession: str) -> list[dict[str, Any]]:
+        """The index entries for one accession: its shard when present, else the legacy index."""
+        shard = self._shard_path(accession)
+        if shard.exists():
+            try:
+                value = json.loads(shard.read_text())
+                if isinstance(value, list):
+                    return value
+            except json.JSONDecodeError:
+                pass
+        return self.index().get(accession, [])
 
     def put(
         self,
@@ -158,7 +204,7 @@ class RawStore:
         return record
 
     def get(self, accession: str, level: str) -> RawRecord | None:
-        for entry in self.index().get(accession, []):
+        for entry in self.entries_for(accession):
             if entry["level"] != level:
                 continue
             path = Path(entry["path"])
