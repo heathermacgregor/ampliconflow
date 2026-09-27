@@ -6,6 +6,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `ampflow analyze`, extended to the rest of the legacy downstream surface: Faith's phylogenetic
+  diversity from a Newick tree beside the table (with the reason recorded when there is none), the
+  full Bray-Curtis distance matrix in `beta_distance.tsv`, and labelled SVG figures with axes for
+  the PCoA scatter, per-sample alpha diversity and the rarefaction curve, which now carries its
+  p10/p90 band. UniFrac stays unimplemented, as it was in the legacy despite the docstring.
 - `ampflow analyze`: diversity, ordination and figures from a released count table. Per-sample
   observed richness, Shannon, Simpson, Pielou evenness and Chao1; a rarefaction curve with the
   spread across samples; a Bray-Curtis PCoA with explained variance per axis; read share by

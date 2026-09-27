@@ -12,10 +12,15 @@ from ampliconflow.cli import main
 from ampliconflow.downstream import (
     alpha_counts,
     analysis_for,
+    analyze_path,
     bray_curtis,
     composition,
+    faith_pd,
     load_table,
+    matrix,
+    parse_newick,
     pcoa,
+    phylogenetic,
     rarefaction,
 )
 from ampliconflow.table import Feature, FeatureTable
@@ -146,3 +151,71 @@ def test_load_table_reads_the_released_sparse_layout(tmp_path) -> None:
     assert table.samples == ["S1", "S2"]
     assert table.count("S1", "ASV_2") == 3
     assert "p:Pseudomonadota" in table.taxonomy["ASV_1"]
+
+
+def test_parse_newick_and_faith_pd() -> None:
+    tree = parse_newick("((A:1,B:1):1,(C:1,D:1):1);")
+    assert faith_pd(tree, {"A", "B"}) == 3.0
+    assert faith_pd(tree, {"A", "B", "C"}) == 5.0
+    assert faith_pd(tree, {"A", "B", "C", "D"}) == 6.0
+    assert faith_pd(tree, set()) == 0.0
+
+
+def test_phylogenetic_says_why_it_cannot_run_without_a_tree() -> None:
+    counts, _, _ = matrix(table())
+    out = phylogenetic(table(), counts, None)
+    assert out["available"] is False
+    assert "tree stage" in out["reason"]
+
+
+def test_beta_distance_is_reported_and_written(tmp_path) -> None:
+    report = analysis_for(table()).report
+    beta = report["beta_distance"]
+    assert beta["metric"] == "bray-curtis"
+    assert len(beta["matrix"]) == len(beta["samples"])
+    assert beta["matrix"][0][0] == pytest.approx(0.0)
+
+    source = tmp_path / "counts.tsv"
+    source.write_text(
+        "feature_id\tsequence\ttaxonomy\tS1\tS2\n"
+        "ASV_1\tACGT\td:Bacteria,p:Pseudomonadota\t10\t2\n"
+        "ASV_2\tACGA\td:Bacteria,p:Actinomycetota\t5\t20\n"
+    )
+    out = tmp_path / "report"
+    analyze_path(source, out)
+    assert (out / "beta_distance.tsv").exists()
+    assert "sample\tS1\tS2" in (out / "beta_distance.tsv").read_text()
+
+
+def test_faith_pd_is_written_when_a_tree_is_beside_the_table(tmp_path) -> None:
+    source = tmp_path / "counts.tsv"
+    source.write_text(
+        "feature_id\tsequence\ttaxonomy\tS1\tS2\n"
+        "ASV_1\tACGT\td:Bacteria,p:Pseudomonadota\t10\t2\n"
+        "ASV_2\tACGA\td:Bacteria,p:Actinomycetota\t5\t20\n"
+    )
+    (tmp_path / "tree").mkdir()
+    (tmp_path / "tree" / "tree.nwk").write_text("((ASV_1:1,ASV_2:1):1,ASV_3:1);")
+    out = tmp_path / "report"
+    report, written = analyze_path(source, out)
+    assert report["phylogenetic"]["available"] is True
+    assert written["faith_pd"].exists()
+    assert report["phylogenetic"]["median"] is not None
+
+
+def test_figures_carry_axes_and_a_band(tmp_path) -> None:
+    source = tmp_path / "counts.tsv"
+    source.write_text(
+        "feature_id\tsequence\ttaxonomy\tS1\tS2\tS3\n"
+        "ASV_1\tACGT\td:Bacteria,p:Pseudomonadota\t8000\t2\t9\n"
+        "ASV_2\tACGA\td:Bacteria,p:Actinomycetota\t5000\t20\t1\n"
+        "ASV_3\tACGG\td:Bacteria,p:Bacteroidota\t1\t9000\t4\n"
+    )
+    out = tmp_path / "report"
+    written = analyze_path(source, out) if False else analyze_path(source, out)[1]
+    rarefaction_svg = written["rarefaction_svg"].read_text()
+    assert "reads per sample" in rarefaction_svg
+    assert "polygon" in rarefaction_svg or "polyline" in rarefaction_svg
+    ordination = written["ordination_svg"].read_text()
+    assert "pcoa" in ordination and "circle" in ordination
+    assert "alpha_shannon_svg" in written

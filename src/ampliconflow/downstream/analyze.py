@@ -33,6 +33,8 @@ class Analysis:
     rarefaction: dict[int, dict[str, float]]
     ordination: dict[str, Any]
     composition: dict[str, Any]
+    phylogenetic: dict[str, Any]
+    beta_distance: dict[str, Any]
     total_reads: int
     features: int
     depths: tuple[int, ...] = DEFAULT_DEPTHS
@@ -50,6 +52,8 @@ class Analysis:
             "rarefaction": {str(k): v for k, v in self.rarefaction.items()},
             "ordination": self.ordination,
             "composition": self.composition,
+            "phylogenetic": self.phylogenetic,
+            "beta_distance": self.beta_distance,
             "parameters": {"depths": list(self.depths), "draws": self.draws, "seed": DEFAULT_SEED},
             "richness": {
                 "min": min(obs) if obs else 0,
@@ -269,6 +273,7 @@ def analysis_for(
     depths: tuple[int, ...] = DEFAULT_DEPTHS,
     draws: int = DEFAULT_DRAWS,
     rank: str = DEFAULT_RANK,
+    tree_path: Path | None = None,
 ) -> Analysis:
     """Run every metric over one table."""
     counts, samples, _ = matrix(table)
@@ -277,6 +282,9 @@ def analysis_for(
     ]
     coords, explained = (
         pcoa(bray_curtis(counts)) if counts.shape[0] > 1 else (np.zeros((len(samples), 0)), [])
+    )
+    distances = (
+        bray_curtis(counts) if counts.shape[0] > 1 else np.zeros((len(samples), len(samples)))
     )
     ordination = {
         "method": "pcoa",
@@ -290,12 +298,19 @@ def analysis_for(
         ],
         "explained": [round(value, 5) for value in explained],
     }
+    beta_distance = {
+        "metric": "bray-curtis",
+        "samples": samples,
+        "matrix": [[round(float(value), 5) for value in row] for row in distances],
+    }
     return Analysis(
         samples=samples,
         per_sample=per_sample,
         rarefaction=rarefaction(counts, depths=depths, draws=draws),
         ordination=ordination,
         composition=composition(table, counts, rank=rank),
+        phylogenetic=phylogenetic(table, counts, tree_path),
+        beta_distance=beta_distance,
         total_reads=int(counts.sum()),
         features=len(table.features),
         depths=depths,
@@ -303,9 +318,12 @@ def analysis_for(
     )
 
 
-def _line_svg(series, *, title: str, out: Path) -> Path:
-    """A minimal SVG line chart, so the analysis needs no plotting library."""
-    width, height, pad = 620, 220, 40
+def _line_svg(
+    series, *, title: str, out: Path, xlabel: str = "", ylabel: str = "", band: tuple | None = None
+) -> Path:
+    """A minimal SVG line chart with axes, so the analysis needs no plotting library."""
+    width, height, pad = 640, 260, 46
+    hp, wp = height - pad, width - pad
     xs = [point[0] for point in series]
     ys = [point[1] for point in series]
     if not xs:
@@ -315,17 +333,39 @@ def _line_svg(series, *, title: str, out: Path) -> Path:
         return out
     max_x = max(xs) or 1.0  # a flat series is a line, not a division by zero
     max_y = max(ys) or 1.0
+
     def place(x: float, y: float) -> str:
         left = pad + (x / max_x) * (width - 2 * pad)
         top = height - pad - (y / max_y) * (height - 2 * pad)
         return f"{left:.1f},{top:.1f}"
 
     points = " ".join(place(x, y) for x, y in series)
+    band_poly = ""
+    if band is not None:
+        lower, upper = band
+        high_points = " ".join(
+            f"{pad + (x / max_x) * (width - 2 * pad):.1f},"
+            f"{height - pad - (y / max_y) * (height - 2 * pad):.1f}"
+            for x, y in upper
+        )
+        low_points = " ".join(
+            f"{pad + (x / max_x) * (width - 2 * pad):.1f},"
+            f"{height - pad - (y / max_y) * (height - 2 * pad):.1f}"
+            for x, y in reversed(lower)
+        )
+        band_poly = f'<polygon points="{high_points} {low_points}" fill="#7dd3fc" opacity="0.18"/>'
     out.write_text(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" role="img" '
         f'aria-label="{title}"><rect width="{width}" height="{height}" fill="none"/>'
+        f'<line x1="{pad}" y1="{hp}" x2="{wp}" y2="{hp}" stroke="#334155"/>'
+        f'<line x1="{pad}" y1="{pad}" x2="{pad}" y2="{hp}" stroke="#334155"/>'
+        f"{band_poly}"
         f'<polyline points="{points}" fill="none" stroke="#2b6ca3" stroke-width="2"/>'
-        f'<text x="{pad}" y="18" font-size="12">{title}</text></svg>'
+        f'<text x="{pad}" y="18" font-size="12">{title}</text>'
+        f'<text x="{width / 2:.0f}" y="{height - 4}" font-size="10" '
+        f'text-anchor="middle">{xlabel}</text>'
+        f'<text x="12" y="{height / 2:.0f}" font-size="10" text-anchor="middle" '
+        f'transform="rotate(-90 12 {height / 2:.0f})">{ylabel}</text></svg>'
     )
     return out
 
@@ -379,23 +419,63 @@ def write_report(
     )
     written["ordination"] = ordination
 
+    distances = report.get("beta_distance")
+    if distances:
+        matrix_path = target / "beta_distance.tsv"
+        labels = distances["samples"]
+        rows = ["sample\t" + "\t".join(labels)]
+        for row, label in enumerate(labels):
+            rows.append(label + "\t" + "\t".join(f"{v:.4f}" for v in distances["matrix"][row]))
+        matrix_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        written["beta_distance"] = matrix_path
+
+    if report.get("phylogenetic", {}).get("available"):
+        faith = target / "faith_pd.tsv"
+        faith.write_text(
+            "sample\tfaith_pd\n"
+            + "\n".join(
+                f"{entry['sample']}\t{entry['faith_pd']}"
+                for entry in report["phylogenetic"]["per_sample"]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        written["faith_pd"] = faith
+
     if figures:
-        curve = [
-            (int(depth), value["median"])
-            for depth, value in sorted(report["rarefaction"].items(), key=lambda item: int(item[0]))
-        ]
+        order = sorted(report["rarefaction"], key=int)
+        curve = [(int(depth), report["rarefaction"][depth]["median"]) for depth in order]
+        low = [(int(depth), report["rarefaction"][depth]["p10"]) for depth in order]
+        high = [(int(depth), report["rarefaction"][depth]["p90"]) for depth in order]
         written["rarefaction_svg"] = _line_svg(
-            curve, title="rarefaction: median observed features", out=target / "rarefaction.svg"
+            curve,
+            title="rarefaction: observed features at a common depth",
+            xlabel="reads per sample",
+            ylabel="observed features",
+            out=target / "rarefaction.svg",
+            band=(low, high),
         )
         if coords and "pc1" in coords[0]:
-            scatter = [
-                (float(row["pc1"]), float(row["pc2"]) if "pc2" in row else 0.0) for row in coords
+            explained = report["ordination"].get("explained") or [0.0, 0.0]
+            points = [
+                (float(row["pc1"]), float(row.get("pc2", 0.0)), str(row["sample"]))
+                for row in coords
             ]
-            shifted = [
-                (x - min(x for x, _ in scatter), y - min(y for _, y in scatter)) for x, y in scatter
-            ]
-            written["ordination_svg"] = _line_svg(
-                shifted, title="pcoa: bray-curtis", out=target / "ordination.svg"
+            written["ordination_svg"] = _scatter_svg(
+                points,
+                title="pcoa: bray-curtis",
+                xlabel=f"pc1 ({explained[0]:.1%})",
+                ylabel=f"pc2 ({explained[1]:.1%})" if len(explained) > 1 else "pc2",
+                out=target / "ordination.svg",
+            )
+        for metric in ("shannon", "chao1", "observed"):
+            values = [(row["sample"], float(row[metric] or 0.0)) for row in report["per_sample"]]
+            written[f"alpha_{metric}_svg"] = _bars_svg(
+                values,
+                title=f"alpha diversity: {metric}",
+                xlabel="sample",
+                ylabel=metric,
+                out=target / f"alpha_{metric}.svg",
             )
     return written
 
@@ -408,12 +488,207 @@ def analyze_path(
     draws: int = DEFAULT_DRAWS,
     rank: str = DEFAULT_RANK,
     figures: bool = True,
+    tree: str | Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Path]]:
     """Read a count table, analyse it, and write the report next to it by default."""
     source = Path(table_path)
     table = load_table(source)
-    result = analysis_for(table, depths=depths, draws=draws, rank=rank)
+    tree_path = Path(tree) if tree is not None else find_tree(source)
+    result = analysis_for(table, depths=depths, draws=draws, rank=rank, tree_path=tree_path)
     report = result.report
     target = Path(out_dir) if out_dir is not None else source.parent
     written = write_report(report, target, figures=figures)
     return report, written
+
+
+# ---------------------------------------------------------------------------
+# Phylogenetic diversity (legacy `run_phylogenetic`), which the first cut dropped.
+
+
+def parse_newick(text: str) -> dict:
+    """A minimal Newick parser: enough for Faith's PD, no dependency."""
+
+    def parse_node(state: dict) -> dict:
+        node: dict = {"name": "", "length": 0.0, "children": []}
+        if state["i"] < state["n"] and text[state["i"]] == "(":
+            state["i"] += 1
+            while True:
+                node["children"].append(parse_node(state))
+                if text[state["i"]] == ",":
+                    state["i"] += 1
+                    continue
+                if text[state["i"]] == ")":
+                    state["i"] += 1
+                    break
+        start = state["i"]
+        while state["i"] < state["n"] and text[state["i"]] not in ",():;":
+            state["i"] += 1
+        node["name"] = text[start : state["i"]].strip()
+        if state["i"] < state["n"] and text[state["i"]] == ":":
+            state["i"] += 1
+            start = state["i"]
+            while state["i"] < state["n"] and text[state["i"]] not in ",():;":
+                state["i"] += 1
+            try:
+                node["length"] = float(text[start : state["i"]])
+            except ValueError:
+                node["length"] = 0.0
+        return node
+
+    cleaned = " ".join(text.split()).rstrip(";")
+    root = parse_node({"i": 0, "n": len(cleaned)})
+    return root
+
+
+def faith_pd(tree: dict, observed: set[str]) -> float:
+    """Faith's phylogenetic diversity: branch length of the subtree spanning `observed` tips."""
+    if not observed:
+        return 0.0
+    total = 0.0
+
+    def walk(node: dict) -> bool:
+        nonlocal total
+        if not node["children"]:
+            return node["name"] in observed
+        present = False
+        for child in node["children"]:
+            if walk(child):
+                total += float(child["length"])
+                present = True
+        return present
+
+    walk(tree)
+    return round(total, 4)
+
+
+def find_tree(path: Path) -> Path | None:
+    """A Newick tree beside the table, when the tree stage ran. The legacy read it from h5ad."""
+    for candidate in (
+        path.parent / "tree" / "tree.nwk",
+        path.parent / "tree" / "features.nwk",
+        path.parent / "sequences" / "tree.nwk",
+    ):
+        if candidate.exists():
+            return candidate
+    matches = sorted(path.parent.glob("*.nwk")) + sorted(path.parent.glob("tree/*.nwk"))
+    return matches[0] if matches else None
+
+
+def phylogenetic(table: FeatureTable, counts: np.ndarray, tree_path: Path | None) -> dict:
+    """Faith's PD per sample when a tree is available, otherwise why it is not."""
+    if tree_path is None or not Path(tree_path).exists():
+        return {
+            "available": False,
+            "reason": "no Newick tree beside the table; run the tree stage, then re-run analyze",
+        }
+    tree = parse_newick(Path(tree_path).read_text(encoding="utf-8"))
+    ids = [feature.id for feature in table.features]
+    per_sample: list[dict[str, Any]] = []
+    for row, sample in enumerate(table.samples):
+        observed = {ids[column] for column in np.nonzero(counts[row])[0]}
+        per_sample.append({"sample": sample, "faith_pd": faith_pd(tree, observed)})
+    values = [float(entry["faith_pd"]) for entry in per_sample]
+    return {
+        "available": True,
+        "tree": Path(tree_path).name,
+        "per_sample": per_sample,
+        "median": round(float(np.median(values)), 4) if values else None,
+        "range": [round(min(values), 4), round(max(values), 4)] if values else None,
+    }
+
+
+def _svg_frame(width: int, height: int, title: str, xlabel: str, ylabel: str) -> list[str]:
+    """The parts every figure shares: a title and labelled axes."""
+    return [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+        f'role="img" aria-label="{title}">',
+        f'<text x="{width / 2:.0f}" y="16" font-size="12" text-anchor="middle">{title}</text>',
+        f'<text x="{width / 2:.0f}" y="{height - 4}" font-size="10" '
+        f'text-anchor="middle">{xlabel}</text>',
+        f'<text x="12" y="{height / 2:.0f}" font-size="10" text-anchor="middle" '
+        f'transform="rotate(-90 12 {height / 2:.0f})">{ylabel}</text>',
+    ]
+
+
+def _scatter_svg(
+    points: list[tuple[float, float, str]],
+    *,
+    title: str,
+    xlabel: str,
+    ylabel: str,
+    out: Path,
+    width: int = 640,
+    height: int = 340,
+) -> Path:
+    """A labelled scatter, so a reader can see which sample sits where."""
+    left, right, top, bottom = 54, 16, 28, 34
+    xs = [p[0] for p in points] or [0.0]
+    ys = [p[1] for p in points] or [0.0]
+    span_x = (max(xs) - min(xs)) or 1.0
+    span_y = (max(ys) - min(ys)) or 1.0
+
+    def px(x: float) -> float:
+        return left + (x - min(xs)) / span_x * (width - left - right)
+
+    def py(y: float) -> float:
+        return bottom + (y - min(ys)) / span_y * (height - top - bottom)
+
+    parts = _svg_frame(width, height, title, xlabel, ylabel)
+    parts.append(
+        f'<rect x="{left}" y="{top}" width="{width - left - right}" '
+        f'height="{height - top - bottom}" fill="none" stroke="#334155"/>'
+    )
+    parts.append(
+        f'<line x1="{left}" y1="{py(0):.1f}" x2="{width - right}" y2="{py(0):.1f}" '
+        f'stroke="#475569" stroke-dasharray="3 3"/>'
+    )
+    parts.append(
+        f'<line x1="{px(0):.1f}" y1="{top}" x2="{px(0):.1f}" y2="{height - bottom}" '
+        f'stroke="#475569" stroke-dasharray="3 3"/>'
+    )
+    for x, y, label in points:
+        parts.append(f'<circle cx="{px(x):.1f}" cy="{py(y):.1f}" r="3.5" fill="#38bdf8"/>')
+        if label:
+            parts.append(
+                f'<text x="{px(x) + 5:.1f}" y="{py(y) + 3:.1f}" font-size="7">{label}</text>'
+            )
+    parts.append("</svg>")
+    out.write_text("\n".join(parts), encoding="utf-8")
+    return out
+
+
+def _bars_svg(
+    rows: list[tuple[str, float]],
+    *,
+    title: str,
+    xlabel: str,
+    ylabel: str,
+    out: Path,
+    width: int = 640,
+    height: int = 260,
+) -> Path:
+    """One bar per sample, labelled, which is how the legacy alpha panel read."""
+    left, right, top, bottom = 54, 16, 28, 60
+    top_value = max((value for _, value in rows), default=1.0) or 1.0
+    slot = (width - left - right) / max(len(rows), 1)
+    parts = _svg_frame(width, height, title, xlabel, ylabel)
+    for index, (label, value) in enumerate(rows):
+        bar_h = value / top_value * (height - top - bottom)
+        x = left + index * slot + slot * 0.15
+        parts.append(
+            f'<rect x="{x:.1f}" y="{height - bottom - bar_h:.1f}" '
+            f'width="{slot * 0.7:.1f}" height="{bar_h:.1f}" fill="#38bdf8" opacity="0.85"/>'
+        )
+        if len(rows) <= 40:
+            cx = x + slot * 0.35
+            cy = height - bottom + 9
+            parts.append(
+                f'<text x="{cx:.1f}" y="{cy:.1f}" font-size="5" text-anchor="end" '
+                f'transform="rotate(-90 {cx:.1f} {cy:.1f})">{label}</text>'
+            )
+    parts.append(
+        f'<text x="{left - 6}" y="{top + 8}" font-size="9" text-anchor="end">{top_value:.0f}</text>'
+    )
+    parts.append("</svg>")
+    out.write_text("\n".join(parts), encoding="utf-8")
+    return out
