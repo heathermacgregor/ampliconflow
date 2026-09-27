@@ -21,7 +21,7 @@ def _stub_tool(tmp_path: Path, accession: str) -> Path:
     tool.write_text(
         "#!/bin/sh\n"
         'out=""\n'
-        'while [ $# -gt 0 ]; do\n'
+        "while [ $# -gt 0 ]; do\n"
         '  if [ "$1" = "-O" ]; then out="$2"; shift 2; else shift; fi\n'
         "done\n"
         f'printf "@r1\\nACGT\\n+\\nIIII\\n" > "$out/{accession}_1.fastq"\n'

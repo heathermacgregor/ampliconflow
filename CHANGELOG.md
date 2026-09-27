@@ -6,6 +6,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `ampflow.downstream.phylogenetic`: a minimal Newick parser, tree pruning that keeps the root stem,
+  Faith's phylogenetic diversity, and unweighted and weighted UniFrac with the phylogenetic
+  covariance, all without scikit-bio. FastTree and SEPP stay external tools detected at runtime.
+  Phylogenetic entropy is marked pending rather than guessed.
+- `ampflow.downstream.signal`: Pagel's lambda by maximum likelihood with a likelihood ratio and a
+  permutation p, and Blomberg's K as the ratio of plain to phylogenetic mean squared error with its
+  own permutation p, replacing the legacy's R-backed path.
 - `ampflow.downstream.community`: community state typing on centred log-ratio values, with k chosen
   by a silhouette coefficient computed from one distance matrix, and a batch-bias audit that
   reports the adjusted Rand index of the states against the batch, a permutation p, the

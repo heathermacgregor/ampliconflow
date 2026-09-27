@@ -501,64 +501,10 @@ def analyze_path(
     return report, written
 
 
-# ---------------------------------------------------------------------------
-# Phylogenetic diversity (legacy `run_phylogenetic`), which the first cut dropped.
+# Phylogenetic diversity lives in `phylogenetic.py`; re-exported here for the package API.
+from .phylogenetic import faith_pd, read_newick  # noqa: E402
 
-
-def parse_newick(text: str) -> dict:
-    """A minimal Newick parser: enough for Faith's PD, no dependency."""
-
-    def parse_node(state: dict) -> dict:
-        node: dict = {"name": "", "length": 0.0, "children": []}
-        if state["i"] < state["n"] and text[state["i"]] == "(":
-            state["i"] += 1
-            while True:
-                node["children"].append(parse_node(state))
-                if text[state["i"]] == ",":
-                    state["i"] += 1
-                    continue
-                if text[state["i"]] == ")":
-                    state["i"] += 1
-                    break
-        start = state["i"]
-        while state["i"] < state["n"] and text[state["i"]] not in ",():;":
-            state["i"] += 1
-        node["name"] = text[start : state["i"]].strip()
-        if state["i"] < state["n"] and text[state["i"]] == ":":
-            state["i"] += 1
-            start = state["i"]
-            while state["i"] < state["n"] and text[state["i"]] not in ",():;":
-                state["i"] += 1
-            try:
-                node["length"] = float(text[start : state["i"]])
-            except ValueError:
-                node["length"] = 0.0
-        return node
-
-    cleaned = " ".join(text.split()).rstrip(";")
-    root = parse_node({"i": 0, "n": len(cleaned)})
-    return root
-
-
-def faith_pd(tree: dict, observed: set[str]) -> float:
-    """Faith's phylogenetic diversity: branch length of the subtree spanning `observed` tips."""
-    if not observed:
-        return 0.0
-    total = 0.0
-
-    def walk(node: dict) -> bool:
-        nonlocal total
-        if not node["children"]:
-            return node["name"] in observed
-        present = False
-        for child in node["children"]:
-            if walk(child):
-                total += float(child["length"])
-                present = True
-        return present
-
-    walk(tree)
-    return round(total, 4)
+parse_newick = read_newick
 
 
 def find_tree(path: Path) -> Path | None:
