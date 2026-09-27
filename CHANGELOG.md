@@ -6,6 +6,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `ampflow.downstream.spatial`: Moran's I with inverse-distance or k-nearest weights and a
+  permutation p, a variogram over distance bins, and a gradient response, all from the sample
+  coordinates, replacing the legacy's plotted spatial screens.
+- `ampflow.downstream.abundance`: differential abundance by Wilcoxon rank-sum or a centred
+  log-ratio Welch test with one correction door, feature ranking by mean, prevalence or variance,
+  and power or required n by the normal approximation. The five R-backed methods, ANCOM-BC, DESeq2,
+  ALDEx2, LinDA and corncob, answer that they are a gap rather than a negative result.
 - `ampflow.downstream.phylogenetic`: a minimal Newick parser, tree pruning that keeps the root stem,
   Faith's phylogenetic diversity, and unweighted and weighted UniFrac with the phylogenetic
   covariance, all without scikit-bio. FastTree and SEPP stay external tools detected at runtime.
