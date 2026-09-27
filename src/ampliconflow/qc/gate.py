@@ -91,7 +91,7 @@ def region_is_confident(
     if labels is None:
         # No label set to argue with: an explicit, strong measured confidence is enough.
         return confidence is not None and confidence >= REGION_MIN_CONFIDENCE
-    known = [l for l in labels if l and l.strip().lower() != "region unknown"]
+    known = [name for name in labels if name and name.strip().lower() != "region unknown"]
     return len(known) == 1 and len(known) == len(labels)
 
 

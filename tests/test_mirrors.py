@@ -6,7 +6,6 @@ import gzip
 from pathlib import Path
 
 import httpx
-import pytest
 import respx
 
 from ampliconflow.download import download_study
