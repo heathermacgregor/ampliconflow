@@ -6,6 +6,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `ampflow.downstream.figures`: the plotting set as plain SVG, a 100 per cent stacked bar, a
+  correlation heatmap, a metadata pairplot and a coordinate plot that states it has no basemap,
+  replacing the legacy's matplotlib and plotly figures.
+- `ampflow.downstream.report`: one self-contained HTML report with overview, rarefaction,
+  ordination, composition, statistics, the phylogenetic verdict and the files written.
 - `ampflow.downstream.spatial`: Moran's I with inverse-distance or k-nearest weights and a
   permutation p, a variogram over distance bins, and a gradient response, all from the sample
   coordinates, replacing the legacy's plotted spatial screens.
