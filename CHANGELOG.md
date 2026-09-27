@@ -6,6 +6,16 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `ampflow.downstream.community`: community state typing on centred log-ratio values, with k chosen
+  by a silhouette coefficient computed from one distance matrix, and a batch-bias audit that
+  reports the adjusted Rand index of the states against the batch, a permutation p, the
+  state-by-batch composition and a verdict.
+- `ampflow.downstream.effects`: the effect-size family (Cohen's d, Hedges' g, Glass's delta,
+  Cliff's delta, log2 fold change) with the legacy's threshold words, a per-feature screen against
+  a metadata grouping with one correction door, and variance partitioning that reports each
+  variable's R2 alone and uniquely.
+- `downstream.stats`: Holm and Benjamini-Yekutieli join Benjamini-Hochberg behind one
+  `multiple_testing` dispatcher.
 - `ampflow.downstream.network`: co-occurrence networks along the legacy `diversity/network.py`
   pipeline, normalisation to 10,000 counts then log1p, the hundred most abundant features, Spearman
   with p values, Benjamini-Hochberg across the pairs, signed edges weighted by the correlation, and

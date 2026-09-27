@@ -246,3 +246,39 @@ def distance_decay(
         "mean_km": round(float(x.mean()), 1) if x.size else None,
         "max_km": round(float(x.max()), 1) if x.size else None,
     }
+
+
+def holm(p_values: list[float]) -> list[float]:
+    """Holm step-down correction, which controls the family-wise error rate."""
+    n = len(p_values)
+    if n == 0:
+        return []
+    p = np.asarray(p_values, dtype=float)
+    order = np.argsort(p)
+    scaled = np.minimum(1.0, p[order] * (n - np.arange(n)))
+    out = np.empty(n, dtype=float)
+    out[order] = np.maximum.accumulate(scaled)
+    return [round(float(v), 5) for v in out]
+
+
+def benjamini_yekutieli(p_values: list[float]) -> list[float]:
+    """Benjamini-Yekutieli, BH scaled by the harmonic number, for dependent tests."""
+    n = len(p_values)
+    if n == 0:
+        return []
+    harmonic = float(np.sum(1.0 / np.arange(1, n + 1)))
+    return bh_fdr([min(1.0, value * harmonic) for value in p_values])
+
+
+def multiple_testing(p_values: list[float], *, method: str = "bh") -> list[float]:
+    """One door to the corrections the legacy kept in `stats/multiple_testing.py`."""
+    chosen = method.lower()
+    if chosen in ("bh", "fdr_bh", "benjamini-hochberg"):
+        return bh_fdr(p_values)
+    if chosen in ("by", "fdr_by", "benjamini-yekutieli"):
+        return benjamini_yekutieli(p_values)
+    if chosen == "holm":
+        return holm(p_values)
+    if chosen == "none":
+        return [round(float(value), 5) for value in p_values]
+    raise ValueError(f"unknown correction: {method}")
