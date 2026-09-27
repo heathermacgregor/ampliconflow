@@ -6,6 +6,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `ampflow.downstream.ordination`: constrained ordination and trajectories from the legacy
+  `diversity/beta/ordination.py`. RDA with constrained and total inertia, adjusted R2, F and a
+  permutation p; CCA by chi-square weighted SVD, so no scipy for the generalised eigenproblem; and
+  a trajectory that follows group centroids through an ordination and reports step lengths, path
+  length, displacement and straightness.
 - `ampflow.downstream.stats`: the permutation statistics the legacy corrected its beta-diversity
   results with, in numpy and without scikit-bio or joblib: PERMANOVA, PERMDISP, Mantel, and
   Benjamini-Hochberg with an optional stratum. Also a rank-correlation co-occurrence network on
