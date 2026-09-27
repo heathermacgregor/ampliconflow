@@ -6,6 +6,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `ampflow analyze`: diversity, ordination and figures from a released count table. Per-sample
+  observed richness, Shannon, Simpson, Pielou evenness and Chao1; a rarefaction curve with the
+  spread across samples; a Bray-Curtis PCoA with explained variance per axis; read share by
+  taxonomy rank; and an `analysis.json` plus flat TSVs and two SVG figures beside the table. It
+  reads both the wide run table and the sparse table a release carries, and the `downstream`
+  extra now needs only numpy and pyarrow. Adapted from the legacy
+  `workflow_16s/downstream_pipeline.py`, which required anndata, scikit-bio and matplotlib.
 - `tools/release_status.py` and `tools/lawrencium-releases.sh`: the release ledger. Counts
   releases by walking the release root (a directory holding `summary.json`), collapses the
   `-YYYYMMDD` suffix so dated copies of one study count once, reports quarantined copies under

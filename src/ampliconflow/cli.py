@@ -611,6 +611,15 @@ def run(
     source_arg = ena_reads or samplesheet or reads_dir or target
     if not source_arg:
         raise click.ClickException("give a reads directory, --reads DIR, or --samplesheet FILE")
+    # A local root is a run directory holding `reads/`. Discovery does not recurse, so point it
+    # at the reads directory when one is present, and keep the run directory's name as the study
+    # accession, because a reads directory is named `reads` rather than the accession.
+    local_study = None
+    if source == "local" and ena_reads is None and samplesheet is None:
+        candidate = Path(source_arg) / "reads"
+        if candidate.is_dir():
+            source_arg = candidate
+            local_study = Path(target).name
 
     warnings = advice.warnings_for(settings, resources.detect())
     if show_warnings:
@@ -632,7 +641,7 @@ def run(
             Path(out_dir),
             # A pipeline run names its study; a downloaded reads dir would otherwise be
             # called after the dir (`reads`), losing the accession. Use the one we fetched.
-            study_accession=target if source in ("ena", "sra") else None,
+            study_accession=target if source in ("ena", "sra") else local_study,
             max_reads=settings.max_reads,
             do_trim=settings.do_trim,
             do_merge=settings.do_merge,
@@ -782,11 +791,41 @@ def refresh_metadata_cmd(cfg, accession, run_dir, no_backup):
 
 
 @main.command()
-@click.argument("table")
+@click.argument("table", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option(
+    "--out",
+    "-o",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Output directory (default: beside the table)",
+)
+@click.option("--rank", default="phylum", show_default=True, help="Taxonomy rank for composition")
+@click.option(
+    "--draws", type=int, default=24, show_default=True, help="Rarefaction draws per sample"
+)
+@click.option("--no-figures", is_flag=True, default=False, help="Skip the SVG figures")
 @click.pass_obj
-def analyze(cfg, table):
+def analyze(cfg, table, out, rank, draws, no_figures):
     """Optional downstream: diversity, ordination, figures."""
-    raise NotImplementedError("analyze lands in P5 (ampflow[downstream])")
+    from .downstream import analyze_path
+
+    report, written = analyze_path(table, out, rank=rank, draws=draws, figures=not no_figures)
+    click.echo(f"analysed {table}: {report['samples']} sample(s), {report['features']} feature(s)")
+    click.echo(
+        f"  richness median {report['richness']['median']:.0f} "
+        f"({report['richness']['min']} to {report['richness']['max']}), "
+        f"Shannon median {report['shannon_median']:.3f}"
+    )
+    if report["rarefaction"]:
+        click.echo("  rarefaction at " + ", ".join(sorted(report["rarefaction"], key=int)))
+    if report["ordination"].get("explained"):
+        click.echo(f"  pcoa: pc1 explains {report['ordination']['explained'][0]:.1%} (bray-curtis)")
+    click.echo(
+        f"  composition: {report['composition']['distinct']} "
+        f"{report['composition']['rank']} rank(s)"
+    )
+    for label, path in written.items():
+        click.echo(f"  wrote {label}: {path}")
 
 
 @main.command()
