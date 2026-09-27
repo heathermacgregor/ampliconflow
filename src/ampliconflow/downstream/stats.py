@@ -211,51 +211,6 @@ def stratified_fdr(p_values: list[float], strata: list[str]) -> list[float]:
     return out
 
 
-def correlation_network(
-    counts: np.ndarray,
-    *,
-    min_prevalence: int = 5,
-    min_abs_r: float = 0.5,
-    max_edges: int = 500,
-) -> dict[str, Any]:
-    """A co-occurrence network from rank correlations between features.
-
-    The legacy `diversity/network.py` inferred networks for whole studies; this keeps the same idea
-    with the plain rank correlation the rest of the package already uses, and reports only the
-    edges that survive, because a dense correlation matrix is not readable or honest.
-    """
-    keep = np.where((counts > 0).sum(axis=0) >= min_prevalence)[0]
-    if keep.size < 3:
-        return {"available": False, "reason": "too few features pass the prevalence floor"}
-    # centred log-ratio, the transform the legacy used before correlating
-    subset = counts[:, keep].astype(float)
-    totals = subset.sum(axis=1, keepdims=True)
-    proportions = np.where(totals > 0, subset / np.maximum(totals, 1), 0.0)
-    logs = np.log(proportions + 1e-6)
-    clr = logs - logs.mean(axis=1, keepdims=True)
-    ranks = np.argsort(np.argsort(clr, axis=0), axis=0).astype(float)
-    ranks -= ranks.mean(axis=0, keepdims=True)
-    norms = np.sqrt((ranks**2).sum(axis=0))
-    norms[norms == 0] = 1.0
-    corr = (ranks.T @ ranks) / np.outer(norms, norms)
-    rows, cols = np.triu_indices(keep.size, k=1)
-    r = corr[rows, cols]
-    mask = np.abs(r) >= min_abs_r
-    rows, cols, r = rows[mask], cols[mask], r[mask]
-    order = np.argsort(-np.abs(r))[:max_edges]
-    return {
-        "available": True,
-        "features": int(keep.size),
-        "min_prevalence": min_prevalence,
-        "min_abs_r": min_abs_r,
-        "edges": [
-            {"source": int(keep[rows[i]]), "target": int(keep[cols[i]]), "r": round(float(r[i]), 4)}
-            for i in order
-        ],
-        "note": "feature indices, not ids; the caller maps them onto the feature table",
-    }
-
-
 def distance_decay(
     community: np.ndarray,
     latitude: np.ndarray,

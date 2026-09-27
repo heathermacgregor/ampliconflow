@@ -130,9 +130,10 @@ def cca(
 
     observed = weighted_r2(design)
     rng = np.random.default_rng(seed)
-    hits = sum(
-        1 for _ in range(permutations) if weighted_r2(design[rng.permutation(n)]) >= observed
-    )
+    hits = 0
+    for _ in range(permutations):
+        if weighted_r2(design[rng.permutation(n)]) >= observed:
+            hits += 1
 
     beta = np.linalg.pinv(design) @ standardised
     fitted = design @ beta
@@ -172,7 +173,7 @@ def trajectory(ordinates: np.ndarray, order_values: list[Any], *, ndim: int = 2)
         )
         for level in levels
     }
-    steps = [
+    steps: list[dict[str, Any]] = [
         {
             "from": str(levels[i]),
             "to": str(levels[i + 1]),

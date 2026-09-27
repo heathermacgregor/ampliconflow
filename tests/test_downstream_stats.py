@@ -7,7 +7,6 @@ import pytest
 
 from ampliconflow.downstream.stats import (
     bh_fdr,
-    correlation_network,
     distance_decay,
     mantel,
     permanova,
@@ -81,18 +80,6 @@ def test_bh_and_stratified_fdr() -> None:
     stratified = stratified_fdr([0.01, 0.04, 0.03, 0.2], ["x", "x", "y", "y"])
     assert stratified[0] == pytest.approx(0.02, abs=1e-6)
     assert stratified[2] == pytest.approx(0.06, abs=1e-6)
-
-
-def test_correlation_network_reports_edges_not_a_dense_matrix() -> None:
-    counts = np.zeros((10, 4), dtype=int)
-    counts[:, 0] = 100
-    counts[:, 1] = 100  # identical profile, correlation 1
-    counts[:, 2] = np.arange(10)  # a gradient
-    counts[0, 3] = 5  # too rare to keep
-    out = correlation_network(counts, min_prevalence=5, min_abs_r=0.6)
-    assert out["available"] is True
-    assert out["features"] == 3
-    assert all(abs(edge["r"]) >= 0.6 for edge in out["edges"])
 
 
 def test_distance_decay_needs_coordinates() -> None:

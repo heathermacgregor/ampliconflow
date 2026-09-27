@@ -6,6 +6,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `ampflow.downstream.network`: co-occurrence networks along the legacy `diversity/network.py`
+  pipeline, normalisation to 10,000 counts then log1p, the hundred most abundant features, Spearman
+  with p values, Benjamini-Hochberg across the pairs, signed edges weighted by the correlation, and
+  the graph's structure reported as size, sign split, density, components, communities and hubs,
+  written as GML plus an edge table. Adds scipy and networkx to the `downstream` extra, which are
+  the efficient tools for the p values and the graph metrics.
+- The earlier stub `stats.correlation_network` is merged into that module and removed.
 - `ampflow.downstream.ordination`: constrained ordination and trajectories from the legacy
   `diversity/beta/ordination.py`. RDA with constrained and total inertia, adjusted R2, F and a
   permutation p; CCA by chi-square weighted SVD, so no scipy for the generalised eigenproblem; and
