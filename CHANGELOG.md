@@ -6,6 +6,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `ampflow.downstream.stats`: the permutation statistics the legacy corrected its beta-diversity
+  results with, in numpy and without scikit-bio or joblib: PERMANOVA, PERMDISP, Mantel, and
+  Benjamini-Hochberg with an optional stratum. Also a rank-correlation co-occurrence network on
+  centred log-ratio values with a prevalence floor and an edge cap, and a distance-decay test from
+  the sample coordinates. Each refuses with a stated reason when the data cannot support it.
 - `ampflow analyze`, extended to the rest of the legacy downstream surface: Faith's phylogenetic
   diversity from a Newick tree beside the table (with the reason recorded when there is none), the
   full Bray-Curtis distance matrix in `beta_distance.tsv`, and labelled SVG figures with axes for
