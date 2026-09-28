@@ -288,6 +288,8 @@ def test_a_paper_fills_the_gaps_and_the_release_says_so(tmp_path):
                         "doi": "10.1/abc",
                         "title": "A paper",
                         "year": 2024,
+                        # a link needs the paper's own text to name the accession (2026-09-28)
+                        "abstract": "The raw reads are archived under PRJTEST.",
                     }
                 ],
                 "protocol": {
@@ -356,7 +358,7 @@ def test_per_sample_paper_values_reach_the_release(tmp_path):
         json.dumps(
             {
                 "accession": "PRJTEST",
-                "publications": [{"source": "europepmc", "id": "1", "doi": "10.1/abc"}],
+                "publications": [{"source": "europepmc", "id": "1", "doi": "10.1/abc", "abstract": "Reads are archived under PRJTEST."}],
                 "samples": {
                     "SAMD1": {
                         "Soil Community": "S49",

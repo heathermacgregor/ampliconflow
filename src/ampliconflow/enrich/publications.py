@@ -218,6 +218,25 @@ def _evidence_names_the_accession(publication: Any) -> bool:
     return bool(match.get("accession"))
 
 
+def link_confidence(publication: Any, accession: str | None) -> tuple[str, str]:
+    """Whether this record's own text names the study accession.
+
+    ``("demonstrated", how)`` when the paper declares or mentions the accession, else
+    ``("unverified", why)``. A paper that retrieves someone else's data is a lead, not the
+    source of this study, and a paper that never names the accession cannot be shown to
+    describe it however well its title scores (2026-09-28).
+    """
+    if _evidence_names_the_accession(publication):
+        return "demonstrated", "the record read for this link names the study accession"
+    text = " ".join(str(_field(publication, name) or "") for name in ("abstract", "methods"))
+    role = accession_role(text, accession) if accession else "absent"
+    if role in ("declared", "mentioned"):
+        return "demonstrated", f"the paper's own text names {accession} ({role})"
+    if role == "reused":
+        return "unverified", "the paper retrieves the data from elsewhere, so it is a lead, not this study's source"
+    return "unverified", "the paper's own text does not name the study accession"
+
+
 def _first(pattern: re.Pattern[str], text: str) -> str | None:
     """First regex match in a string, or None."""
     match = pattern.search(text or "")

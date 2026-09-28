@@ -1247,17 +1247,30 @@ def write_release(
     if run_manifest.producer:
         summary["producer"] = run_manifest.producer
     published = enrichment.get("publications") or []
-    publication_block = (
-        {
-            key: published[0].get(key)
-            for key in ("source", "id", "doi", "title", "year")
-            if published[0].get(key)
-        }
-        if published
-        else None
+    # Only a paper whose own text names the study accession is linked. Everything else is kept as
+    # a candidate: a lead for a reader, not an assertion that this paper describes this study.
+    # Title similarity alone passed links the paper itself never supported (2026-09-28).
+    from ..enrich.publications import link_confidence
+
+    def _pub_fields(record: Mapping[str, Any]) -> dict[str, Any]:
+        return {key: record.get(key) for key in ("source", "id", "doi", "title", "year") if record.get(key)}
+
+    linked = next(
+        (record for record in published if link_confidence(record, study_accession)[0] == "demonstrated"),
+        None,
     )
+    publication_block = _pub_fields(linked) if linked else None
     if publication_block:
         summary["publication"] = publication_block
+        summary["publication_link_evidence"] = link_confidence(linked, study_accession)[1]
+    elif published:
+        block = _pub_fields(published[0])
+        evidence, reason = link_confidence(published[0], study_accession)
+        if block:
+            summary["publication_candidate"] = {**block, "evidence": evidence, "reason": reason}
+
+    # What the linked paper contributed, when one is linked.
+    if publication_block:
         used = sorted(
             name for name in ("primers", "subfragment") if _published_value(enrichment, name)
         )
@@ -1266,9 +1279,9 @@ def write_release(
             "coordinates": bool(published_point),
             "fields": used,
         }
-        linked = sum(1 for sample in samples if sample in linked_samples)
-        if linked:
-            enrichment_block["samples_linked"] = linked
+        linked_count = sum(1 for sample in samples if sample in linked_samples)
+        if linked_count:
+            enrichment_block["samples_linked"] = linked_count
             enrichment_block["sample_fields"] = extra_names
             enrichment_block["sample_geo_source"] = sum(
                 1 for value in sample_columns["geo_source"] if value == "publication"

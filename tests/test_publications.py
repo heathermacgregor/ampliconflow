@@ -8,7 +8,7 @@ import pytest
 import respx
 
 from ampliconflow.cache import MetadataCache
-from ampliconflow.enrich.publications import PublicationFinder, _clean_title, _year
+from ampliconflow.enrich.publications import Publication, PublicationFinder, _clean_title, _year, link_confidence
 from ampliconflow.enrich.review import Review, load_review, merge_review, save_review
 from ampliconflow.errors import SourceError
 from ampliconflow.sources.raw import RawStore
@@ -896,3 +896,29 @@ def test_a_blocked_page_is_read_from_an_open_copy_of_the_same_paper(monkeypatch)
         found[0].evidence["via"]
         == "https://www.sciencedirect.com/science/article/pii/S2352340923008892"
     )
+
+
+def test_a_link_is_only_made_when_the_paper_names_the_accession():
+    """A candidate is a link only when its own text carries the accession, not when its title scores."""
+    named = Publication(source="europepmc", id="1", title="A study", abstract="The raw reads were deposited in the ENA under PRJEB12345.")
+    other = Publication(source="europepmc", id="2", title="A study", abstract="We compared many published datasets.")
+
+    assert link_confidence(named, "PRJEB12345")[0] == "demonstrated"
+    evidence, reason = link_confidence(other, "PRJEB12345")
+    assert evidence == "unverified"
+    assert "does not name" in reason
+
+
+def test_reusing_someone_elses_data_is_a_lead_not_a_link():
+    """A paper that retrieves the accession from elsewhere is not the source of this study."""
+    record = Publication(
+        source="europepmc",
+        id="3",
+        title="A reanalysis",
+        abstract="The dataset was retrieved from the SRA under PRJEB12345 and reanalysed here.",
+    )
+
+    evidence, reason = link_confidence(record, "PRJEB12345")
+
+    assert evidence == "unverified"
+    assert "retrieves the data" in reason
