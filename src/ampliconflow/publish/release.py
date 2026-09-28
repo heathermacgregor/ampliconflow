@@ -1349,6 +1349,50 @@ def write_release(
         # rather than only in its file names.
         "region_shares": cohort.region_shares(),
     }
+
+    # A study whose runs do not share one primer set and region is not internally comparable.
+    # One table is still written, because splitting fragments a study, but the release states the
+    # mixture as a warning rather than leaving a reader to find it (2026-09-28).
+    study_warnings: list[dict[str, Any]] = []
+    if cohort.mixed:
+        mixtures = sorted(cohort.groups.items(), key=lambda item: -len(item[1]))
+        study_warnings.append(
+            {
+                "check": "mixed amplicon",
+                "detail": "the runs do not all use the same primer set and region: "
+                + ", ".join(f"{key.label} ({len(runs_)})" for key, runs_ in mixtures),
+                "effect": "cross-sample comparison is limited by the marker as well as by the community",
+            }
+        )
+    summary["study_warnings"] = study_warnings
+
+    # Where the reads went. The archive's read count is higher than the count table's, and the
+    # difference is reads that never formed a feature (unmerged, below a gate, chimeric, or not
+    # 16S). An audit found the two numbers side by side with nothing bridging them
+    # (PRJNA399163: 4,073,306 in the archive against 2,970,757 in the table), so the release now
+    # states the bridge itself (2026-09-28).
+    accounting: dict[str, Any] = {
+        "released_samples": len(kept_samples),
+        "released_reads": reads,
+        "excluded_samples": len(excluded_samples),
+        "excluded_reads": sum(int(row["reads"]) for row in excluded_samples),
+        "control_reads": control_reads,
+        "note": (
+            "released_reads is the count table's total over the released samples. Reads that never "
+            "formed a feature (unmerged, below the quality or identity gate, chimeric, or not 16S) "
+            "and reads belonging to excluded samples are in neither total, so an archive read count "
+            "is higher than both."
+        ),
+    }
+    if excluded_samples:
+        by_reason: dict[str, dict[str, int]] = {}
+        for row in excluded_samples:
+            entry = by_reason.setdefault(str(row["reason"]), {"samples": 0, "reads": 0})
+            entry["samples"] += 1
+            entry["reads"] += int(row["reads"])
+        accounting["excluded_by_reason"] = by_reason
+    summary["read_accounting"] = accounting
+
     formats.write_json(out / "summary.json", summary)
 
     tree_dir = run_dir / "tree"

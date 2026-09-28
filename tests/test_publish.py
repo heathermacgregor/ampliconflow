@@ -313,6 +313,10 @@ def test_a_paper_fills_the_gaps_and_the_release_says_so(tmp_path):
     assert runs["region"] == ["V4"]
 
     summary = json.loads((out / "summary.json").read_text())
+    # the read accounting must reconcile with the counts it explains, by construction
+    assert summary["read_accounting"]["released_reads"] == summary["counts"]["reads"]
+    assert summary["read_accounting"]["released_samples"] == summary["counts"]["samples"]
+    assert "study_warnings" in summary
     assert summary["publication"]["doi"] == "10.1/abc"
     assert summary["enrichment"]["source"] == "publication"
     assert summary["enrichment"]["coordinates"] is True
