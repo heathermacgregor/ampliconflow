@@ -131,3 +131,67 @@ SBS, so the disagreement is surfaced instead of hidden behind one value.
 - Whether the comparability share should be 10% or a fixed minimum run count.
 - Whether a `Library` entity is ever needed, or library prep stays as run attributes
   (current choice: attributes).
+
+## Publication and supplement sample-metadata extraction (scope set 2026-10-04)
+
+Rue's directive (2026-10-04): the publication and supplement extractor must pull **all per-sample
+metadata**, not metals alone. Metals are one column group among many; the goal is a complete,
+provenance-tracked sample table, so a release does not depend on what the archives happened to
+record.
+
+Scope change against the earlier "Implemented" note, which used publication fields only to fill
+gaps: publication and supplement values become **a primary source for every field in the unified
+schema**, not a gap-filler for a few.
+
+### Field groups (draft target list)
+
+Per sample, extract what the paper reports, for each group; absent is absent, never inferred.
+
+- **Geography and space:** country and region (`geo_loc_name`), latitude, longitude, elevation,
+  depth and its reference (surface or sub-surface, horizon), distance-to-source where stated.
+- **Environment:** `env_broad_scale`, `env_local_scale`, `env_medium`, ENVO habitat and biome terms,
+  land use, vegetation.
+- **Time:** `collection_date` (and ranges), season, sampling time, time point or days since
+  treatment.
+- **Material:** `isolation_source`, sample type or matrix, soil classification, parent material.
+- **Physical and chemical:** pH, temperature, moisture or water content, organic matter or TOC,
+  salinity, texture or granulometry, CEC; and the metals and metalloids (for example Cd, Pb, Zn, Cu,
+  Ni, Co, Cr, As, Hg, Fe, Mn) with their **unit and their extraction method** (total, DTPA, or BCR
+  fraction), because the fraction is part of the value.
+- **Design and experiment:** treatment, amendment and dose, plant species, replicate, plot or pot
+  id, gradient level or risk index.
+- **Host and biology:** host species, tissue or plant part, disease or stress state.
+
+Field names follow the existing naming schema (snake_case, units in the name, controlled
+vocabularies where they exist). Metals sit inside "Physical and chemical"; they are not a separate
+pathway.
+
+### Provenance for every field
+
+Each extracted value carries: the value as written; the normalised value where a unit or vocabulary
+applies; the source locator (full-text section, table or figure number, or supplement file and
+cell/sheet); a verbatim quote; the fetched date; and the payload hash. Conflicts between the paper
+and the archive are kept and flagged through the existing `Field`/`alternates` model, never silently
+resolved. Precedence stays as `FIELD_SOURCES`, with the paper entering as a named source rather than
+overwriting the archive.
+
+### Where it lands
+
+Per-sample values merge into `samples.parquet` as `paper_*` columns (the existing pattern), keyed by
+the paper's own sample label and linked through `enrich/linking.py` (accession, then normalised
+label, then coordinates; unmatched reported). The values are exposed through the corpus query layer,
+so a cohort can be selected on any extracted field.
+
+### Blockers before this is analysis-grade
+
+1. **Wrong-fulltext guard.** The fetch can attach an unrelated full text (PRJNA1065638 carried two).
+   With all fields extracted, a wrong paper poisons every column. Confirm the full text belongs to
+   the accession before extracting any value.
+2. **Run-to-sample mapping first.** Papers key tables to runs or to their own labels; map runs to
+   samples before joining (PRJNA1237874 is 25 runs over 17 samples).
+3. **Unit and vocabulary normalisation** kept alongside the raw value, so a paper pH and a paper
+   temperature sit next to the archive columns without a unit guess.
+4. **PDF-only supplements are still unread** (no PDF text extractor). The archive is kept, so adding
+   one is a re-read, not a re-download.
+
+The drop list still applies: free text, submission bookkeeping and internal ids are not metadata.
