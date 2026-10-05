@@ -221,6 +221,7 @@ def _ftp_md5s(value: str | None) -> list[str]:
 
 
 _RUN_ACCESSION = re.compile(r"^[EDSR]RR\d+$", re.IGNORECASE)
+_STUDY_LIKE = re.compile(r"^(PRJ[EDN][A-Z]?|CRA)\d+$", re.IGNORECASE)
 
 
 def looks_like_run(accession: str) -> bool:
@@ -402,10 +403,12 @@ class ENASource:
         (a different archive, through E-utilities) and a study record to the ENA browser
         summary API (a different EBI service, same archive).
         """
-        if result in ("read_run", "run"):
+        if result in ("read_run", "run", "read_experiment", "experiment"):
             return self._sra_rows(accession)
         if result == "study":
             return self._browser_study_row(accession)
+        if result == "sample":
+            return self._sample_rows(accession)
         raise SourceError(
             f"no fallback for portal result {result!r} (accession {accession}); "
             "the ENA portal API is down"
@@ -433,6 +436,28 @@ class ENASource:
                 {"db": "sra", "id": ",".join(chunk), "retmode": "xml"},
             )
             rows.extend(parse_sra_xml(xml_text))
+        return rows, url
+
+    def _sample_rows(self, accession: str) -> tuple[list[dict[str, Any]], str]:
+        """Sample rows from the ENA browser XML API.
+
+        Called either for a study (the samples its runs name) or for one sample accession,
+        because both `fetch_study_bundle` (study-scoped) and `fetch_bundle` (run-scoped) read
+        samples through this path.
+        """
+        if _STUDY_LIKE.match(accession):
+            run_rows, url = self._sra_rows(accession)
+            accessions = sorted(
+                {r["sample_accession"] for r in run_rows if r.get("sample_accession")}
+            )
+        else:
+            accessions, url = [accession], f"{self.xml_url}/{accession}"
+        rows: list[dict[str, Any]] = []
+        for sample in self.fetch_samples_xml(accessions):
+            row: dict[str, Any] = {"sample_accession": sample.accession}
+            if sample.attributes:
+                row.update({key: str(value) for key, value in sample.attributes.items()})
+            rows.append(row)
         return rows, url
 
     def _browser_study_row(self, accession: str) -> tuple[list[dict[str, Any]], str]:
