@@ -89,21 +89,37 @@ class RawStore:
         return self.root / INDEX_NAME
 
     def index(self) -> dict[str, list[dict[str, Any]]]:
+        """Every accession's index entries: the legacy single-file index, then the shards.
+
+        The shards are the current write path (`_write_index`), so they win on a shared key;
+        the legacy `index.json` is still read so records written before the sharding resolve.
+        """
+        result: dict[str, list[dict[str, Any]]] = {}
         path = self._index_path()
-        if not path.exists():
-            return {}
-        text = path.read_text()
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            # A write that interleaved with another process, or a truncated one. The first
-            # complete object is still the index we had; failing every later fetch over a
-            # cache index is worse than losing the entries that came after it.
+        if path.exists():
+            text = path.read_text()
             try:
-                value, _ = json.JSONDecoder().raw_decode(text)
+                value = json.loads(text)
             except json.JSONDecodeError:
-                return {}
-            return value if isinstance(value, dict) else {}
+                # A write that interleaved with another process, or a truncated one. The first
+                # complete object is still the index we had; failing every later fetch over a
+                # cache index is worse than losing the entries that came after it.
+                try:
+                    value, _ = json.JSONDecoder().raw_decode(text)
+                except json.JSONDecodeError:
+                    value = {}
+            if isinstance(value, dict):
+                result.update(value)
+        shard_dir = self.root / INDEX_SHARD_DIR
+        if shard_dir.is_dir():
+            for shard in shard_dir.glob("*.json"):
+                try:
+                    value = json.loads(shard.read_text())
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if isinstance(value, list):
+                    result[shard.stem] = value
+        return result
 
     @contextmanager
     def _lock(self) -> Iterator[None]:
