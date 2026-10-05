@@ -556,6 +556,11 @@ def run(
         )
         if transfer["failed"]:
             raise click.ClickException(f"{transfer['failed']} download(s) failed")
+        if transfer["files"] == 0:
+            raise click.ClickException(
+                f"no reads downloaded for {target}: the source returned no FASTQ URLs, so there "
+                f"is nothing to process (an upstream outage, or no downloadable amplicon reads)"
+            )
         ena_reads = reads_dir_out
     if source == "sra":
         if not target:
@@ -604,6 +609,11 @@ def run(
         )
         if transfer["failed"]:
             raise click.ClickException(f"{transfer['failed']} download(s) failed")
+        if transfer["files"] == 0:
+            raise click.ClickException(
+                f"no reads downloaded for {target}: the source returned no FASTQ URLs, so there "
+                f"is nothing to process (an upstream outage, or no downloadable amplicon reads)"
+            )
         ena_reads = reads_dir_out
     if source != "local" and ena_reads is None:
         raise click.ClickException(f"{source} ingest is not implemented yet (P2/P3)")
