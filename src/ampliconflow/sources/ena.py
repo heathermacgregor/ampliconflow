@@ -35,11 +35,14 @@ import httpx
 
 from ..cache import MetadataCache, cache_key
 from ..models import DataSource, LibraryLayout, Run, Sample, SelectionSet, Study
-from ..net import http_get
+from ..errors import SourceError
+from ..net import RETRY_STATUS, http_get
+from .fallback import NCBI_EUTILS, parse_sra_xml
 from .raw import RawRecord, RawStore, default_root
 
 PORTAL_URL = "https://www.ebi.ac.uk/ena/portal/api"
 XML_URL = "https://www.ebi.ac.uk/ena/browser/api/xml"
+SUMMARY_URL = "https://www.ebi.ac.uk/ena/browser/api/summary"
 USER_AGENT = "ampliconflow/0.0.1 (+https://github.com/)"
 
 # Portal result type per level. Runs live under `read_run`.
@@ -387,6 +390,69 @@ class ENASource:
                     row["attributes"] = dict(sample.attributes)
         return rows
 
+    # -- fallbacks (the portal is not the only copy of the metadata) -------------
+
+    def _fallback_rows(
+        self, result: str, accession: str, fields: tuple[str, ...] | None
+    ) -> tuple[list[dict[str, Any]], str]:
+        """Rows from a second source when the ENA portal API is unavailable.
+
+        The portal answered 500 for every query on 2026-10-04 while the rest of EBI was
+        healthy, which would have stalled a whole batch. `read_run` falls back to NCBI SRA
+        (a different archive, through E-utilities) and a study record to the ENA browser
+        summary API (a different EBI service, same archive).
+        """
+        if result in ("read_run", "run"):
+            return self._sra_rows(accession)
+        if result == "study":
+            return self._browser_study_row(accession)
+        raise SourceError(
+            f"no fallback for portal result {result!r} (accession {accession}); "
+            "the ENA portal API is down"
+        )
+
+    def _sra_rows(self, study_accession: str) -> tuple[list[dict[str, Any]], str]:
+        """A study's runs from NCBI SRA, in the portal `read_run` row shape."""
+        search, _ = self._get(
+            f"{NCBI_EUTILS}/esearch.fcgi",
+            {
+                "db": "sra",
+                "term": study_accession,
+                "retmax": "100000",
+                "retmode": "json",
+                "sort": "accession",
+            },
+        )
+        ids = json.loads(search).get("esearchresult", {}).get("idlist", [])
+        rows: list[dict[str, Any]] = []
+        url = f"{NCBI_EUTILS}/esearch.fcgi"
+        for start in range(0, len(ids), 200):
+            chunk = ids[start : start + 200]
+            xml_text, url = self._get(
+                f"{NCBI_EUTILS}/efetch.fcgi",
+                {"db": "sra", "id": ",".join(chunk), "retmode": "xml"},
+            )
+            rows.extend(parse_sra_xml(xml_text))
+        return rows, url
+
+    def _browser_study_row(self, accession: str) -> tuple[list[dict[str, Any]], str]:
+        """A study record from the ENA browser summary API."""
+        text, url = self._get(f"{SUMMARY_URL}/{accession}")
+        data = json.loads(text)
+        summaries = data.get("summaries") or [{}]
+        summary = summaries[0]
+        return (
+            [
+                {
+                    "study_accession": accession,
+                    "study_title": summary.get("title"),
+                    "study_name": summary.get("title"),
+                    "description": summary.get("description"),
+                }
+            ],
+            url,
+        )
+
     def _keep(self, accession: str, level: str, payload: object, url: str) -> RawRecord:
         return self._raw_store().put(accession, level, payload, url)
 
@@ -421,7 +487,13 @@ class ENASource:
         }
         if fields:
             params["fields"] = ",".join(fields)
-        text, url = self._get(f"{self.portal_url}/filereport", params)
+        try:
+            text, url = self._get(f"{self.portal_url}/filereport", params)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code not in RETRY_STATUS:
+                raise
+            rows, url = self._fallback_rows(PORTAL_RESULT.get(level, level), accession, fields)
+            return self._keep(accession, level, rows, url)
         return self._keep(accession, level, json.loads(text), url)
 
     def fetch_xml(self, level: str, accession: str) -> RawRecord:
@@ -546,7 +618,13 @@ class ENASource:
         }
         if fields:
             params["fields"] = ",".join(fields)
-        text, url = self._get(f"{self.portal_url}/search", params)
+        try:
+            text, url = self._get(f"{self.portal_url}/search", params)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code not in RETRY_STATUS:
+                raise
+            rows, url = self._fallback_rows(result, study_accession, fields)
+            return self._keep(study_accession, result, rows, url)
         return self._keep(study_accession, result, json.loads(text), url)
 
     def fetch_study_bundle(
