@@ -170,6 +170,8 @@ def emit(
     dada2_rscript: str | None = None,
     run_flags: str = "",
     publish_flags: str = "",
+    taxonomy_ref: str | None = "silva",
+    identity_ref: str | None = "gsr-full",
     threads: int = 4,
     jobs: int = 4,
     concurrency: int | None = None,
@@ -194,6 +196,14 @@ def emit(
 
     if site_dir:
         publish_flags = f"{publish_flags} --site {shlex.quote(str(site_dir))}".strip()
+
+    refs = " ".join(
+        flag for flag in (
+            f"--taxonomy-ref {shlex.quote(taxonomy_ref)}" if taxonomy_ref else "",
+            f"--identity-ref {shlex.quote(identity_ref)}" if identity_ref else "",
+        ) if flag
+    )
+    run_flags = f"{run_flags} {refs}".strip()
 
     worker_path = directory / "worker.sh"
     worker_path.write_text(
