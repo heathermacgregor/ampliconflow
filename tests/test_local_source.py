@@ -80,10 +80,13 @@ def test_a_corrupt_index_does_not_break_every_later_fetch(tmp_path):
     from ampliconflow.sources.raw import RawStore
 
     store = RawStore(tmp_path)
+    from ampliconflow.sources.raw import INDEX_SHARD_DIR
+
     store.put("X1", "study", {"a": 1}, "http://example/1")
-    index_path = tmp_path / "index.json"
-    good = index_path.read_text()
-    index_path.write_text(good + good)  # what an interleaved pair of writes looks like
+    # Records are written to a per-accession shard, so the interleaving happens there.
+    shard = tmp_path / INDEX_SHARD_DIR / "X1.json"
+    good = shard.read_text()
+    shard.write_text(good + good)  # what an interleaved pair of writes looks like
 
     assert store.index().get("X1")  # the first complete object is still read
     store.put("X2", "study", {"b": 2}, "http://example/2")

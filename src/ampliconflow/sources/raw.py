@@ -114,9 +114,18 @@ class RawStore:
         if shard_dir.is_dir():
             for shard in shard_dir.glob("*.json"):
                 try:
-                    value = json.loads(shard.read_text())
-                except (OSError, json.JSONDecodeError):
+                    text = shard.read_text()
+                except OSError:
                     continue
+                try:
+                    value = json.loads(text)
+                except json.JSONDecodeError:
+                    # Same recovery as the legacy file: an interleaved or truncated write still
+                    # yields its first complete object, so one bad shard cannot hide an accession.
+                    try:
+                        value, _ = json.JSONDecoder().raw_decode(text)
+                    except json.JSONDecodeError:
+                        continue
                 if isinstance(value, list):
                     result[shard.stem] = value
         return result
