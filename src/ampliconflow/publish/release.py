@@ -984,11 +984,20 @@ def write_release(
             "reads": reads,
         },
         "features_nonzero": sum(1 for value in totals if value > 0),
+        # The depth floor that QC-6 judges (`min_reads_per_sample`) is read off the samples
+        # that are actually in this matrix. A sample whose run went into another method group
+        # has no column here at all, and counting it as a zero-read sample refused the whole
+        # study (PRJEB2206, 2026-10-06: one 454 run of 17 sat in a group below 10 percent and
+        # the release was refused for a sample that was never shallow). The samples absent
+        # from this matrix are named, so the fact is recorded rather than hidden.
         "reads_per_sample": {
-            "min": min(sample_totals) if sample_totals else 0,
-            "median": int(statistics.median(sample_totals)) if sample_totals else 0,
-            "max": max(sample_totals) if sample_totals else 0,
+            "min": min(kept_totals) if kept_totals else 0,
+            "median": int(statistics.median(kept_totals)) if kept_totals else 0,
+            "max": max(kept_totals) if kept_totals else 0,
         },
+        # Named beside the depth, not inside it: these samples have no column in this matrix
+        # (their runs sit in another method group), so they are not shallow, they are absent.
+        "samples_absent_from_matrix": sorted(set(samples) - set(kept_samples)),
         "sample_reads": [
             {"sample_accession": sample, "reads": total}
             for sample, total in sorted(
