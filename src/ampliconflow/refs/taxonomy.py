@@ -53,6 +53,9 @@ class Reference:
     # "sequences" is enough for the identity check (`vsearch --usearch_global`), which asks
     # only whether a read belongs to the gene at all and never reads a label.
     needs: str = "taxonomy"
+    # Which marker the reference belongs to, so a caller can pick it from the marker alone
+    # (`qc/marker.py` carries each marker's own rules). None where the reference is pasted.
+    marker: str | None = None
 
 
 # Note: GSR-DB publishes no full-length taxonomy. GSR-DB_full-16S.tar.gz holds
@@ -126,6 +129,18 @@ KNOWN: dict[str, Reference] = {
         udb_filename="silva-138.2.sintax.udb",
         layout="inline",
         ranked="positional",
+    ),
+    "midori2-co1": Reference(
+        name="midori2-co1",
+        description="MIDORI2 LONGEST CO1 from GenBank 242 (identity use: no lineage is published)",
+        region="COI",
+        url="https://www.reference-midori.info/download/Databases/GenBank242_2021-02-13/MOTHUR/"
+        "longest/MIDORI_LONGEST_GB242_CO1_MOTHUR.fasta.gz",
+        filename="midori2-co1.fasta",
+        udb_filename="midori2-co1.udb",
+        layout="plain",
+        needs="sequences",
+        marker="COI",
     ),
     "gtdb": Reference(
         name="gtdb",
@@ -420,6 +435,18 @@ def fetch(
                 # Identity use: the sequences are the whole product.
                 shutil.copyfile(extracted[archive_seqs], built)
                 count = _count_records(built)
+        elif reference.layout == "plain":
+            # A sequences-only reference that is already a gzipped FASTA. Nothing is
+            # assembled: the file is decompressed and used as it stands. MIDORI2 publishes
+            # its marker sets this way (CO1, CO2, CO3, cytb, ND1 to ND6) and carries no
+            # lineage in the headers, which the identity check never reads.
+            raw = scratch / "reference.fasta.gz"
+            opener(reference.url, raw)
+            with gzip.open(raw, "rt", encoding="utf-8", errors="replace") as src, open(
+                built, "wt", encoding="utf-8"
+            ) as dst:
+                shutil.copyfileobj(src, dst)
+            count = _count_records(built)
         else:
             raw = scratch / "reference.fasta.gz"
             opener(reference.url, raw)
