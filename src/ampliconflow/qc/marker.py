@@ -84,13 +84,20 @@ class MarkerRules:
     signature: bool
     region_scheme: str
     reference: str | None = None
+    # The reference the taxonomy stage classifies against, where one exists.
+    taxonomy_ref: str | None = None
 
 
 RULES: dict[str, MarkerRules] = {
     "16S": MarkerRules(
-        "16S", ("primer", "alignment", "signature"), True, "ecoli-vregion", "gsr-full"
+        "16S",
+        ("primer", "alignment", "signature"),
+        True,
+        "ecoli-vregion",
+        "gsr-full",
+        taxonomy_ref="silva",
     ),
-    "ITS": MarkerRules("ITS", ("primer", "alignment"), False, "its-spacer"),
+    "ITS": MarkerRules("ITS", ("primer", "alignment"), False, "its-spacer", taxonomy_ref="unite"),
     "18S": MarkerRules("18S", ("primer", "alignment"), False, "ssu-vregion"),
     "23S": MarkerRules("23S", ("primer", "alignment"), False, "lsu-vregion"),
     "COI": MarkerRules("COI", ("primer", "alignment"), False, "none"),

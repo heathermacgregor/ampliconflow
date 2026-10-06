@@ -17,8 +17,10 @@ from __future__ import annotations
 import fnmatch
 import gzip
 import hashlib
+import re
 import shutil
 import tarfile
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -467,9 +469,10 @@ def fetch(
             # lineage in the headers, which the identity check never reads.
             raw = scratch / "reference.fasta.gz"
             opener(reference.url, raw)
-            with gzip.open(raw, "rt", encoding="utf-8", errors="replace") as src, open(
-                built, "wt", encoding="utf-8"
-            ) as dst:
+            with (
+                gzip.open(raw, "rt", encoding="utf-8", errors="replace") as src,
+                open(built, "w", encoding="utf-8") as dst,
+            ):
                 shutil.copyfileobj(src, dst)
             count = _count_records(built)
         else:
@@ -517,4 +520,165 @@ def fetch(
     formats.write_json(dest.with_name(dest.name + ".provenance.json"), payload)
     # Return the recorded document, so a rebuild returns exactly what a fresh read of the
     # sidecar returns (the fresh path returns `identity`, i.e. this same payload).
+    return payload
+
+
+# Rank letters in a UNITE-style taxonomy string (`k__Fungi;p__Ascomycota;...`) to sintax letters.
+_RANK_LETTERS = {"k": "d", "d": "d", "p": "p", "c": "c", "o": "o", "f": "f", "g": "g", "s": "s"}
+
+
+def references_for_marker(marker: str) -> list[Reference]:
+    """The references a marker needs: its identity reference and its taxonomy reference."""
+    from ..qc.marker import rules_for
+
+    rules = rules_for(marker)
+    if rules is None:
+        raise ConfigError(f"unknown marker: {marker!r}")
+    names = [rules.reference, rules.taxonomy_ref]
+    out: list[Reference] = []
+    for name in names:
+        if name and name in KNOWN and KNOWN[name] not in out:
+            out.append(KNOWN[name])
+    return out
+
+
+def _is_archive(path: Path) -> bool:
+    return path.name.lower().endswith((".tar.gz", ".tgz", ".tar"))
+
+
+def _ranks_field(header: str) -> str | None:
+    for field in re.split(r"[|\s]+", header.strip()):
+        if ";" in field and "__" in field:
+            return field
+    return None
+
+
+def _to_sintax(ranks: str) -> str:
+    parts = [
+        piece
+        for piece in ranks.split(";")
+        if len(piece) > 3 and piece[1:3] == "__" and piece[0].lower() in _RANK_LETTERS
+    ]
+    return ",".join(f"{_RANK_LETTERS[piece[0].lower()]}:{piece[3:]}" for piece in parts)
+
+
+def _sintax_from_header(header: str) -> str:
+    """The sintax taxonomy for a record, from `;tax=` or a rank string in the header."""
+    if ";tax=" in header:
+        return header.split(";tax=", 1)[1].strip()
+    ranks = _ranks_field(header)
+    if ranks:
+        return _to_sintax(ranks)
+    raise ConfigError(f"cannot read a taxonomy from a reference header: {header[:100]!r}")
+
+
+def _sintax_id(header: str) -> str:
+    ranks = _ranks_field(header) or ""
+    ident = header[: header.rfind(ranks)].rstrip("| ") if ranks else ""
+    return ident or header.split("|", 1)[0].split(" ", 1)[0]
+
+
+def write_sintax_fasta(source: str | Path, dest: str | Path) -> int:
+    """Rewrite a reference FASTA as `>id;tax=...`; returns the record count."""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    with open(source, encoding="utf-8", errors="replace") as handle, open(dest, "w") as out:
+        header, chunks = None, []
+        for line in handle:
+            if line.startswith(">"):
+                if header is not None and chunks:
+                    out.write(
+                        f">{_sintax_id(header)};tax={_sintax_from_header(header)}\n{''.join(chunks)}\n"
+                    )
+                    written += 1
+                header, chunks = line[1:].strip(), []
+            elif header is not None:
+                chunks.append(line.strip())
+        if header is not None and chunks:
+            out.write(
+                f">{_sintax_id(header)};tax={_sintax_from_header(header)}\n{''.join(chunks)}\n"
+            )
+            written += 1
+    return written
+
+
+def _fasta_from_archive(archive: Path, folder: Path) -> Path:
+    with tarfile.open(archive) as tar:
+        member = next(
+            (
+                m
+                for m in tar.getmembers()
+                if m.name.endswith((".fasta", ".fa", ".fna")) and "_dev" not in m.name.lower()
+            ),
+            None,
+        )
+        if member is None:
+            raise ConfigError(f"{archive} holds no FASTA to install")
+        stream = tar.extractfile(member)
+        if stream is None:
+            raise ConfigError(f"{archive} member {member.name} is not a file")
+        target = folder / Path(member.name).name
+        target.write_bytes(stream.read())
+        return target
+
+
+def install_manual(
+    name: str,
+    source: str | Path,
+    root: str | Path,
+    *,
+    force: bool = False,
+    builder=None,
+    build_udb: bool | None = None,
+    engine: str = "vsearch",
+    clock=time.time,
+) -> dict:
+    """Install a by-hand reference (UNITE) from a downloaded file into `<root>/refs`.
+
+    Accepts the publisher's archive (a `.tgz` holding `*general_release*.fasta`) or the FASTA
+    itself, converts it to the sintax layout, writes it, and builds the UDB. An empty or
+    unreadable taxonomy raises rather than writing a bad reference.
+    """
+    reference = KNOWN.get(name)
+    if reference is None:
+        raise ConfigError(f"unknown taxonomy reference: {name!r} (known: {', '.join(KNOWN)})")
+    src = Path(source)
+    if not src.is_file():
+        raise ConfigError(f"no file at {source!r}")
+    dest = path_for(name, root)
+    if dest.is_file() and not force:
+        return {**(identity(dest, clock=clock) or {}), "note": "already present; pass force=True"}
+    with tempfile.TemporaryDirectory() as folder:
+        fasta = _fasta_from_archive(src, Path(folder)) if _is_archive(src) else src
+        try:
+            count = write_sintax_fasta(fasta, dest)
+        except ConfigError:
+            dest.unlink(missing_ok=True)
+            raise
+        if count == 0:
+            dest.unlink(missing_ok=True)
+            raise ConfigError(f"{src} holds no reference records")
+    udb = dest.with_name(reference.udb_filename)
+    if build_udb is not False:
+        try:
+            if builder is not None:
+                builder(dest, udb)
+            elif which(engine) is not None:
+                build_udb_file(dest, udb)
+            elif build_udb:
+                raise EngineNotAvailable(f"{engine} is needed to build a UDB; install it")
+        except EngineError:
+            if build_udb:
+                raise
+    canonical = identity(dest, clock=clock) or {}
+    payload = {
+        **canonical,
+        "sequences": count,
+        "sintax_fasta": str(dest),
+        "udb": str(udb) if udb.is_file() else None,
+        "source_file": str(src),
+        "installed_at": clock(),
+    }
+    formats.write_json(dest.with_name(dest.name + ".provenance.json"), payload)
     return payload

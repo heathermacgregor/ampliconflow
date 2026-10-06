@@ -2091,6 +2091,78 @@ def refs_taxonomy_fetch(cfg, name, force, ttl_days, no_udb):
     click.echo(f"  {found['size_bytes']} bytes  sha256 {found['sha256'][:12]}")
 
 
+@main.command("setup")
+@click.option("--markers", default=None, help="Comma-separated markers to support (default: ask)")
+@click.option(
+    "--yes", "assume_yes", is_flag=True, default=False, help="Take the defaults, do not prompt"
+)
+@click.option(
+    "--plan", is_flag=True, default=False, help="Show what would be installed; download nothing"
+)
+@click.pass_obj
+def setup(cfg, markers, assume_yes, plan):
+    """Install the reference data for the markers you want to support.
+
+    Asks which markers to support (16S is the default), then fetches each marker's references
+    under <root>/refs. A reference with no direct URL (UNITE, for ITS) is walked through by
+    hand: the command prints the page, asks for the file you downloaded, checks and converts
+    it, and puts it beside the others.
+    """
+    from .qc import marker as marker_module
+    from .refs import taxonomy as tax
+
+    if markers:
+        chosen = [m.strip() for m in markers.split(",") if m.strip()]
+    elif assume_yes:
+        chosen = [marker_module.DEFAULT_MARKER]
+    else:
+        raw = click.prompt(
+            "Markers to support (comma-separated)",
+            default=marker_module.DEFAULT_MARKER,
+            show_default=True,
+        )
+        chosen = [m.strip() for m in raw.split(",") if m.strip()]
+
+    for marker in chosen:
+        rules = marker_module.rules_for(marker)
+        if rules is None:
+            raise click.ClickException(
+                f"unknown marker: {marker!r} (known: {', '.join(sorted(marker_module.RULES))})"
+            )
+        refs = tax.references_for_marker(marker)
+        names = ", ".join(r.name for r in refs) if refs else "no reference registered"
+        click.echo(f"\n{marker}: {names}")
+        for ref in refs:
+            if ref.manual:
+                click.echo(f"  {ref.name}: no direct link. Download it from:\n    {ref.url}")
+                if plan:
+                    continue
+                path = click.prompt(
+                    f"  Path to the downloaded file for {ref.name}", default="", show_default=False
+                )
+                if not path.strip():
+                    click.echo(f"  skipped {ref.name}")
+                    continue
+                try:
+                    payload = tax.install_manual(ref.name, path.strip(), cfg.root)
+                except AmpliconflowError as error:
+                    raise click.ClickException(str(error)) from error
+                click.echo(
+                    f"  installed {ref.name}: {payload.get('sequences', '?')} records -> "
+                    f"{payload.get('sintax_fasta')}"
+                )
+            elif plan:
+                click.echo(f"  {ref.name}: would fetch {ref.url}")
+            else:
+                click.echo(f"  fetching {ref.name} ...")
+                try:
+                    tax.fetch(ref.name, cfg.root)
+                except AmpliconflowError as error:
+                    raise click.ClickException(str(error)) from error
+                click.echo(f"  {ref.name}: ok")
+    click.echo(f"\nrefs dir: {tax.refs_dir(cfg.root)}")
+
+
 def _report_skipped(accession: str, skipped: list[tuple[str, str]], limit: int = 10) -> None:
     """Say which runs the strategy/read filters kept out of the download, and why."""
     if not skipped:
