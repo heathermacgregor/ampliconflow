@@ -69,7 +69,7 @@ def test_end_to_end_writes_reports_and_manifest(tmp_path: Path) -> None:
         "trim",
     ):
         assert key in report
-    assert report["gate"]["thresholds"]["min_16s_rate"] == 0.5
+    assert report["gate"]["thresholds"]["min_marker_rate"] == 0.5
     assert (tmp_path / "out" / "manifest.json").exists()
 
 

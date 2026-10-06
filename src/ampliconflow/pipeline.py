@@ -171,7 +171,7 @@ def _region_from_span(
     return regionid_module.call_from_span(placements, index)
 
 
-def _qc_inputs(job: "_RunJob") -> dict[str, Any]:
+def _qc_inputs(job: _RunJob) -> dict[str, Any]:
     """The inputs that decide the per-run QC document.
 
     A stored document answers only for the inputs it was made with. The reference is the one
@@ -214,6 +214,7 @@ def _payload(
     *,
     max_reads: int,
     method: str,
+    marker: str = "16S",
     identity_ref: Path | None = None,
     identity_min: float = 0.8,
     threads: int = 1,
@@ -297,7 +298,8 @@ def _payload(
         signature=signature,
         alignment=alignment,
         method=method,
-        min_rate=thresholds.min_16s_rate,
+        min_rate=thresholds.min_marker_rate,
+        marker=marker,
     )
     fingerprint = read_fingerprint(primary, max_reads=min(max_reads, 1000))
     result = gate_module.evaluate(
@@ -318,7 +320,7 @@ def _payload(
         region_evidence = [f"region from the anchored span: {span_call.note}"]
     verdict = QcVerdict(
         run_accession=files.accession,
-        target_gene=TargetGene.RRNA_16S if call.call == "16S" else None,
+        target_gene=TargetGene.RRNA_16S if call.call == call.marker else None,
         primers=list(gene_report.primers),
         subfragment=region,
         subfragment_confidence=region_confidence,
@@ -397,6 +399,7 @@ class _RunJob:
     do_merge: bool
     force: bool
     method: str
+    marker: str
     identity_ref: Path | None
     identity_min: float
     threads: int
@@ -501,6 +504,7 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
             files,
             max_reads=job.max_reads,
             method=job.method,
+            marker=job.marker,
             identity_ref=job.identity_ref,
             identity_min=job.identity_min,
             threads=job.threads,
@@ -599,6 +603,7 @@ def run_pipeline(
     do_merge: bool = True,
     force: bool = False,
     method: str = "auto",
+    marker: str = "16S",
     identity_ref: str | Path | None = None,
     identity_min: float = 0.8,
     read_filter: bool = False,
@@ -669,6 +674,7 @@ def run_pipeline(
             do_merge=do_merge,
             force=force,
             method=method,
+            marker=marker,
             identity_ref=Path(identity_ref) if identity_ref else None,
             identity_min=identity_min,
             threads=threads,
@@ -709,9 +715,10 @@ def run_pipeline(
         # share a table with 16S runs, and it must not sink the study's gate. The call has to
         # be explicit (`not_16S`); `unknown` is kept, because no confident call is not
         # evidence that a run is not 16S.
-        if payload["identity"]["call"] == "not_16S":
+        run_marker = payload["identity"].get("marker", "16S")
+        if payload["identity"]["call"] == f"not_{run_marker}":
             excluded_runs[files.accession] = (
-                f"not 16S by {payload['identity']['method']} "
+                f"not {run_marker} by {payload['identity']['method']} "
                 f"({float(payload['identity'].get('rate') or 0.0):.1%} of reads matched)"
             )
         per_run[files.accession] = str(report_path)
@@ -1099,7 +1106,7 @@ def run_pipeline(
         "tree_skipped": None if source_run is None else source_run.tree_skipped,
         "read_source": source_run.read_source if source_run else None,
         "thresholds": {
-            "min_16s_rate": limits.min_16s_rate,
+            "min_marker_rate": limits.min_marker_rate,
             "min_reads": limits.min_reads,
             "phix_fail": limits.phix_fail,
             "adapter_warn": limits.adapter_warn,
@@ -1130,7 +1137,7 @@ def run_pipeline(
         verdicts=verdicts,
         counts=counts,
         thresholds={
-            "min_16s_rate": limits.min_16s_rate,
+            "min_marker_rate": limits.min_marker_rate,
             "phix_fail": limits.phix_fail,
             "adapter_warn": limits.adapter_warn,
         },

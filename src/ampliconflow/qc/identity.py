@@ -358,12 +358,17 @@ def alignment_report(
 
 @dataclass(frozen=True)
 class IdentityCall:
-    """The 16S call, the method that produced it, and the reasons."""
+    """The marker call, the method that produced it, and the reasons.
+
+    `call` names the marker when the evidence supports it (`16S`), its negation when it does
+    not (`not_16S`), and `unknown` when the evidence cannot decide.
+    """
 
     method: str
-    call: str  # "16S", "not_16S" or "unknown"
+    call: str  # "<marker>", "not_<marker>" or "unknown"
     rate: float
     evidence: tuple[str, ...]
+    marker: str = "16S"
 
 
 def identity_call(
@@ -373,8 +378,12 @@ def identity_call(
     alignment: AlignmentReport | None = None,
     method: str = "auto",
     min_rate: float = 0.5,
+    marker: str = "16S",
 ) -> IdentityCall:
-    """Decide whether the material is 16S, using the requested method.
+    """Decide whether the material is the expected marker, using the requested method.
+
+    The call is relative to `marker`: a positive call is the marker's own name, a negative
+    call is `not_<marker>`.
 
     `auto` prefers the strongest evidence available: primers, then an alignment to a
     reference (the most robust for primer-less or trimmed libraries), then the conserved
@@ -382,6 +391,8 @@ def identity_call(
     """
     if method not in METHODS:
         raise ValueError(f"unknown method {method!r}; expected one of {', '.join(METHODS)}")
+    positive = marker
+    negative = f"not_{marker}"
     fallback: str | None = None
     evidence: tuple[str, ...]
 
@@ -408,7 +419,7 @@ def identity_call(
         if alignment.reads_examined == 0:
             call = "unknown"
         else:
-            call = "16S" if rate >= min_rate else "not_16S"
+            call = positive if rate >= min_rate else negative
         evidence = (
             f"method=alignment against {alignment.reference}",
             f"aligned at >={alignment.min_identity:.0%} identity: "
@@ -416,7 +427,9 @@ def identity_call(
         )
         if fallback is not None:
             evidence += (fallback,)
-        return IdentityCall(method="alignment", call=call, rate=rate, evidence=evidence)
+        return IdentityCall(
+            method="alignment", call=call, rate=rate, evidence=evidence, marker=marker
+        )
 
     if method == "primer":
         if primer_report is None:
@@ -425,7 +438,7 @@ def identity_call(
         if primer_report.reads_examined == 0:
             call = "unknown"
         else:
-            call = "16S" if rate >= min_rate else "not_16S"
+            call = positive if rate >= min_rate else negative
         evidence = (
             f"method=primer (state {primer_report.primer_state})",
             f"anchored primer rate {rate:.1%} vs minimum {min_rate:.0%}",
@@ -435,12 +448,12 @@ def identity_call(
                 "primers are absent from the read ends, so primer evidence cannot "
                 "confirm 16S here; use --16s-method signature for trimmed libraries",
             )
-        return IdentityCall(method="primer", call=call, rate=rate, evidence=evidence)
+        return IdentityCall(method="primer", call=call, rate=rate, evidence=evidence, marker=marker)
 
     if signature is None:
         raise ValueError("signature method needs a signature report")
     rate = signature.rate
-    call = signature.call if signature.reads_examined else "unknown"
+    call = (positive if rate >= min_rate else negative) if signature.reads_examined else "unknown"
     evidence = (
         f"method=signature ({len(conserved_motifs())} conserved motifs, "
         f">= {signature.min_motifs} required)",
@@ -450,4 +463,4 @@ def identity_call(
     )
     if fallback is not None:
         evidence += (fallback,)
-    return IdentityCall(method="signature", call=call, rate=rate, evidence=evidence)
+    return IdentityCall(method="signature", call=call, rate=rate, evidence=evidence, marker=marker)

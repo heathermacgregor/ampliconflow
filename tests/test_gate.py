@@ -142,3 +142,23 @@ def test_gate_passes_a_low_poly_g_rate() -> None:
     result = gate.evaluate(identity=call, fingerprint=SimpleNamespace(poly_g_rate=0.0))
 
     assert _checks(result)["poly-G signature"].status == gate.PASS
+
+
+def test_the_gate_is_marker_relative() -> None:
+    """The call is relative to the marker the run was expected to be.
+
+    The marker's own name passes, its negation fails, and a call for a different marker is a
+    failure of the expected one, not a name the gate happens not to know.
+    """
+    expected = identity.IdentityCall(method="signature", call="16S", rate=1.0, evidence=())
+    assert _checks(gate.evaluate(identity=expected))["16S identity"].status == gate.PASS
+
+    other = identity.IdentityCall(
+        marker="ITS", method="signature", call="ITS", rate=1.0, evidence=()
+    )
+    assert _checks(gate.evaluate(identity=other))["ITS identity"].status == gate.PASS
+
+    wrong = identity.IdentityCall(
+        marker="16S", method="signature", call="ITS", rate=1.0, evidence=()
+    )
+    assert _checks(gate.evaluate(identity=wrong))["16S identity"].status == gate.FAIL

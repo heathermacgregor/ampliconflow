@@ -292,6 +292,12 @@ def find(
     help="Keep only reads that align to the identity reference (drops ITS/18S/COI reads)",
 )
 @click.option(
+    "--marker",
+    default="16S",
+    show_default=True,
+    help="The marker the reads are expected to be (registered: 16S, ITS, 18S, 23S, COI, ...)",
+)
+@click.option(
     "--method",
     "s16_method",
     type=click.Choice(["auto", "primer", "signature", "alignment"]),
@@ -307,7 +313,15 @@ def find(
 @click.option("--error-rate", type=float, default=0.10, show_default=True)
 @click.option("--anchor-tolerance", type=int, default=5, show_default=True)
 @click.option("--min-rate", type=float, default=0.5, show_default=True)
-@click.option("--min-16s-rate", type=float, default=0.5, show_default=True)
+@click.option(
+    "--min-marker-rate",
+    "--min-16s-rate",
+    "min_marker_rate",
+    type=float,
+    default=0.5,
+    show_default=True,
+    help="Minimum marker rate to pass the identity check (--min-16s-rate is a deprecated alias)",
+)
 @click.option("--min-reads", type=int, default=100, show_default=True)
 @click.option("--phix-fail", type=float, default=0.01, show_default=True)
 @click.option("--adapter-warn", type=float, default=0.05, show_default=True)
@@ -406,12 +420,13 @@ def run(
     read_filter,
     exclude_runs,
     s16_method,
+    marker,
     window,
     mismatches,
     error_rate,
     anchor_tolerance,
     min_rate,
-    min_16s_rate,
+    min_marker_rate,
     min_reads,
     phix_fail,
     adapter_warn,
@@ -464,6 +479,7 @@ def run(
         update={
             "max_reads": eff("max_reads", max_reads, base.max_reads),
             "method": eff("s16_method", s16_method, base.method),
+            "marker": eff("marker", marker, base.marker),
             "do_trim": eff("trim", trim, base.do_trim),
             "do_merge": eff("merge_mates", merge_mates, base.do_merge),
             "lead_trim": eff("lead_trim", lead_trim, base.lead_trim),
@@ -474,7 +490,7 @@ def run(
                 "anchor_tolerance", anchor_tolerance, base.qc_anchor_tolerance
             ),
             "min_rate": eff("min_rate", min_rate, base.min_rate),
-            "min_16s_rate": eff("min_16s_rate", min_16s_rate, base.min_16s_rate),
+            "min_marker_rate": eff("min_marker_rate", min_marker_rate, base.min_marker_rate),
             "min_reads": eff("min_reads", min_reads, base.min_reads),
             "phix_fail": eff("phix_fail", phix_fail, base.phix_fail),
             "adapter_warn": eff("adapter_warn", adapter_warn, base.adapter_warn),
@@ -639,6 +655,12 @@ def run(
     if strict and warnings:
         raise click.ClickException(f"{len(warnings)} quality warning(s); refusing under --strict")
 
+    from .qc.marker import resolve_marker
+
+    try:
+        marker_name = resolve_marker(settings.marker).label
+    except AmpliconflowError as error:
+        raise click.ClickException(str(error)) from error
     taxonomy_ref_value = settings.taxonomy_ref
     identity_ref_value = None
     try:
@@ -653,6 +675,7 @@ def run(
             # called after the dir (`reads`), losing the accession. Use the one we fetched.
             study_accession=target if source in ("ena", "sra") else local_study,
             max_reads=settings.max_reads,
+            marker=marker_name,
             do_trim=settings.do_trim,
             do_merge=settings.do_merge,
             force=force,
@@ -661,7 +684,7 @@ def run(
             identity_min=identity_min,
             read_filter=read_filter,
             thresholds=Thresholds(
-                min_16s_rate=settings.min_16s_rate,
+                min_marker_rate=settings.min_marker_rate,
                 min_reads=settings.min_reads,
                 phix_fail=settings.phix_fail,
                 adapter_warn=settings.adapter_warn,
@@ -940,6 +963,12 @@ def config_suggest():
     help="Report primers detected in at least this share of reads",
 )
 @click.option(
+    "--marker",
+    default="16S",
+    show_default=True,
+    help="The marker the reads are expected to be (registered: 16S, ITS, 18S, 23S, COI, ...)",
+)
+@click.option(
     "--method",
     "s16_method",
     type=click.Choice(["auto", "primer", "signature", "alignment"]),
@@ -948,7 +977,15 @@ def config_suggest():
     help="16S confirmation: auto uses primers when present, signature when trimmed",
 )
 @click.option("--gate/--no-gate", default=True, show_default=True, help="Run the pass/fail gate")
-@click.option("--min-16s-rate", type=float, default=0.5, show_default=True)
+@click.option(
+    "--min-marker-rate",
+    "--min-16s-rate",
+    "min_marker_rate",
+    type=float,
+    default=0.5,
+    show_default=True,
+    help="Minimum marker rate to pass the identity check (--min-16s-rate is a deprecated alias)",
+)
 @click.option(
     "--phix-fail", type=float, default=0.01, show_default=True, help="PhiX rate that fails the gate"
 )
@@ -967,8 +1004,9 @@ def qc(
     anchor_tolerance,
     min_rate,
     s16_method,
+    marker,
     gate,
-    min_16s_rate,
+    min_marker_rate,
     phix_fail,
     adapter_warn,
     as_json,
@@ -978,6 +1016,12 @@ def qc(
     from dataclasses import asdict
 
     from . import qc as checkers
+    from .qc.marker import resolve_marker
+
+    try:
+        expected = resolve_marker(marker)
+    except AmpliconflowError as error:
+        raise click.ClickException(str(error)) from error
 
     items = []
     failures = 0
@@ -1011,7 +1055,8 @@ def qc(
                 primer_report=primer_report,
                 signature=signature,
                 method=s16_method,
-                min_rate=min_16s_rate,
+                min_rate=min_marker_rate,
+                marker=expected.label,
             )
         except NotImplementedError as error:
             raise click.ClickException(str(error)) from error
@@ -1021,7 +1066,7 @@ def qc(
                 primer_report=primer_report,
                 read_stats=stats,
                 thresholds=checkers.Thresholds(
-                    min_16s_rate=min_16s_rate,
+                    min_marker_rate=min_marker_rate,
                     phix_fail=phix_fail,
                     adapter_warn=adapter_warn,
                 ),
@@ -1078,7 +1123,7 @@ def qc(
                 f"  read quality     mean Q {stats.mean_quality:.1f}, Q30 {stats.q30_rate:.1%}"
             )
         click.echo(f"  GC / N           {stats.gc_rate:.1%} / {stats.n_rate:.2%}")
-        click.echo(f"  16S identity     {call.call} via {call.method} ({call.rate:.1%})")
+        click.echo(f"  {call.marker} identity  {call.call} via {call.method} ({call.rate:.1%})")
         click.echo(f"  instrument       {instrument.summary} (confidence {instrument.confidence})")
         if chem.chemistry:
             click.echo(

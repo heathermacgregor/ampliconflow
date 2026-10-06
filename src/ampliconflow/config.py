@@ -66,8 +66,9 @@ class Settings(BaseModel):
     qc_error_rate: float = 0.10
     qc_anchor_tolerance: int = 5
     min_rate: float = 0.5
-    # gate thresholds
-    min_16s_rate: float = 0.5
+    # the marker the reads are expected to be, and gate thresholds
+    marker: str = "16S"
+    min_marker_rate: float = 0.5
     min_reads: int = 100
     phix_fail: float = 0.01
     adapter_warn: float = 0.05

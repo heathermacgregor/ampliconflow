@@ -1,4 +1,5 @@
 """Every marker the text detector knows has rules, and 16S keeps the behaviour it has today."""
+
 from ampliconflow.qc import marker
 
 
@@ -29,3 +30,14 @@ def test_rules_for_an_unknown_label_is_none() -> None:
 def test_a_marker_named_in_text_has_rules() -> None:
     assert marker.non_16s_marker("COI sequencing of soil") == "COI"
     assert marker.non_16s_marker("16S rRNA gene amplicon") is None
+
+
+def test_resolve_marker_refuses_an_unknown_label() -> None:
+    import pytest
+
+    from ampliconflow.errors import ConfigError
+
+    assert marker.resolve_marker(None).label == "16S"
+    assert marker.resolve_marker("COI").label == "COI"
+    with pytest.raises(ConfigError, match="unknown marker"):
+        marker.resolve_marker("no-such-marker")

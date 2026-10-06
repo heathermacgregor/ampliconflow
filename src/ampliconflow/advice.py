@@ -32,12 +32,13 @@ def warnings_for(settings, machine: resources.Machine | None = None) -> list[War
                 f"max_reads={settings.max_reads} is too few to estimate rates; use 200 or more",
             )
         )
-    if settings.min_16s_rate < 0.3:
+    if settings.min_marker_rate < 0.3:
         out.append(
             Warning(
                 "QC002",
                 "warn",
-                f"min_16s_rate={settings.min_16s_rate}: non-16S runs could pass the gate",
+                f"min_marker_rate={settings.min_marker_rate}: a run of another marker "
+                "could pass the gate",
             )
         )
     if settings.phix_fail > 0.05:

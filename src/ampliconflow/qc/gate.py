@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .identity import IdentityCall
+from .marker import resolve_marker
 from .primers import PrimerReport
 from .reads import ReadStats
 from .subfragment import expected_amplicon
@@ -25,7 +26,7 @@ FAIL = "fail"
 class Thresholds:
     """Gate thresholds, chosen to be sane defaults rather than universal truths."""
 
-    min_16s_rate: float = 0.5
+    min_marker_rate: float = 0.5
     min_reads: int = 100
     phix_fail: float = 0.01
     adapter_warn: float = 0.05
@@ -140,13 +141,19 @@ def evaluate(
             )
         )
 
-    status = {PASS: PASS, FAIL: FAIL, WARN: WARN}.get(
-        {"16S": PASS, "not_16S": FAIL, "unknown": WARN}.get(identity.call, WARN),
-        WARN,
-    )
+    # The call is relative to the marker the run was expected to be: the marker's own name is
+    # a pass, its negation `not_<marker>` a fail, and "unknown" a warn (qc/marker.py carries
+    # each marker's own rules). A run of a different marker is not a failed run of this one.
+    rules = resolve_marker(getattr(identity, "marker", None))
+    if identity.call == "unknown":
+        status = WARN
+    elif identity.call == rules.label:
+        status = PASS
+    else:
+        status = FAIL
     checks.append(
         Check(
-            "16S identity",
+            f"{rules.label} identity",
             status,
             f"{identity.call} via {identity.method} ({identity.rate:.1%})",
         )

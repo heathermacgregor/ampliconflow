@@ -12,9 +12,11 @@ as non-16S, because a 16S survey of chitinolytic communities is still a 16S surv
 """
 
 from __future__ import annotations
-from dataclasses import dataclass
 
 import re
+from dataclasses import dataclass
+
+from ..errors import ConfigError
 
 # label -> patterns. Every pattern is anchored on a word boundary or a distinctive stem.
 MARKERS: dict[str, tuple[str, ...]] = {
@@ -85,7 +87,9 @@ class MarkerRules:
 
 
 RULES: dict[str, MarkerRules] = {
-    "16S": MarkerRules("16S", ("primer", "alignment", "signature"), True, "ecoli-vregion", "gsr-full"),
+    "16S": MarkerRules(
+        "16S", ("primer", "alignment", "signature"), True, "ecoli-vregion", "gsr-full"
+    ),
     "ITS": MarkerRules("ITS", ("primer", "alignment"), False, "its-spacer"),
     "18S": MarkerRules("18S", ("primer", "alignment"), False, "ssu-vregion"),
     "23S": MarkerRules("23S", ("primer", "alignment"), False, "lsu-vregion"),
@@ -104,3 +108,18 @@ RULES: dict[str, MarkerRules] = {
 def rules_for(label: str) -> MarkerRules | None:
     """The rules for a marker label, or None when the label is unknown."""
     return RULES.get(label)
+
+
+def resolve_marker(label: str | None) -> MarkerRules:
+    """The rules for a marker label, refusing a label the registry does not carry.
+
+    `rules_for` returns None for an unknown label, which a caller that must name a marker
+    (the CLI, the pipeline) cannot use: a silent None would read as "16S". None is the
+    default marker.
+    """
+    if label is None:
+        return RULES["16S"]
+    rules = rules_for(label)
+    if rules is None:
+        raise ConfigError(f"unknown marker: {label!r} (registered: {', '.join(sorted(RULES))})")
+    return rules
