@@ -171,6 +171,44 @@ def _region_from_span(
     return regionid_module.call_from_span(placements, index)
 
 
+def _qc_inputs(job: "_RunJob") -> dict[str, Any]:
+    """The inputs that decide the per-run QC document.
+
+    A stored document answers only for the inputs it was made with. The reference is the one
+    that bit us (2026-10-06): the identity verdict was reused from a document written before
+    `--identity-ref` was passed, so a run that aligns to gsr-full at 98.6% stayed refused as
+    `not_16S`, and the fix to the evidence rules never reached it. Any change here rebuilds the
+    document; everything else about the run is untouched.
+    """
+    import dataclasses
+
+    stamp: dict[str, Any] = {"path": str(job.identity_ref) if job.identity_ref else None}
+    if job.identity_ref is not None:
+        try:
+            info = Path(job.identity_ref).stat()
+            stamp["size"] = info.st_size
+            stamp["mtime_ns"] = info.st_mtime_ns
+        except OSError:
+            stamp["size"] = None
+            stamp["mtime_ns"] = None
+    thresholds: Any = job.thresholds
+    try:
+        thresholds = dataclasses.asdict(thresholds)
+    except Exception:  # noqa: BLE001 - a dataclass or a plain mapping, both stable
+        thresholds = str(thresholds)
+    return {
+        "identity_reference": stamp,
+        "identity_min": job.identity_min,
+        "method": job.method,
+        "max_reads": job.max_reads,
+        "thresholds": thresholds,
+        "qc_window": job.qc_window,
+        "qc_mismatches": job.qc_mismatches,
+        "qc_error_rate": job.qc_error_rate,
+        "qc_anchor_tolerance": job.qc_anchor_tolerance,
+    }
+
+
 def _payload(
     files: RunFiles,
     *,
@@ -451,7 +489,14 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
             write_max_reads=job.table_max_reads,
         )
 
-    if job.force or not report_path.exists():
+    inputs = _qc_inputs(job)
+    payload: dict[str, Any] | None = None
+    if not job.force and report_path.exists():
+        payload = formats.read_json(report_path)
+        if payload.get("qc_inputs") == inputs:
+            return payload
+        # Stored under different inputs, so it cannot answer for this run: rebuild it.
+    if payload is None or True:
         payload = _payload(
             files,
             max_reads=job.max_reads,
@@ -473,9 +518,8 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
             pre_stats=pre_stats,
             tmp_dir=job.tmp_dir,
         )
+        payload["qc_inputs"] = inputs
         formats.write_json(report_path, payload)
-    else:
-        payload = formats.read_json(report_path)
     return payload
 
 
