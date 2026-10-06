@@ -56,6 +56,9 @@ class Reference:
     # Which marker the reference belongs to, so a caller can pick it from the marker alone
     # (`qc/marker.py` carries each marker's own rules). None where the reference is pasted.
     marker: str | None = None
+    # A reference the user downloads by hand, because it has no stable direct URL (UNITE is
+    # behind a PlutoF DOI page that is a JS app). `fetch` refuses it and names the step.
+    manual: bool = False
 
 
 # Note: GSR-DB publishes no full-length taxonomy. GSR-DB_full-16S.tar.gz holds
@@ -151,6 +154,22 @@ KNOWN: dict[str, Reference] = {
         udb_filename="gtdb-bac120-ssu.sintax.udb",
         layout="inline",
         ranked="prefixed",
+    ),
+    "unite": Reference(
+        name="unite",
+        description=(
+            "UNITE general release (dynamic) for Fungi (sintax). Downloaded by hand from the "
+            "PlutoF DOI page, then converted with tools/unite_to_sintax.py."
+        ),
+        region="ITS",
+        url="https://doi.plutof.ut.ee/doi/10.15156/BIO/3301229",
+        filename="unite.sintax.fasta",
+        udb_filename="unite.sintax.udb",
+        layout="inline",
+        ranked="prefixed",
+        marker="ITS",
+        needs="taxonomy",
+        manual=True,
     ),
 }
 
@@ -379,6 +398,12 @@ def fetch(
     reference = KNOWN.get(name)
     if reference is None:
         raise ConfigError(f"unknown taxonomy reference: {name!r} (known: {', '.join(KNOWN)})")
+    if reference.manual:
+        raise ConfigError(
+            f"{name}: downloaded by hand, not by this tool. Get the UNITE general release from "
+            f"{reference.url}, convert it with tools/unite_to_sintax.py, put the result at "
+            f"{path_for(name, root)}, and build the UDB with vsearch --makeudb_usearch."
+        )
     dest = path_for(name, root)
     if dest.is_file() and not force:
         current = identity(dest, clock=clock)
