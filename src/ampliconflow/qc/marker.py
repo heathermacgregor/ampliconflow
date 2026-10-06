@@ -98,7 +98,7 @@ RULES: dict[str, MarkerRules] = {
         taxonomy_ref="silva",
     ),
     "ITS": MarkerRules("ITS", ("primer", "alignment"), False, "its-spacer", taxonomy_ref="unite"),
-    "18S": MarkerRules("18S", ("primer", "alignment"), False, "ssu-vregion"),
+    "18S": MarkerRules("18S", ("primer", "alignment"), False, "ssu-vregion", taxonomy_ref="silva"),
     "23S": MarkerRules("23S", ("primer", "alignment"), False, "lsu-vregion"),
     "COI": MarkerRules("COI", ("primer", "alignment"), False, "none"),
     "chitinase": MarkerRules("chitinase", ("primer", "alignment"), False, "none"),
