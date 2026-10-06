@@ -50,6 +50,11 @@ EUROPE_PMC_FULL_TEXT = "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}
 EUROPE_PMC_SUPPLEMENT = (
     "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/supplementaryFiles"
 )
+
+# The supplement bundle Europe PMC serves can be large and slow; the client's 30 s default is
+# too short for it (measured: PMC11090169 read-timed-out at 57.5 s, 2026-10-06), and a bundle
+# that times out leaves the paper's sample table unread, so nothing links.
+SUPPLEMENT_TIMEOUT = 180.0
 PUBMED_SEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_SUMMARY = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
 USER_AGENT = "ampliconflow/0.0.1 (+https://github.com/)"
@@ -1025,8 +1030,21 @@ class PublicationFinder:
                 break
         return found
 
-    def _get_bytes(self, url: str, *, accession: str, level: str) -> bytes | None:
-        """A binary GET (a supplement archive), kept raw and reused on a second run."""
+    def _get_bytes(
+        self,
+        url: str,
+        *,
+        accession: str,
+        level: str,
+        timeout: float | None = None,
+        retries: int = 0,
+    ) -> bytes | None:
+        """A binary GET (a supplement archive), kept raw and reused on a second run.
+
+        `timeout` overrides the client's own, and `retries` re-tries a transport failure: a
+        large Europe PMC supplement bundle can run well past the client's 30 s, and a bundle
+        that timed out left the paper's sample table unread (2026-10-06).
+        """
         from pathlib import Path
 
         if self.raw is not None:
@@ -1041,10 +1059,18 @@ class PublicationFinder:
                 path = None
             if path is not None and path.exists():
                 return path.read_bytes()
-        try:
-            response = self.client.get(url)
-            response.raise_for_status()
-        except httpx.HTTPError:  # pragma: no cover - depends on the network
+        for _ in range(retries + 1):
+            try:
+                response = (
+                    self.client.get(url, timeout=timeout)
+                    if timeout is not None
+                    else self.client.get(url)
+                )
+                response.raise_for_status()
+                break
+            except httpx.HTTPError:  # pragma: no cover - depends on the network
+                continue
+        else:
             return None
         data = response.content
         if self.raw is not None:
@@ -1067,6 +1093,8 @@ class PublicationFinder:
                 EUROPE_PMC_SUPPLEMENT.format(pmcid=publication.pmcid),
                 accession=accession,
                 level=f"supplement_{publication.pmcid}",
+                timeout=SUPPLEMENT_TIMEOUT,
+                retries=1,
             )
             if not data:
                 continue

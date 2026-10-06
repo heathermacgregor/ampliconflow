@@ -922,3 +922,34 @@ def test_reusing_someone_elses_data_is_a_lead_not_a_link():
 
     assert evidence == "unverified"
     assert "retrieves the data" in reason
+
+@respx.mock
+def test_a_slow_supplement_bundle_is_retried_under_a_longer_timeout(tmp_path):
+    """The Europe PMC bundle can run past the client's 30 s; one retry must recover it.
+
+    Measured on PMC11090169 (2026-10-06): the supplementary file read-timed-out at 57.5 s, so
+    the paper's sample table was never read and nothing linked to the study's samples.
+    """
+    respx.get(EPMC_SEARCH).mock(return_value=httpx.Response(200, json=EPMC_HIT))
+    respx.get("https://www.ebi.ac.uk/europepmc/webservices/rest/PMC13375295/fullTextXML").mock(
+        return_value=httpx.Response(200, text=JATS)
+    )
+    attempts = {"n": 0}
+
+    def bundle(request):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise httpx.ReadTimeout("slow bundle", request=request)
+        return httpx.Response(200, content=_supplement_zip())
+
+    respx.get(
+        "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC13375295/supplementaryFiles"
+    ).mock(side_effect=bundle)
+
+    found = _finder(tmp_path).find(
+        title="Simulated nitrogen deposition", supplements=True, full_text=True
+    )
+
+    assert attempts["n"] == 2
+    assert found[0].supplement is not None
+    assert found[0].supplement.tables[0].columns == ["sample", "depth"]
