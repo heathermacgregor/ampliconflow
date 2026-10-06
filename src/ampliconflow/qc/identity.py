@@ -450,16 +450,4 @@ def identity_call(
     )
     if fallback is not None:
         evidence += (fallback,)
-        if call == "not_16S":
-            # The signature was reached only because there was no primer evidence and no
-            # reference to align to. A conserved-motif miss is then not evidence that the
-            # library is 16S-negative: a short 454 read can cover a region with no
-            # conserved window and still be 16S, as PRJEB2206 showed on 2026-10-06 (0/6671
-            # by signature, 6577/6671 by alignment against gsr-full). Report unknown, which
-            # the gate scores as a warning rather than a failure.
-            call = "unknown"
-            evidence += (
-                "the signature cannot rule a library out without primer evidence or a "
-                "reference, so a motif miss is reported as unknown",
-            )
     return IdentityCall(method="signature", call=call, rate=rate, evidence=evidence)
