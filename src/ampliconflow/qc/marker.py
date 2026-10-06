@@ -12,6 +12,7 @@ as non-16S, because a 16S survey of chitinolytic communities is still a 16S surv
 """
 
 from __future__ import annotations
+from dataclasses import dataclass
 
 import re
 
@@ -62,3 +63,44 @@ def non_16s_marker(text: str | None) -> str | None:
     if text and _SIXTEEN_S.search(text):
         return None
     return named[0]
+
+
+# A marker's own rules, so the pipeline stops hard-coding 16S where it decides whether a
+# library is usable. `evidence` is the order the caller tries: anchored primers first, then an
+# alignment against a reference. `signature` says whether a conserved-motif signature exists
+# for the marker in this codebase, which today is only 16S (`qc/identity.py`, E. coli
+# numbering); ITS and COI are variable by design and have none, so their call rest on primers
+# and a reference. `region_scheme` names how a span is described: E. coli V-regions for 16S,
+# spacer spans for ITS, nothing nameable for COI and the functional genes. `reference` is the
+# key in `refs.taxonomy.KNOWN` the marker's alignment should use, where one is registered.
+@dataclass(frozen=True)
+class MarkerRules:
+    """What the pipeline is allowed to assume about one marker."""
+
+    label: str
+    evidence: tuple[str, ...]
+    signature: bool
+    region_scheme: str
+    reference: str | None = None
+
+
+RULES: dict[str, MarkerRules] = {
+    "16S": MarkerRules("16S", ("primer", "alignment", "signature"), True, "ecoli-vregion", "gsr-full"),
+    "ITS": MarkerRules("ITS", ("primer", "alignment"), False, "its-spacer"),
+    "18S": MarkerRules("18S", ("primer", "alignment"), False, "ssu-vregion"),
+    "23S": MarkerRules("23S", ("primer", "alignment"), False, "lsu-vregion"),
+    "COI": MarkerRules("COI", ("primer", "alignment"), False, "none"),
+    "chitinase": MarkerRules("chitinase", ("primer", "alignment"), False, "none"),
+    "nifH": MarkerRules("nifH", ("primer", "alignment"), False, "none"),
+    "rpoB": MarkerRules("rpoB", ("primer", "alignment"), False, "none"),
+    "mcrA": MarkerRules("mcrA", ("primer", "alignment"), False, "none"),
+    "amoA": MarkerRules("amoA", ("primer", "alignment"), False, "none"),
+    "nosZ": MarkerRules("nosZ", ("primer", "alignment"), False, "none"),
+    "nirK": MarkerRules("nirK", ("primer", "alignment"), False, "none"),
+    "cbbL": MarkerRules("cbbL", ("primer", "alignment"), False, "none"),
+}
+
+
+def rules_for(label: str) -> MarkerRules | None:
+    """The rules for a marker label, or None when the label is unknown."""
+    return RULES.get(label)
