@@ -41,3 +41,13 @@ def test_resolve_marker_refuses_an_unknown_label() -> None:
     assert marker.resolve_marker("COI").label == "COI"
     with pytest.raises(ConfigError, match="unknown marker"):
         marker.resolve_marker("no-such-marker")
+
+
+def test_a_marker_names_its_registered_reference() -> None:
+    # The identity check aligns against the marker own reference; markers whose call rests
+    # on primers alone (COI, the functional genes without one) keep None.
+    assert marker.RULES["16S"].reference == "gsr-full"
+    assert marker.RULES["ITS"].reference == "unite"
+    assert marker.RULES["nifH"].reference == "nifh"
+    assert marker.RULES["COI"].reference is None
+    assert marker.RULES["rpoB"].reference is None

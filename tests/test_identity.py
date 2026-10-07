@@ -335,3 +335,25 @@ def test_the_alignment_writes_its_scratch_where_it_is_told(tmp_path):
 
     assert report.hits >= 1
     assert seen and str(scratch) in seen[0]
+
+
+def test_a_primer_only_call_carries_a_warning(tmp_path: Path) -> None:
+    path = write_fastq(tmp_path / "whole.fastq", [FWD_SITE + CORE] * 5)
+    primer_report = primer_qc.check_fastq(path)
+    signature = identity.signature_report(path)
+    call = identity.identity_call(primer_report=primer_report, signature=signature, method="auto")
+
+    assert call.method == "primer"
+    assert call.warning is not None and "primer evidence only" in call.warning
+    assert any("primer evidence only" in line for line in call.evidence)
+
+
+def test_a_signature_call_has_no_primer_warning(tmp_path: Path) -> None:
+    trimmed = "T" * 30 + concrete("U515F") + "A" * 40
+    path = write_fastq(tmp_path / "trimmed.fastq", [trimmed] * 5)
+    primer_report = primer_qc.check_fastq(path)
+    signature = identity.signature_report(path, min_motifs=1)
+    call = identity.identity_call(primer_report=primer_report, signature=signature, method="auto")
+
+    assert call.method == "signature"
+    assert call.warning is None

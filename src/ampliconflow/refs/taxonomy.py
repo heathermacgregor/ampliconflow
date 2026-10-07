@@ -173,6 +173,22 @@ KNOWN: dict[str, Reference] = {
         needs="taxonomy",
         manual=True,
     ),
+    "nifh": Reference(
+        name="nifh",
+        description=(
+            "DiazoTIME nifH/D/K nucleotide reference (GTDB r214 taxonomy), converted to "
+            "SINTAX (identity and taxonomy use)."
+        ),
+        region="nifH",
+        url="https://zenodo.org/records/15311397",
+        filename="nifh.sintax.fasta",
+        udb_filename="nifh.sintax.udb",
+        layout="inline",
+        ranked="prefixed",
+        marker="nifH",
+        needs="taxonomy",
+        manual=True,
+    ),
 }
 
 
