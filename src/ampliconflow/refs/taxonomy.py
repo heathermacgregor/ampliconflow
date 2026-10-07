@@ -217,6 +217,22 @@ KNOWN: dict[str, Reference] = {
         needs="taxonomy",
         manual=True,
     ),
+    "amoa": Reference(
+        name="amoa",
+        description=(
+            "Custom amoA reference built from NCBI Nucleotide (amoA[Gene], 600-1200 bp "
+            "records) with each sequence lineage; built by tools/build_amoa_reference.py."
+        ),
+        region="amoA",
+        url="https://www.ncbi.nlm.nih.gov/nuccore/?term=amoA%5BGene%5D+AND+600:1200%5BSLEN%5D",
+        filename="amoa.sintax.fasta",
+        udb_filename="amoa.sintax.udb",
+        layout="inline",
+        ranked="prefixed",
+        marker="amoA",
+        needs="taxonomy",
+        manual=True,
+    ),
 }
 
 

@@ -114,7 +114,10 @@ RULES: dict[str, MarkerRules] = {
         "mcrA", ("primer", "alignment"), False, "none", reference="mcra",
         taxonomy_ref="mcra",
     ),
-    "amoA": MarkerRules("amoA", ("primer", "alignment"), False, "none"),
+    "amoA": MarkerRules(
+        "amoA", ("primer", "alignment"), False, "none", reference="amoa",
+        taxonomy_ref="amoa",
+    ),
     "nosZ": MarkerRules(
         "nosZ", ("primer", "alignment"), False, "none", reference="nosz",
         taxonomy_ref="nosz",
