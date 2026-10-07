@@ -110,9 +110,15 @@ RULES: dict[str, MarkerRules] = {
         taxonomy_ref="nifh",
     ),
     "rpoB": MarkerRules("rpoB", ("primer", "alignment"), False, "none"),
-    "mcrA": MarkerRules("mcrA", ("primer", "alignment"), False, "none"),
+    "mcrA": MarkerRules(
+        "mcrA", ("primer", "alignment"), False, "none", reference="mcra",
+        taxonomy_ref="mcra",
+    ),
     "amoA": MarkerRules("amoA", ("primer", "alignment"), False, "none"),
-    "nosZ": MarkerRules("nosZ", ("primer", "alignment"), False, "none"),
+    "nosZ": MarkerRules(
+        "nosZ", ("primer", "alignment"), False, "none", reference="nosz",
+        taxonomy_ref="nosz",
+    ),
     "nirK": MarkerRules("nirK", ("primer", "alignment"), False, "none"),
     "cbbL": MarkerRules("cbbL", ("primer", "alignment"), False, "none"),
 }

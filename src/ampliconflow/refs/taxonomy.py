@@ -189,6 +189,34 @@ KNOWN: dict[str, Reference] = {
         needs="taxonomy",
         manual=True,
     ),
+    "nosz": Reference(
+        name="nosz",
+        description="nosZ clade I/II reference (zhengxf88 nitrogen-sulfur gene database), already SINTAX",
+        region="nosZ",
+        url="https://raw.githubusercontent.com/zhengxf88/nitrogen-sulfur-gene-database/main/K00376_nosZ.sintax.gz",
+        filename="nosz.sintax.fasta",
+        udb_filename="nosz.sintax.udb",
+        layout="inline",
+        ranked="prefixed",
+        marker="nosZ",
+        needs="taxonomy",
+    ),
+    "mcra": Reference(
+        name="mcra",
+        description=(
+            "mcrA reference (Vasileiadis update_mcrA_db, NCBI nt curated). Download the "
+            "archive by hand and convert the dada2 variant with tools/dada2_to_sintax.py."
+        ),
+        region="mcrA",
+        url="https://github.com/SotiriosVasileiadis/update_mcrA_db",
+        filename="mcra.sintax.fasta",
+        udb_filename="mcra.sintax.udb",
+        layout="inline",
+        ranked="prefixed",
+        marker="mcrA",
+        needs="taxonomy",
+        manual=True,
+    ),
 }
 
 
