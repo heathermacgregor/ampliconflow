@@ -578,6 +578,27 @@ class ENASource:
             attributes=dict(record["attributes"]),
         )
 
+    def _xml_records(self, accessions: list[str], parse) -> list[dict[str, Any]]:
+        """Parse the XML for a comma-joined accession request, isolating an unknown one.
+
+        The ENA XML API answers 404 for the whole request when any single accession is
+        unknown, so one stale accession used to fail the study. On a 404 bisect the
+        chunk: a request that parses yields its records, and a lone accession that
+        still 404s is skipped, because it does not exist.
+        """
+        try:
+            text, _ = self._get(f"{self.xml_url}/{','.join(accessions)}")
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code != 404:
+                raise
+            if len(accessions) == 1:
+                return []
+            mid = len(accessions) // 2
+            return self._xml_records(accessions[:mid], parse) + self._xml_records(
+                accessions[mid:], parse
+            )
+        return list(parse(text))
+
     def fetch_samples_xml(
         self,
         accessions: list[str],
@@ -594,8 +615,8 @@ class ENASource:
         samples: list[Sample] = []
         for start in range(0, len(accessions), batch):
             chunk = accessions[start : start + batch]
-            text, url = self._get(f"{self.xml_url}/{','.join(chunk)}")
-            for record in parse_sample_xml(text):
+            url = f"{self.xml_url}/{','.join(chunk)}"
+            for record in self._xml_records(chunk, parse_sample_xml):
                 if not record["accession"]:
                     continue
                 self._keep(record["accession"], "sample", record["xml"], url)
@@ -623,8 +644,8 @@ class ENASource:
         records: list[dict[str, Any]] = []
         for start in range(0, len(accessions), batch):
             chunk = accessions[start : start + batch]
-            text, url = self._get(f"{self.xml_url}/{','.join(chunk)}")
-            for record in parse_experiment_xml(text):
+            url = f"{self.xml_url}/{','.join(chunk)}"
+            for record in self._xml_records(chunk, parse_experiment_xml):
                 if not record["accession"]:
                     continue
                 self._keep(record["accession"], "experiment", record["xml"], url)
