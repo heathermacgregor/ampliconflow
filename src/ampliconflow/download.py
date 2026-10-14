@@ -22,7 +22,7 @@ import httpx
 from .errors import SourceError
 from .mirrors import DEFAULT_FASTERQ, fetch_run_from_ncbi
 from .models import Run
-from .qc.marker import non_16s_marker
+from .qc.marker import foreign_marker
 
 PART_SUFFIX = ".part"
 DEFAULT_RETRIES = 3
@@ -48,6 +48,7 @@ def select_runs(
     strategies: Sequence[str] = AMPLICON_STRATEGIES,
     max_reads_per_run: int | None = DEFAULT_MAX_READS_PER_RUN,
     marker_gate: bool = True,
+    expected_marker: str = "16S",
 ) -> tuple[list[Run], list[tuple[str, str]]]:
     """Split runs into (keep, dropped) by declared library strategy and a read cap.
 
@@ -67,9 +68,11 @@ def select_runs(
         # A mixed-marker study says so in its own text: PRJNA188932 declares 12 chitinase
         # runs beside 14 16S ones, all AMPLICON. Dropped before the download, like the
         # strategy filter, because the cost is the download (qc/marker.py).
-        marker = non_16s_marker(run.description) if marker_gate else None
-        if marker:
-            dropped.append((run.accession, f"the run's own text names {marker}, not 16S"))
+        foreign = foreign_marker(run.description, expected_marker) if marker_gate else None
+        if foreign:
+            dropped.append(
+                (run.accession, f"the run's own text names {foreign}, not {expected_marker}")
+            )
             continue
         if max_reads_per_run and run.read_count and run.read_count > max_reads_per_run:
             dropped.append(

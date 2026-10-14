@@ -558,6 +558,7 @@ def run(
                 source_ena.fetch_runs(target),
                 strategies=strategies,
                 max_reads_per_run=max_reads_per_run,
+                expected_marker=marker,
             )
             _report_skipped(target, skipped)
             if max_runs:
@@ -606,6 +607,7 @@ def run(
                 source_sra.fetch_runs(target),
                 strategies=strategies,
                 max_reads_per_run=max_reads_per_run,
+                expected_marker=marker,
             )
             _report_skipped(target, skipped)
             click.echo(f"study {target}: {study.title or '(untitled)'}")
