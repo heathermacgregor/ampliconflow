@@ -962,3 +962,17 @@ def test_the_kit_variant_is_part_of_the_value():
             "according to the manufacturer's instructions.")
     fields = extract_protocol(text)
     assert fields["extraction_kit"].value == "DNeasy PowerSoil Pro Kit"
+
+
+def test_sampling_design_and_measurements_are_captured():
+    from ampliconflow.enrich.protocols import extract_protocol
+
+    text = ("Soil samples (n = 120; ~2.5 kg each) were taken at random between 5 and 20 cm depth, "
+            "pooled, air-dried and sieved to < 2 mm. Soil pH, organic carbon, CEC and texture were "
+            "measured, and dehydrogenase activity was assayed.")
+    fields = extract_protocol(text)
+    assert fields["sample_count"].value == "n = 120"
+    assert fields["sampling_depth"].value == "between 5 and 20 cm"
+    assert "pooled" in str(fields["composite"].value)
+    assert "air-dried" in str(fields["storage"].value)
+    assert "pH" in fields["measured_variables"].value

@@ -50,6 +50,28 @@ LIBRARY: dict[str, str] = {
 DENOISER: dict[str, str] = {
     "denoiser": r"dada2|deblur|vsearch|qiime\s*2?|usearch",
 }
+# Sampling design and the soil properties a paper measures. These are not sequencing method, but they
+# decide what the amplicon data can be compared with, so they belong in the same record.
+SAMPLING: dict[str, str] = {
+    "sampling_depth": (r"between\s+\d{1,3}\s+and\s+\d{1,3}\s*cm"
+                       r"|\b\d{1,3}\s*(?:-|–|to)\s*\d{1,3}\s*cm\b"
+                       r"|\b\d{1,3}\s*cm\s+(?:depth|deep)\b"),
+    "sample_count": r"\bn\s*=\s*\d{1,4}\b|\b\d{1,4}\s+(?:soil\s+)?samples\b",
+    "composite": r"composite\s+sample|pooled|mixed\s+thoroughly|homogeni[sz]ed",
+    "storage": r"air[- ]dr(?:y|ied)|stored\s+at\s*(?:-?\s*80|4)\s*°?c|refrigerat\w+|freeze[- ]dried",
+    "sieving": r"sieved\s*(?:to|through|at)?\s*(?:<\s*)?\d+(?:\.\d+)?\s*mm",
+}
+MEASUREMENTS: list[tuple[str, str]] = [
+    ("pH", r"\bpH\b"),
+    ("organic carbon", r"organic\s+carbon|organic\s+matter|\bSOC\b|\bTOC\b"),
+    ("total nitrogen", r"total\s+nitrogen|\bTN\b|Kjeldahl"),
+    ("CEC", r"cation\s+exchange\s+capacity|\bCEC\b"),
+    ("texture", r"\bclay\b|\bsilt\b|\bsand\b|texture"),
+    ("water content", r"water\s+content|moisture|gravimetric"),
+    ("available phosphorus", r"available\s+phosphorus|Olsen\s+P|\bP2O5\b"),
+    ("metals", r"\bAs\b|\bSb\b|\bCd\b|\bPb\b|\bCu\b|\bZn\b|\bNi\b|pseudo[- ]total|aqua\s+regia"),
+    ("enzyme activity", r"enzyme\s+activit|dehydrogenase|\bGLU\b|\bURE\b|\bTPF\b|phosphatase"),
+]
 READ_LENGTH: dict[str, str] = {
     "read_length": r"2\s*[×x]\s*\d{2,3}\s*bp|\d{2,3}\s*bp\s+paired",
 }
@@ -416,9 +438,14 @@ def extract_protocol(
         **{name: _find(pattern, cleaned) for name, pattern in LIBRARY.items()},
         **{name: _find(pattern, cleaned) for name, pattern in DENOISER.items()},
         **{name: _find(pattern, cleaned) for name, pattern in READ_LENGTH.items()},
+        **{name: _find(pattern, cleaned) for name, pattern in SAMPLING.items()},
         "subfragment": _region(cleaned),
         "primers": _primers(cleaned),
     }
+
+    measured = [name for name, pattern in MEASUREMENTS if re.search(pattern, cleaned, re.IGNORECASE)]
+    if measured:
+        matches["measured_variables"] = _Match(measured, ", ".join(measured))
     cycles = CYCLES.search(cleaned)
     if cycles is not None:
         matches["pcr_cycles"] = _Match(int(cycles.group(1)), cycles.group(0))
