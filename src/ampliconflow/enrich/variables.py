@@ -79,6 +79,26 @@ def parse_number(cell: str) -> float | None:
 
 PLUS_MINUS = re.compile(r"\s*(?:±|\+/-|\+-)\s*")
 NUMBER = re.compile(r"^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$")
+# Soil tables hang significance letters off a value ("7.47 ± 0.04c", "0.02 ± 0.00 e") and write
+# thousands with a comma ("21,552"). Both are formatting, not damage.
+MARKER = re.compile(r"^([+-]?\d+(?:\.\d+)?)([a-z]{1,3})$")
+THOUSANDS = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$")
+
+
+def _number(token: str) -> float | None:
+    """A float from a table token, tolerating a thousands comma and a significance marker."""
+    token = token.strip()
+    if THOUSANDS.match(token):
+        token = token.replace(",", "")
+    marker = MARKER.match(token)
+    if marker:
+        token = marker.group(1)
+    if not NUMBER.match(token):
+        return None
+    try:
+        return float(token)
+    except ValueError:
+        return None
 UNIT_TOKEN = re.compile(r"^[A-Za-z%µ°][A-Za-z0-9%µ°^*/·.\- ]*$")
 
 
@@ -106,9 +126,11 @@ def parse_measurement(cell: str) -> Measurement | None:
             if separator:
                 break
     tokens = head.split(maxsplit=1)
-    if not tokens or not NUMBER.match(tokens[0]):
+    if not tokens:
         return None
-    value = float(tokens[0])
+    value = _number(tokens[0])
+    if value is None:
+        return None
     unit = tokens[1].strip() if len(tokens) > 1 else None
     uncertainty = None
     if separator:
@@ -116,9 +138,9 @@ def parse_measurement(cell: str) -> Measurement | None:
         if not rest:
             return None
         rest_tokens = rest.split(maxsplit=1)
-        if not NUMBER.match(rest_tokens[0]):
+        uncertainty = _number(rest_tokens[0])
+        if uncertainty is None:
             return None
-        uncertainty = float(rest_tokens[0])
         if len(rest_tokens) > 1:
             unit = rest_tokens[1].strip()
     if unit is not None and not UNIT_TOKEN.match(unit):
@@ -163,10 +185,10 @@ def variable_columns(columns: list[str], rows: list[list[str]]) -> list[Variable
         if not variable:
             continue
         values = tuple(row[index] for row in rows if index < len(row))
-        parsed = [v for v in values if parse_number(v) is not None]
+        parsed = [v for v in values if parse_measurement(v) is not None]
         if len(parsed) < 3:
             continue
-        rejected = sum(1 for v in values if str(v).strip() and parse_number(v) is None)
+        rejected = sum(1 for v in values if str(v).strip() and parse_measurement(v) is None)
         out.append(VariableColumn(variable=variable, header=header, unit=unit_of(header),
                                   values=values, rejected=rejected))
     return out

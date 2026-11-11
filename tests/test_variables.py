@@ -68,3 +68,24 @@ def test_ambiguous_cells_do_not_parse():
 
     for cell in ("6.4 ±", "± 0.2", "mg kg-1", "59,", "#18"):
         assert parse_measurement(cell) is None
+
+
+def test_significance_letters_and_thousands_are_formatting():
+    from ampliconflow.enrich.variables import parse_measurement
+
+    marked = parse_measurement("7.47 ± 0.04c")
+    assert (marked.value, marked.uncertainty) == (7.47, 0.04)
+    thousands = parse_measurement("21,552 ± 2540")
+    assert thousands.value == 21552.0
+
+
+def test_a_real_chemistry_table_yields_its_variables():
+    from ampliconflow.enrich.variables import variable_columns
+
+    columns = ["Soil", "pH", "EC (dS·m−1)", "Organic C (%)", "Total N (%)", "CEC (cmol( +) kg−1)"]
+    rows = [["Control", "7.47 ± 0.04c", "2.41 ± 0.01f", "3.97 ± 0.05f", "0.08 ± 0.00f", "13.1 ± 1.27f"],
+            ["MSWC 10%", "7.31 ± 0.10d", "3.92 ± 0.02c", "6.93 ± 0.17e", "0.43 ± 0.00c", "22.5 ± 0.69c"],
+            ["BC 10%", "7.22 ± 0.05d", "2.50 ± 0.04e", "13.8 ± 0.51c", "0.15 ± 0.00c", "14.8 ± 0.21ef"]]
+    found = {v.variable for v in variable_columns(columns, rows)}
+    assert found == {"pH", "electrical conductivity", "organic carbon",
+                     "total nitrogen", "cec"}
