@@ -998,3 +998,16 @@ def test_soil_ph_and_electrical_conductivity_are_captured_with_their_medium():
     details = {d["variable"]: d for d in measurement_details(text)}
     assert "soil pH" in details and details["soil pH"]["method"] == "1:5"
     assert "electrical conductivity" in details
+
+
+def test_a_field_without_its_sentence_is_dropped():
+    from ampliconflow.enrich.protocols import extract_protocol, verify
+
+    text = "DNA was extracted with the DNeasy PowerSoil Pro Kit. Sequencing used a MiSeq."
+    fields = extract_protocol(text)
+    kept, dropped = verify(fields, text)
+    assert "extraction_kit" in kept
+
+    # the same fields checked against a different document must not survive
+    kept2, dropped2 = verify(fields, "A paper about something else entirely.")
+    assert kept2 == {} and set(dropped2) == set(fields)

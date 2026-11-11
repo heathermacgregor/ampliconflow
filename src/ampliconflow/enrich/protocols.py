@@ -588,3 +588,39 @@ def measurement_details(text: str) -> list[dict]:
                 label = "soil pH" if re.search(r"soil\s+pH", sentence, re.IGNORECASE) else "pH"
             out.append({"variable": label, "method": method, "sentence": sentence[:400]})
     return out
+
+
+def verify(fields: dict, text: str) -> tuple[dict, list[str]]:
+    """Keep only the fields whose snippet really occurs in the source text.
+
+    This is the reliability step for anything read out of prose: an extracted value is kept when the
+    sentence it claims to come from is present verbatim, and dropped otherwise. A model or a regex can
+    both invent a plausible value; neither can invent a sentence that is already in the document.
+    """
+    haystack = _clean(text).lower()
+    kept: dict = {}
+    dropped: list[str] = []
+    for name, field in fields.items():
+        snippet = (getattr(field.provenance, "snippet", None) or "").strip()
+        if isinstance(field.value, list):
+            # A list field carries several names ("806R, U515F"); its snippet is assembled, so the
+            # members are checked one by one rather than the join.
+            members = [_clean(str(v)).lower() for v in field.value if str(v).strip()]
+            def _present(member: str) -> bool:
+                if member in haystack:
+                    return True
+                core = re.sub(r"^[a-z]+", "", member)  # "u515f" is the paper's "515F" with a prefix
+                return bool(core) and core in haystack
+            if members and all(_present(m) for m in members):
+                kept[name] = field
+            else:
+                dropped.append(name)
+            continue
+        if not snippet:
+            dropped.append(name)
+            continue
+        if _clean(snippet).lower() in haystack:
+            kept[name] = field
+        else:
+            dropped.append(name)
+    return kept, dropped
