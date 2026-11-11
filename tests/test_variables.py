@@ -48,3 +48,23 @@ def test_a_column_counts_what_it_rejected():
     rows = [["6.4"], ["5.9"], ["59,"], ["#18"]]
     found = variable_columns(cols, rows)
     assert found == [] or found[0].rejected >= 1
+
+
+def test_uncertainties_and_units_parse():
+    from ampliconflow.enrich.variables import parse_measurement
+
+    pm = parse_measurement("6.4 ± 0.2")
+    assert pm.value == 6.4 and pm.uncertainty == 0.2
+
+    mg = parse_measurement("14.2 cmol/kg")
+    assert mg.value == 14.2 and mg.unit == "cmol/kg"
+
+    both = parse_measurement("18.5 ± 1.2 g/kg")
+    assert (both.value, both.uncertainty, both.unit) == (18.5, 1.2, "g/kg")
+
+
+def test_ambiguous_cells_do_not_parse():
+    from ampliconflow.enrich.variables import parse_measurement
+
+    for cell in ("6.4 ±", "± 0.2", "mg kg-1", "59,", "#18"):
+        assert parse_measurement(cell) is None

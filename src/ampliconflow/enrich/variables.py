@@ -77,6 +77,56 @@ def parse_number(cell: str) -> float | None:
         return None
 
 
+PLUS_MINUS = re.compile(r"\s*(?:±|\+/-|\+-)\s*")
+NUMBER = re.compile(r"^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$")
+UNIT_TOKEN = re.compile(r"^[A-Za-z%µ°][A-Za-z0-9%µ°^*/·.\- ]*$")
+
+
+@dataclass(frozen=True)
+class Measurement:
+    value: float
+    uncertainty: float | None = None
+    unit: str | None = None
+
+
+def parse_measurement(cell: str) -> Measurement | None:
+    """Value, optional ± uncertainty, optional unit, from one cell.
+
+    "6.4 ± 0.2" and "14.2 cmol/kg" are real measurements, so they parse. What does not parse is
+    anything ambiguous: a bare "±", a unit where the value should be, or the comma OCR leaves in
+    place of a decimal point.
+    """
+    text = (str(cell).strip().replace("\u2212", "-").replace("\u2013", "-"))
+    if not text:
+        return None
+    head, separator, tail = text.partition("±")
+    if not separator:
+        for token in ("+/-", "+-"):
+            head, separator, tail = text.partition(token)
+            if separator:
+                break
+    tokens = head.split(maxsplit=1)
+    if not tokens or not NUMBER.match(tokens[0]):
+        return None
+    value = float(tokens[0])
+    unit = tokens[1].strip() if len(tokens) > 1 else None
+    uncertainty = None
+    if separator:
+        rest = tail.strip()
+        if not rest:
+            return None
+        rest_tokens = rest.split(maxsplit=1)
+        if not NUMBER.match(rest_tokens[0]):
+            return None
+        uncertainty = float(rest_tokens[0])
+        if len(rest_tokens) > 1:
+            unit = rest_tokens[1].strip()
+    if unit is not None and not UNIT_TOKEN.match(unit):
+        return None
+    return Measurement(value=value, uncertainty=uncertainty,
+                       unit=unit.replace(" ", "") if unit else None)
+
+
 @dataclass(frozen=True)
 class VariableColumn:
     variable: str
@@ -84,6 +134,15 @@ class VariableColumn:
     unit: str | None
     values: tuple[str, ...]
     rejected: int = 0
+
+    @property
+    def measurements(self) -> list[Measurement]:
+        out: list[Measurement] = []
+        for value in self.values:
+            parsed = parse_measurement(value)
+            if parsed is not None:
+                out.append(parsed)
+        return out
 
     @property
     def numeric(self) -> list[float]:
