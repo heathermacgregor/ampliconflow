@@ -953,3 +953,12 @@ def test_a_slow_supplement_bundle_is_retried_under_a_longer_timeout(tmp_path):
     assert attempts["n"] == 2
     assert found[0].supplement is not None
     assert found[0].supplement.tables[0].columns == ["sample", "depth"]
+
+
+def test_the_kit_variant_is_part_of_the_value():
+    from ampliconflow.enrich.protocols import extract_protocol
+
+    text = ("DNA was extracted from 0.25 g soil using the DNeasy PowerSoil Pro Kit (Qiagen, Milan) "
+            "according to the manufacturer's instructions.")
+    fields = extract_protocol(text)
+    assert fields["extraction_kit"].value == "DNeasy PowerSoil Pro Kit"

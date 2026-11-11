@@ -30,11 +30,28 @@ from ..qc import primer_data
 
 # Named things a paper prints. A value is taken only when its name is present verbatim.
 KITS: dict[str, str] = {
+    # The optional tail matters: "DNeasy PowerSoil Pro Kit" was being read as "DNeasy PowerSoil"
+    # because the pattern stopped at the product family and dropped the variant that identifies it.
     "extraction_kit": (
-        r"dneasy\s+powersoil|powersoil\s+dna\s+isolation|powerlyzer\s+powersoil|"
-        r"fastdna\s+spin|zymobiomics|nucleospin|magattract|"
-        r"qiagen\s+dneasy|mobio\s+powersoil|purelink|wizard\s+genomic"
+        r"(?:qiagen\s+|mobio\s+)?dneasy\s+powersoil(?:\s+pro)?(?:\s+(?:dna\s+isolation\s+)?kit)?|"
+        r"powersoil\s+dna\s+isolation\s+kit|powerlyzer\s+powersoil|"
+        r"fastdna\s+spin\s+kit|zymobiomics|nucleospin|magattract|"
+        r"qiagen\s+dneasy|purelink|wizard\s+genomic"
     ),
+}
+# Methods a paper states that are not a product name. Each is a different kind of decision, so each
+# gets its own field rather than being folded into the kit.
+EXTRACTION_METHOD: dict[str, str] = {
+    "extraction_method": r"bead[- ]?beat(?:ing|er)|phenol[- ]chloroform|column[- ]based\s+extraction",
+}
+LIBRARY: dict[str, str] = {
+    "library_kit": r"nextera\s+xt|truseq|kapa\s+hyper\s*prep|illumina\s+nextera",
+}
+DENOISER: dict[str, str] = {
+    "denoiser": r"dada2|deblur|vsearch|qiime\s*2?|usearch",
+}
+READ_LENGTH: dict[str, str] = {
+    "read_length": r"2\s*[×x]\s*\d{2,3}\s*bp|\d{2,3}\s*bp\s+paired",
 }
 POLYMERASES: dict[str, str] = {
     "polymerase": r"kapa\s+hifi|phusion|q5\s+(?:high-fidelity|polymerase)|platinum\s+taq|accuprime|"
@@ -395,6 +412,10 @@ def extract_protocol(
         **{name: _find(pattern, cleaned) for name, pattern in KITS.items()},
         **{name: _find(pattern, cleaned) for name, pattern in POLYMERASES.items()},
         **{name: _find(pattern, cleaned) for name, pattern in PLATFORMS.items()},
+        **{name: _find(pattern, cleaned) for name, pattern in EXTRACTION_METHOD.items()},
+        **{name: _find(pattern, cleaned) for name, pattern in LIBRARY.items()},
+        **{name: _find(pattern, cleaned) for name, pattern in DENOISER.items()},
+        **{name: _find(pattern, cleaned) for name, pattern in READ_LENGTH.items()},
         "subfragment": _region(cleaned),
         "primers": _primers(cleaned),
     }
