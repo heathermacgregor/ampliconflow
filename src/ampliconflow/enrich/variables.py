@@ -32,8 +32,32 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
     "iron": ("fe", "iron", "fe2+", "fe3+", "total fe"),
     "magnesium": ("mg", "magnesium", "mg2+", "exchangeable mg"),
     "calcium": ("ca", "calcium", "ca2+", "exchangeable ca"),
+    "dissolved organic carbon": ("doc", "dissolved organic carbon", "dissolved organic c"),
+    "dissolved organic nitrogen": ("don", "dissolved organic nitrogen"),
+    "bulk density": ("bd", "bulk density", "bulk density g cm-3"),
+    "water holding capacity": ("whc", "water holding capacity"),
+    "nitrate": ("no3", "no3-n", "nitrate", "nitrate n", "no3-"),
+    "ammonium": ("nh4", "nh4-n", "ammonium", "ammonium n", "nh4+"),
+    "sulphate": ("so4", "so4-s", "sulphate", "sulfate", "so42-", "so4 2-"),
+    "phosphate": ("po4", "phosphate", "po4-p"),
+    "chloride": ("cl", "chloride", "cl-"),
+    "bicarbonate": ("hco3", "bicarbonate"),
+    "base saturation": ("bs", "base saturation", "base saturation %"),
+    "loss on ignition": ("loi", "loss on ignition"),
+    "salinity": ("salinity", "ec sat", "electrical conductivity sat"),
 }
-UNIT = re.compile(r"\(([^)]{1,24})\)")
+
+# Any element symbol, so a column for Sb or V is recognised without being listed by name. The
+# qualifier after it ("tot", "ext", "available") is kept, because it is the operational class.
+ELEMENTS = {
+    "Al", "Sb", "As", "Ba", "Be", "Bi", "B", "Cd", "Ca", "Cr", "Co", "Cu", "Fe", "Pb", "Li", "Mg",
+    "Mn", "Hg", "Mo", "Ni", "K", "Na", "P", "Se", "Si", "Ag", "Sr", "S", "Sn", "Ti", "Tl", "U",
+    "V", "Zn", "Zr", "Th", "Cs", "Rb", "Sc", "Ga", "Ge", "In", "Te", "W", "Y", "La", "Ce", "Nd",
+    # non-metals and halogens, needed to read a formula like CaCO3 or Fe2O3
+    "H", "C", "N", "O", "F", "Cl", "Br", "I",
+}
+# Greedy to the last closing paren, so a nested unit like "cmol( +) kg-1" survives.
+UNIT = re.compile(r"\((.*)\)\s*$")
 # A strict number: optional sign, digits, optional decimal part, optional exponent. Units and percent
 # are stripped only when they trail the number, because "22 %" is unambiguous and "59," is not.
 STRICT = re.compile(r"^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$")
@@ -51,6 +75,37 @@ def canon(name: str) -> str | None:
         if any(cleaned.startswith(n) or n in cleaned for n in names if len(n) > 2):
             return variable
     return None
+
+
+ELEMENT_START = re.compile(r"^\s*(%s)\b" % "|".join(sorted(ELEMENTS, key=len, reverse=True)))
+
+
+def element_of(name: str) -> str | None:
+    """The element symbol a column starts with, or None. "Sb tot (mg kg-1)" -> "Sb"."""
+    match = ELEMENT_START.match(str(name))
+    return match.group(1) if match else None
+
+
+FORMULA = re.compile(r"^(?:[A-Z][a-z]?\d*){2,}$")
+
+
+def formula_of(name: str) -> str | None:
+    """A chemical formula the header starts with: "CaCO3", "Fe2O3", "H2SO4".
+
+    Every part must be a real element symbol, so "CEC" or "SOC" are not mistaken for formulas.
+    """
+    token = str(name).strip().split()[0] if str(name).strip() else ""
+    token = token.rstrip("+-")
+    if not token or not FORMULA.match(token):
+        return None
+    if not re.search(r"\d", token):
+        return None  # "SOC" and "CEC" are acronyms, not formulas; a formula carries a subscript
+
+    parts = re.findall(r"[A-Z][a-z]?\d*", token)
+    symbols = [re.match(r"[A-Z][a-z]?", part).group(0) for part in parts]
+    if len(symbols) < 2 or not all(sym in ELEMENTS for sym in symbols):
+        return None
+    return token
 
 
 def unit_of(name: str) -> str | None:
@@ -156,6 +211,13 @@ class VariableColumn:
     unit: str | None
     values: tuple[str, ...]
     rejected: int = 0
+    kind: str = "variable"
+    flag: str | None = None
+
+    @property
+    def known(self) -> bool:
+        """True when the header was recognised as a soil variable, element or formula."""
+        return self.kind in ("variable", "element", "formula")
 
     @property
     def measurements(self) -> list[Measurement]:
@@ -178,17 +240,44 @@ class VariableColumn:
 
 
 def variable_columns(columns: list[str], rows: list[list[str]]) -> list[VariableColumn]:
-    """Every column that names a known variable, with its values, from one captured table."""
+    """Every numeric column of one captured table, named when it is a known variable.
+
+    A column whose values parse as measurements is kept even when its name is unfamiliar, because a
+    table of numbers is data whether or not the header is in the synonym list. `known` says which it
+    is, so a caller can restrict to recognised soil variables or take everything.
+    """
     out: list[VariableColumn] = []
     for index, header in enumerate(columns):
         variable = canon(header)
+        kind = "variable" if variable else None
+        element = element_of(header) if not variable else None
+        if element:
+            stripped = UNIT.sub("", str(header)).lower().replace(element.lower(), "", 1)
+            qualifier = " ".join(stripped.replace("_", " ").split())
+            variable = f"element {element}" + (f" ({qualifier})" if qualifier else "")
+            kind = "element"
         if not variable:
-            continue
+            formula = formula_of(header)
+            if formula:
+                variable = f"formula {formula}"
+                kind = "formula"
+        if not variable:
+            variable = " ".join(str(header).lower().replace("_", " ").split()) or f"column {index + 1}"
+            kind = "unclassified"
         values = tuple(row[index] for row in rows if index < len(row))
         parsed = [v for v in values if parse_measurement(v) is not None]
         if len(parsed) < 3:
+            # Not enough numbers to be a measurement column. It is still reported, flagged, so a
+            # caller can see that the table held something it did not understand.
+            if any(str(v).strip() for v in values):
+                out.append(VariableColumn(variable=variable, header=header, unit=unit_of(header),
+                                          values=values, rejected=0,
+                                          kind="label",
+                                          flag="not enough numeric values to be a measurement"))
             continue
         rejected = sum(1 for v in values if str(v).strip() and parse_measurement(v) is None)
         out.append(VariableColumn(variable=variable, header=header, unit=unit_of(header),
-                                  values=values, rejected=rejected))
+                                  values=values, rejected=rejected, kind=kind,
+                                  flag=None if kind in ("variable", "element", "formula")
+                                  else "unrecognised header, parsed as numbers"))
     return out
