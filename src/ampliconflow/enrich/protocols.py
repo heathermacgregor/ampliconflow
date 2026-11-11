@@ -62,7 +62,8 @@ SAMPLING: dict[str, str] = {
     "sieving": r"sieved\s*(?:to|through|at)?\s*(?:<\s*)?\d+(?:\.\d+)?\s*mm",
 }
 MEASUREMENTS: list[tuple[str, str]] = [
-    ("pH", r"\bpH\b"),
+    ("pH", r"\bsoil\s+pH\b|\bpH\b"),
+    ("electrical conductivity", r"\bEC\b|electrical\s+conductivity|electric\s+conductivity"),
     ("organic carbon", r"organic\s+carbon|organic\s+matter|\bSOC\b|\bTOC\b"),
     ("total nitrogen", r"total\s+nitrogen|\bTN\b|Kjeldahl"),
     ("CEC", r"cation\s+exchange\s+capacity|\bCEC\b"),
@@ -77,13 +78,16 @@ MEASUREMENTS: list[tuple[str, str]] = [
 # comparability argument applied to covariates rather than metals.
 MEASUREMENT_METHODS: dict[str,str] = {
     "pH": r"in\s+water|CaCl2|KCl|1:2\.5|1:5|soil[- ]to[- ]solution|pH\s*meter",
+    "electrical conductivity": r"1:2\.5|1:5|soil[- ]to[- ]water|dS\s*[·/]?\s*m|µS|EC\s*meter",
     "organic carbon": r"Walkley[- ]Black|dry\s+combustion|dichromate|elemental\s+analyser|CHNS|LOI|loss\s+on\s+ignition",
     "total nitrogen": r"Kjeldahl|dry\s+combustion|Dumas|elemental\s+analyser|CHNS",
     "CEC": r"ammonium\s+acetate|cobaltihexammine|BaCl2|sum\s+of\s+exchangeable",
     "texture": r"hydrometer|sedimentation|pipette\s+method|laser\s+diffraction|Bouyoucos",
     "water content": r"gravimetric|105\s*°?C|oven[- ]dr(?:y|ied)",
     "available phosphorus": r"Olsen|Bray|Mehlich|resin",
-    "metals": r"aqua\s+regia|HF|ICP[- ]MS|ICP[- ]OES|AAS|pseudo[- ]total|XRF",
+    # The reagent and the instrument are both part of how a metal value was obtained, so both are
+    # collected: "reverse aqua regia, ICP-OES" says far more than "pseudo-total".
+    "metals": r"reverse\s+aqua\s+regia|aqua\s+regia|HNO3|HF\b|ICP[- ]MS|ICP[- ]OES|AAS|XRF|pseudo[- ]total",
     "enzyme activity": r"TPF|p-?nitrophenol|PNP|colorimetric|substrate\s+induced",
 }
 READ_LENGTH: dict[str, str] = {
@@ -533,13 +537,26 @@ def measurement_details(text: str) -> list[dict]:
                 continue
             if variable == "organic carbon" and re.search(r"dissolved\s+organic", sentence, re.IGNORECASE):
                 continue  # DOC is a different pool from soil organic carbon
-            found = re.search(method_pattern, sentence, re.IGNORECASE) if method_pattern else None
+            if method_pattern:
+                found = re.findall(method_pattern, sentence, re.IGNORECASE)
+            else:
+                found = []
             if found:
-                chosen = (sentence, found.group(0))
+                seen: list[str] = []
+                for token in found:
+                    token = token.strip()
+                    if token and token.lower() not in {t.lower() for t in seen}:
+                        seen.append(token)
+                chosen = (sentence, ", ".join(seen))
                 break
             if fallback is None:
                 fallback = (sentence, None)
         if chosen or fallback:
             sentence, method = chosen or fallback
-            out.append({"variable": variable, "method": method, "sentence": sentence[:400]})
+            # A property read from soil is not the same quantity read from water, and "pH" alone
+            # hides which one it was. The medium is part of the name.
+            label = variable
+            if variable == "pH":
+                label = "soil pH" if re.search(r"soil\s+pH", sentence, re.IGNORECASE) else "pH"
+            out.append({"variable": label, "method": method, "sentence": sentence[:400]})
     return out

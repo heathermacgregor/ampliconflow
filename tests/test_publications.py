@@ -975,7 +975,7 @@ def test_sampling_design_and_measurements_are_captured():
     assert fields["sampling_depth"].value == "between 5 and 20 cm"
     assert "pooled" in str(fields["composite"].value)
     assert "air-dried" in str(fields["storage"].value)
-    assert "pH" in fields["measured_variables"].value
+    assert "soil pH" in fields["measured_variables"].value
 
 
 def test_a_measured_variable_carries_how_it_was_measured():
@@ -985,6 +985,16 @@ def test_a_measured_variable_carries_how_it_was_measured():
             "measured with the BaCl2-triethanolamine method. Dissolved organic carbon was measured in "
             "1:10 suspensions.")
     details = {d["variable"]: d for d in measurement_details(text)}
-    assert details["pH"]["method"].lower().startswith("in water")
+    assert details["soil pH"]["method"].lower().startswith("in water")
     assert details["CEC"]["method"] == "BaCl2"
     assert "organic carbon" not in details  # DOC is a different pool
+
+
+def test_soil_ph_and_electrical_conductivity_are_captured_with_their_medium():
+    from ampliconflow.enrich.protocols import measurement_details
+
+    text = ("Soil pH and electric conductivity (EC) were determined in a 1:5 soil to water "
+            "suspension (ISO 2021).")
+    details = {d["variable"]: d for d in measurement_details(text)}
+    assert "soil pH" in details and details["soil pH"]["method"] == "1:5"
+    assert "electrical conductivity" in details
