@@ -159,6 +159,7 @@ class Provenance:
     retrieved_at: str | None = None
     payload_hash: str | None = None
     source_url: str | None = None
+    snippet: str | None = None  # the sentence the value was read from
 
 
 @dataclass(frozen=True)

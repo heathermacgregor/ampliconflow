@@ -49,7 +49,7 @@ LATLON_SECONDS = re.compile(
     r"(?P<latd>\d{1,3})\s*[\u00b0\u00ba]\s*"
     r"(?:(?P<latm>\d{1,2})\s*['\u2032\u2019]\s*)?"
     r"(?:(?P<lats>\d{1,2}(?:\.\d+)?)\s*[\"\u2033\u201d]\s*)?"
-    r"(?P<lath>[NS])\s*[,;]?\s*"
+    r"(?P<lath>[NS])\s*(?:[,;]|[-\u2013\u2014]|and)?\s*"
     r"(?P<lond>\d{1,3})\s*[\u00b0\u00ba]\s*"
     r"(?:(?P<lonm>\d{1,2})\s*['\u2032\u2019]\s*)?"
     r"(?:(?P<lons>\d{1,2}(?:\.\d+)?)\s*[\"\u2033\u201d]\s*)?"
@@ -308,8 +308,13 @@ class _Match:
     snippet: str
 
 
+PRIMES = str.maketrans({"\u2032": "'", "\u2033": '"', "\u2019": "'", "\u201d": '"',
+                         "\u201c": '"', "\u00a0": " "})
+
+
 def _clean(text: str) -> str:
-    return re.sub(r"\s+", " ", text or "")
+    """Collapse whitespace and normalise typographic primes, which papers use for degrees."""
+    return re.sub(r"\s+", " ", (text or "").translate(PRIMES))
 
 
 def _find(pattern: str, text: str) -> _Match | None:
@@ -404,7 +409,7 @@ def extract_protocol(
         fields[name] = Field(
             name,
             match.value,
-            Provenance(PUBLICATION, retrieved_at, payload_hash, source_url),
+            Provenance(PUBLICATION, retrieved_at, payload_hash, source_url, match.snippet),
         )
     return fields
 
