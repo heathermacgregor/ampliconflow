@@ -72,6 +72,20 @@ MEASUREMENTS: list[tuple[str, str]] = [
     ("metals", r"\bAs\b|\bSb\b|\bCd\b|\bPb\b|\bCu\b|\bZn\b|\bNi\b|pseudo[- ]total|aqua\s+regia"),
     ("enzyme activity", r"enzyme\s+activit|dehydrogenase|\bGLU\b|\bURE\b|\bTPF\b|phosphatase"),
 ]
+# How a measured property was measured, found in the sentence that names it. A value without its
+# procedure is not comparable with the same variable measured another way, which is the whole
+# comparability argument applied to covariates rather than metals.
+MEASUREMENT_METHODS: dict[str,str] = {
+    "pH": r"in\s+water|CaCl2|KCl|1:2\.5|1:5|soil[- ]to[- ]solution|pH\s*meter",
+    "organic carbon": r"Walkley[- ]Black|dry\s+combustion|dichromate|elemental\s+analyser|CHNS|LOI|loss\s+on\s+ignition",
+    "total nitrogen": r"Kjeldahl|dry\s+combustion|Dumas|elemental\s+analyser|CHNS",
+    "CEC": r"ammonium\s+acetate|cobaltihexammine|BaCl2|sum\s+of\s+exchangeable",
+    "texture": r"hydrometer|sedimentation|pipette\s+method|laser\s+diffraction|Bouyoucos",
+    "water content": r"gravimetric|105\s*°?C|oven[- ]dr(?:y|ied)",
+    "available phosphorus": r"Olsen|Bray|Mehlich|resin",
+    "metals": r"aqua\s+regia|HF|ICP[- ]MS|ICP[- ]OES|AAS|pseudo[- ]total|XRF",
+    "enzyme activity": r"TPF|p-?nitrophenol|PNP|colorimetric|substrate\s+induced",
+}
 READ_LENGTH: dict[str, str] = {
     "read_length": r"2\s*[×x]\s*\d{2,3}\s*bp|\d{2,3}\s*bp\s+paired",
 }
@@ -443,7 +457,10 @@ def extract_protocol(
         "primers": _primers(cleaned),
     }
 
-    measured = [name for name, pattern in MEASUREMENTS if re.search(pattern, cleaned, re.IGNORECASE)]
+    # The list of measured variables comes from the same sentence scan that finds their methods, so a
+    # variable is only listed when a sentence actually reports measuring it. Scanning patterns alone
+    # listed "organic carbon" for a paper that measured dissolved organic carbon.
+    measured = [item["variable"] for item in measurement_details(cleaned)]
     if measured:
         matches["measured_variables"] = _Match(measured, ", ".join(measured))
     cycles = CYCLES.search(cleaned)
@@ -496,3 +513,33 @@ def extract_coordinates(text: str) -> list[Coordinate]:
     for match in LATLON_DECIMAL.finditer(cleaned):
         add(float(match.group(1)), float(match.group(2)), match.group(0))
     return found
+
+
+def measurement_details(text: str) -> list[dict]:
+    """Each measured property with the sentence that names it and, if stated, how it was measured.
+
+    The sentence is the unit because a paper writes "Soil pH was measured in water (1:2.5)" as prose,
+    not in a table: taking the whole sentence keeps the method attached to the variable.
+    """
+    cleaned = _clean(text)
+    sentences = re.split(r"(?<=[.!?])\s+", cleaned)
+    out: list[dict] = []
+    for variable, pattern in MEASUREMENTS:
+        method_pattern = MEASUREMENT_METHODS.get(variable)
+        chosen = None
+        fallback = None
+        for sentence in sentences:
+            if not re.search(pattern, sentence, re.IGNORECASE):
+                continue
+            if variable == "organic carbon" and re.search(r"dissolved\s+organic", sentence, re.IGNORECASE):
+                continue  # DOC is a different pool from soil organic carbon
+            found = re.search(method_pattern, sentence, re.IGNORECASE) if method_pattern else None
+            if found:
+                chosen = (sentence, found.group(0))
+                break
+            if fallback is None:
+                fallback = (sentence, None)
+        if chosen or fallback:
+            sentence, method = chosen or fallback
+            out.append({"variable": variable, "method": method, "sentence": sentence[:400]})
+    return out

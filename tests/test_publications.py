@@ -976,3 +976,15 @@ def test_sampling_design_and_measurements_are_captured():
     assert "pooled" in str(fields["composite"].value)
     assert "air-dried" in str(fields["storage"].value)
     assert "pH" in fields["measured_variables"].value
+
+
+def test_a_measured_variable_carries_how_it_was_measured():
+    from ampliconflow.enrich.protocols import measurement_details
+
+    text = ("Soil pH was determined in water at a 1:2.5 ratio. Potential cation exchange capacity was "
+            "measured with the BaCl2-triethanolamine method. Dissolved organic carbon was measured in "
+            "1:10 suspensions.")
+    details = {d["variable"]: d for d in measurement_details(text)}
+    assert details["pH"]["method"].lower().startswith("in water")
+    assert details["CEC"]["method"] == "BaCl2"
+    assert "organic carbon" not in details  # DOC is a different pool
