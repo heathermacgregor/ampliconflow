@@ -34,6 +34,10 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
     "calcium": ("ca", "calcium", "ca2+", "exchangeable ca"),
 }
 UNIT = re.compile(r"\(([^)]{1,24})\)")
+# A strict number: optional sign, digits, optional decimal part, optional exponent. Units and percent
+# are stripped only when they trail the number, because "22 %" is unambiguous and "59," is not.
+STRICT = re.compile(r"^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$")
+TRAILING = re.compile(r"^([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*(%|percent)?$")
 
 
 def canon(name: str) -> str | None:
@@ -54,12 +58,42 @@ def unit_of(name: str) -> str | None:
     return match.group(1).strip() if match else None
 
 
+def parse_number(cell: str) -> float | None:
+    """A float when the cell is a clean number, None when OCR or the table made it ambiguous.
+
+    No repair is attempted. "59," beside a pH column could be 5.9, 59, or a stray comma, and a guess
+    that enters a chemistry table is worse than a blank.
+    """
+    text = str(cell).strip().replace("\u2212", "-").replace("\u2013", "-")
+    match = TRAILING.match(text)
+    if not match:
+        return None
+    number = match.group(1)
+    if not STRICT.match(number):
+        return None
+    try:
+        return float(number)
+    except ValueError:
+        return None
+
+
 @dataclass(frozen=True)
 class VariableColumn:
     variable: str
     header: str
     unit: str | None
     values: tuple[str, ...]
+    rejected: int = 0
+
+    @property
+    def numeric(self) -> list[float]:
+        """Only the values that parse cleanly; the rest are counted in `rejected`."""
+        out: list[float] = []
+        for value in self.values:
+            parsed = parse_number(value)
+            if parsed is not None:
+                out.append(parsed)
+        return out
 
 
 def variable_columns(columns: list[str], rows: list[list[str]]) -> list[VariableColumn]:
@@ -70,9 +104,10 @@ def variable_columns(columns: list[str], rows: list[list[str]]) -> list[Variable
         if not variable:
             continue
         values = tuple(row[index] for row in rows if index < len(row))
-        numeric = [v for v in values if re.fullmatch(r"-?\d+(\.\d+)?", str(v).strip())]
-        if len(numeric) < 3:
+        parsed = [v for v in values if parse_number(v) is not None]
+        if len(parsed) < 3:
             continue
+        rejected = sum(1 for v in values if str(v).strip() and parse_number(v) is None)
         out.append(VariableColumn(variable=variable, header=header, unit=unit_of(header),
-                                  values=values))
+                                  values=values, rejected=rejected))
     return out

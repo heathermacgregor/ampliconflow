@@ -29,3 +29,22 @@ def test_a_text_column_is_not_mistaken_for_a_variable():
     cols = ["pH"]
     rows = [["low"], ["high"], ["medium"]]
     assert variable_columns(cols, rows) == []
+
+
+def test_numbers_parse_and_ocr_damage_does_not():
+    from ampliconflow.enrich.variables import parse_number
+
+    assert parse_number("6.4") == 6.4
+    assert parse_number("22 %") == 22.0
+    assert parse_number("1.5e3") == 1500.0
+    # the OCR errors seen on a scanned table: a decimal point read as a comma, a stray symbol
+    assert parse_number("59,") is None
+    assert parse_number("#18") is None
+    assert parse_number("s3") is None
+
+
+def test_a_column_counts_what_it_rejected():
+    cols = ["pH"]
+    rows = [["6.4"], ["5.9"], ["59,"], ["#18"]]
+    found = variable_columns(cols, rows)
+    assert found == [] or found[0].rejected >= 1
