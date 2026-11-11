@@ -8,7 +8,9 @@ synonym list and a unit test, no schema registry.
 
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from dataclasses import dataclass
 
 SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -58,10 +60,68 @@ ELEMENTS = {
 }
 # Greedy to the last closing paren, so a nested unit like "cmol( +) kg-1" survives.
 UNIT = re.compile(r"\((.*)\)\s*$")
+
+# Operational methods named in a header. A column called "DTPA Cu" carries both the analyte and how
+# it was recovered, and the recovery is half the meaning of the number.
+METHODS = {
+    "aqua regia": ("aqua regia", "pseudo-total"),
+    "epa 3051": ("EPA 3051", "pseudo-total"),
+    "hf": ("HF total", "total"),
+    "xrf": ("XRF", "total"),
+    "edta": ("EDTA", "extractable"),
+    "dtpa": ("DTPA", "extractable"),
+    "mehlich-3": ("Mehlich-3", "extractable"),
+    "mehlich 3": ("Mehlich-3", "extractable"),
+    "cacl2": ("CaCl2", "extractable"),
+    "bcr": ("BCR", "extractable"),
+    "olsen": ("Olsen", "extractable"),
+    "dgt": ("DGT", "labile"),
+    "icp-ms": ("ICP-MS", "instrument"),
+    "icp-oes": ("ICP-OES", "instrument"),
+    "aas": ("AAS", "instrument"),
+}
+
+
+def method_of(name: str) -> tuple[str, str] | None:
+    """(method, class) when the header names how the value was obtained, else None."""
+    text = str(name).lower()
+    for token, pair in METHODS.items():
+        if token in text:
+            return pair
+    return None
+
+
+CHEMISTRY: dict[str, dict] = {}
+
+
+def _load_vocabulary() -> None:
+    """Load the ChEBI-backed vocabulary once, if the file shipped with the package is present."""
+    global CHEMISTRY
+    if CHEMISTRY:
+        return
+    path = Path(__file__).resolve().parents[1] / "data" / "chemistry_vocabulary.json"
+    try:
+        CHEMISTRY = json.loads(path.read_text(encoding="utf-8")).get("terms", {})
+    except Exception:  # noqa: BLE001 - the built-in map still works without it
+        CHEMISTRY = {}
 # A strict number: optional sign, digits, optional decimal part, optional exponent. Units and percent
 # are stripped only when they trail the number, because "22 %" is unambiguous and "59," is not.
 STRICT = re.compile(r"^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$")
 TRAILING = re.compile(r"^([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*(%|percent)?$")
+
+
+def chem(name: str) -> dict | None:
+    """The ChEBI record for a header that names a chemical species, else None."""
+    _load_vocabulary()
+    cleaned = " ".join(str(name).lower().replace("_", " ").split())
+    cleaned = UNIT.sub("", cleaned).strip(" .:")
+    for token in (cleaned, cleaned.replace("-n", "").replace("-p", "").replace("-s", "")):
+        if token in CHEMISTRY:
+            return CHEMISTRY[token]
+    for term, record in CHEMISTRY.items():
+        if term in cleaned or (record.get("formula") and record["formula"].lower() in cleaned):
+            return record
+    return None
 
 
 def canon(name: str) -> str | None:
@@ -213,6 +273,9 @@ class VariableColumn:
     rejected: int = 0
     kind: str = "variable"
     flag: str | None = None
+    method: str | None = None
+    method_class: str | None = None
+    chebi_id: str | None = None
 
     @property
     def known(self) -> bool:
@@ -248,11 +311,20 @@ def variable_columns(columns: list[str], rows: list[list[str]]) -> list[Variable
     """
     out: list[VariableColumn] = []
     for index, header in enumerate(columns):
-        variable = canon(header)
+        method = method_of(header)
+        # A header can name a method and an analyte together ("DTPA Cu", "Mehlich-3 K"), so the
+        # analyte is resolved from the header with the method token removed.
+        name_only = str(header)
+        if method:
+            for token in METHODS:
+                if token in str(header).lower():
+                    name_only = re.sub(re.escape(token), "", name_only, flags=re.IGNORECASE)
+                    break
+        variable = canon(name_only) or canon(header)
         kind = "variable" if variable else None
-        element = element_of(header) if not variable else None
+        element = element_of(name_only) if not variable else None
         if element:
-            stripped = UNIT.sub("", str(header)).lower().replace(element.lower(), "", 1)
+            stripped = UNIT.sub("", str(name_only)).lower().replace(element.lower(), "", 1)
             qualifier = " ".join(stripped.replace("_", " ").split())
             variable = f"element {element}" + (f" ({qualifier})" if qualifier else "")
             kind = "element"
@@ -276,8 +348,12 @@ def variable_columns(columns: list[str], rows: list[list[str]]) -> list[Variable
                                           flag="not enough numeric values to be a measurement"))
             continue
         rejected = sum(1 for v in values if str(v).strip() and parse_measurement(v) is None)
+        species = chem(header)
         out.append(VariableColumn(variable=variable, header=header, unit=unit_of(header),
+                                  chebi_id=(species or {}).get("chebi_id"),
                                   values=values, rejected=rejected, kind=kind,
+                                  method=method[0] if method else None,
+                                  method_class=method[1] if method else None,
                                   flag=None if kind in ("variable", "element", "formula")
                                   else "unrecognised header, parsed as numbers"))
     return out

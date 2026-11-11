@@ -1,0 +1,392 @@
+{
+  "source": "ChEBI (EMBL-EBI), es_search",
+  "terms": {
+    "nitrate": {
+      "term": "nitrate",
+      "chebi_id": "CHEBI:17632",
+      "name": "nitrate",
+      "formula": "NO3",
+      "charge": -1,
+      "definition": "A nitrogen oxoanion formed by loss of a proton from nitric acid. Principal species present at pH 7.3.",
+      "mass": 62.004
+    },
+    "nitrite": {
+      "term": "nitrite",
+      "chebi_id": "CHEBI:16301",
+      "name": "nitrite",
+      "formula": "NO2",
+      "charge": -1,
+      "definition": "The nitrogen oxoanion formed by loss of a proton from nitrous acid.",
+      "mass": 46.005
+    },
+    "ammonium": {
+      "term": "ammonium",
+      "chebi_id": "CHEBI:28938",
+      "name": "ammonium",
+      "formula": "H4N",
+      "charge": 1,
+      "definition": "An onium cation obtained by protonation of ammonia.",
+      "mass": 18.039
+    },
+    "ammonia": {
+      "term": "ammonia",
+      "chebi_id": "CHEBI:16134",
+      "name": "ammonia",
+      "formula": "H3N",
+      "charge": 0,
+      "definition": "An azane that consists of a single nitrogen atom covelently bonded to three hydrogen atoms.",
+      "mass": 17.031
+    },
+    "sulfate": {
+      "term": "sulfate",
+      "chebi_id": "CHEBI:16189",
+      "name": "sulfate",
+      "formula": "O4S",
+      "charge": -2,
+      "definition": "A sulfur oxoanion obtained by deprotonation of both OH groups of sulfuric acid.",
+      "mass": 96.063
+    },
+    "sulfite": {
+      "term": "sulfite",
+      "chebi_id": "CHEBI:17359",
+      "name": "sulfite",
+      "formula": "O3S",
+      "charge": -2,
+      "definition": "A sulfur oxoanion that is the conjugate base of hydrogen sulfite (H<small><sub>2</sub></small>SO<small><sub>3</sub></small>).",
+      "mass": 80.064
+    },
+    "phosphate": {
+      "term": "phosphate",
+      "chebi_id": "CHEBI:35780",
+      "name": "phosphate ion",
+      "formula": null,
+      "charge": null,
+      "definition": "A phosphorus oxoanion that is the conjugate base of phosphoric acid.",
+      "mass": null
+    },
+    "hydrogen phosphate": {
+      "term": "hydrogen phosphate",
+      "chebi_id": "CHEBI:131527",
+      "name": "dipotassium hydrogen phosphate",
+      "formula": "HO4P.2K",
+      "charge": 0,
+      "definition": "A potassium salt that is the dipotassium salt of phosphoric acid.",
+      "mass": 174.174
+    },
+    "chloride": {
+      "term": "chloride",
+      "chebi_id": "CHEBI:17996",
+      "name": "chloride",
+      "formula": "Cl",
+      "charge": -1,
+      "definition": "A halide anion formed when chlorine picks up an electron to form an an anion.",
+      "mass": 35.453
+    },
+    "fluoride": {
+      "term": "fluoride",
+      "chebi_id": "CHEBI:17051",
+      "name": "fluoride",
+      "formula": "F",
+      "charge": -1,
+      "definition": null,
+      "mass": 18.998
+    },
+    "bromide": {
+      "term": "bromide",
+      "chebi_id": "CHEBI:15858",
+      "name": "bromide",
+      "formula": "Br",
+      "charge": -1,
+      "definition": null,
+      "mass": 79.904
+    },
+    "bicarbonate": {
+      "term": "bicarbonate",
+      "chebi_id": "CHEBI:184335",
+      "name": "Ammonium bicarbonate",
+      "formula": "CHO3.H4N",
+      "charge": 0,
+      "definition": null,
+      "mass": 79.055
+    },
+    "carbonate": {
+      "term": "carbonate",
+      "chebi_id": "CHEBI:41609",
+      "name": "carbonate",
+      "formula": "CO3",
+      "charge": -2,
+      "definition": null,
+      "mass": 60.008
+    },
+    "silicate": {
+      "term": "silicate",
+      "chebi_id": "CHEBI:29241",
+      "name": "silicate(4−)",
+      "formula": "O4Si",
+      "charge": -4,
+      "definition": null,
+      "mass": 92.082
+    },
+    "silica": {
+      "term": "silica",
+      "chebi_id": "CHEBI:46729",
+      "name": "vitreous silica",
+      "formula": "O2Si",
+      "charge": 0,
+      "definition": null,
+      "mass": 60.084
+    },
+    "iron(2+)": {
+      "term": "iron(2+)",
+      "chebi_id": "CHEBI:29033",
+      "name": "iron(2+)",
+      "formula": "Fe",
+      "charge": 2,
+      "definition": null,
+      "mass": 55.845
+    },
+    "iron(3+)": {
+      "term": "iron(3+)",
+      "chebi_id": "CHEBI:29034",
+      "name": "iron(3+)",
+      "formula": "Fe",
+      "charge": 3,
+      "definition": null,
+      "mass": 55.845
+    },
+    "manganese(2+)": {
+      "term": "manganese(2+)",
+      "chebi_id": "CHEBI:29035",
+      "name": "manganese(2+)",
+      "formula": "Mn",
+      "charge": 2,
+      "definition": "A divalent metal cation in which the metal is manganese.",
+      "mass": 54.938
+    },
+    "zinc(2+)": {
+      "term": "zinc(2+)",
+      "chebi_id": "CHEBI:29105",
+      "name": "zinc(2+)",
+      "formula": "Zn",
+      "charge": 2,
+      "definition": null,
+      "mass": 65.39
+    },
+    "copper(2+)": {
+      "term": "copper(2+)",
+      "chebi_id": "CHEBI:29036",
+      "name": "copper(2+)",
+      "formula": "Cu",
+      "charge": 2,
+      "definition": "An ion of copper carrying a double positive charge.",
+      "mass": 63.546
+    },
+    "cadmium(2+)": {
+      "term": "cadmium(2+)",
+      "chebi_id": "CHEBI:48775",
+      "name": "cadmium(2+)",
+      "formula": "Cd",
+      "charge": 2,
+      "definition": null,
+      "mass": 112.412
+    },
+    "lead(2+)": {
+      "term": "lead(2+)",
+      "chebi_id": "CHEBI:49807",
+      "name": "lead(2+)",
+      "formula": "Pb",
+      "charge": 2,
+      "definition": null,
+      "mass": 207.2
+    },
+    "nickel(2+)": {
+      "term": "nickel(2+)",
+      "chebi_id": "CHEBI:49786",
+      "name": "nickel(2+)",
+      "formula": "Ni",
+      "charge": 2,
+      "definition": "A nickel cation in which the nickel carries a double positive charge.",
+      "mass": 58.693
+    },
+    "cobalt(2+)": {
+      "term": "cobalt(2+)",
+      "chebi_id": "CHEBI:48828",
+      "name": "cobalt(2+)",
+      "formula": "Co",
+      "charge": 2,
+      "definition": null,
+      "mass": 58.933
+    },
+    "chromium(3+)": {
+      "term": "chromium(3+)",
+      "chebi_id": "CHEBI:49544",
+      "name": "chromium(3+)",
+      "formula": "Cr",
+      "charge": 3,
+      "definition": null,
+      "mass": 51.996
+    },
+    "chromate": {
+      "term": "chromate",
+      "chebi_id": "CHEBI:35404",
+      "name": "chromate(2−)",
+      "formula": "CrO4",
+      "charge": -2,
+      "definition": "A chromium oxoanion resulting from the removal of two protons from chromic acid.",
+      "mass": 115.992
+    },
+    "arsenate": {
+      "term": "arsenate",
+      "chebi_id": "CHEBI:29125",
+      "name": "arsenate(3−)",
+      "formula": "AsO4",
+      "charge": -3,
+      "definition": "An arsenate ion resulting from the removal of three protons from arsenic acid.",
+      "mass": 138.918
+    },
+    "arsenite": {
+      "term": "arsenite",
+      "chebi_id": "CHEBI:29866",
+      "name": "arsenite(3−)",
+      "formula": "AsO3",
+      "charge": -3,
+      "definition": "An arsenite ion resulting from the removal of all three protons from the hydroxy groups of arsenous acid.",
+      "mass": 122.919
+    },
+    "mercury(2+)": {
+      "term": "mercury(2+)",
+      "chebi_id": "CHEBI:16793",
+      "name": "mercury(2+)",
+      "formula": "Hg",
+      "charge": 2,
+      "definition": null,
+      "mass": 200.59
+    },
+    "molybdate": {
+      "term": "molybdate",
+      "chebi_id": "CHEBI:36264",
+      "name": "molybdate",
+      "formula": "MoO4",
+      "charge": -2,
+      "definition": "A divalent inorganic anion obtained by removal of both protons from molybdic acid",
+      "mass": 159.936
+    },
+    "borate": {
+      "term": "borate",
+      "chebi_id": "CHEBI:22908",
+      "name": "borate",
+      "formula": "BO3",
+      "charge": -3,
+      "definition": null,
+      "mass": 58.809
+    },
+    "selenate": {
+      "term": "selenate",
+      "chebi_id": "CHEBI:15075",
+      "name": "selenate",
+      "formula": "O4Se",
+      "charge": -2,
+      "definition": "A divalent inorganic anion obtained by removal of both protons from selenic acid.",
+      "mass": 142.956
+    },
+    "selenite": {
+      "term": "selenite",
+      "chebi_id": "CHEBI:48840",
+      "name": "selenite salt",
+      "formula": null,
+      "charge": null,
+      "definition": "Salts of selenous acid.",
+      "mass": null
+    },
+    "uranyl": {
+      "term": "uranyl",
+      "chebi_id": "CHEBI:24640",
+      "name": "uranyl hydrogenphosphate",
+      "formula": "HO6PU",
+      "charge": 0,
+      "definition": null,
+      "mass": 366.005
+    },
+    "aluminium(3+)": {
+      "term": "aluminium(3+)",
+      "chebi_id": "CHEBI:49470",
+      "name": "aluminium(3+)",
+      "formula": "Al",
+      "charge": 3,
+      "definition": "An aluminium cation that has a charge of +3.",
+      "mass": 26.982
+    },
+    "calcium(2+)": {
+      "term": "calcium(2+)",
+      "chebi_id": "CHEBI:29108",
+      "name": "calcium(2+)",
+      "formula": "Ca",
+      "charge": 2,
+      "definition": null,
+      "mass": 40.078
+    },
+    "magnesium(2+)": {
+      "term": "magnesium(2+)",
+      "chebi_id": "CHEBI:18420",
+      "name": "magnesium(2+)",
+      "formula": "Mg",
+      "charge": 2,
+      "definition": null,
+      "mass": 24.305
+    },
+    "potassium(1+)": {
+      "term": "potassium(1+)",
+      "chebi_id": "CHEBI:29103",
+      "name": "potassium(1+)",
+      "formula": "K",
+      "charge": 1,
+      "definition": "A monoatomic monocation obtained from potassium.",
+      "mass": 39.098
+    },
+    "sodium(1+)": {
+      "term": "sodium(1+)",
+      "chebi_id": "CHEBI:29101",
+      "name": "sodium(1+)",
+      "formula": "Na",
+      "charge": 1,
+      "definition": "A monoatomic monocation obtained from sodium.",
+      "mass": 22.99
+    },
+    "fulvic acid": {
+      "term": "fulvic acid",
+      "chebi_id": "CHEBI:221321",
+      "name": "Fulvic acid",
+      "formula": "C14H12O8",
+      "charge": 0,
+      "definition": null,
+      "mass": 308.242
+    },
+    "citrate": {
+      "term": "citrate",
+      "chebi_id": "CHEBI:133748",
+      "name": "citrate anion",
+      "formula": null,
+      "charge": null,
+      "definition": "A tricarboxylic acid anion obtained by deprotonation of at least one of the carboxy groups of citric acid.",
+      "mass": null
+    },
+    "oxalate": {
+      "term": "oxalate",
+      "chebi_id": "CHEBI:30623",
+      "name": "oxalate(2−)",
+      "formula": "C2O4",
+      "charge": -2,
+      "definition": "A dicarboxylic acid dianion obtained by deprotonation of both carboxy groups of oxalic acid.",
+      "mass": 88.018
+    },
+    "acetate": {
+      "term": "acetate",
+      "chebi_id": "CHEBI:30089",
+      "name": "acetate",
+      "formula": "C2H3O2",
+      "charge": -1,
+      "definition": "A monocarboxylic acid anion resulting from the removal of a proton from the carboxy group of acetic acid.",
+      "mass": 59.044
+    }
+  }
+}

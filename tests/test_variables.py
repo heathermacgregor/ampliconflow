@@ -106,3 +106,20 @@ def test_every_numeric_column_parses_even_when_unfamiliar():
     assert found["element Sb (tot)"].measurements[0].value == 21552.0
     soil = [v for v in variable_columns(columns, rows) if v.variable == "soil"]
     assert soil and soil[0].kind == "label"
+
+
+def test_chemical_names_come_from_the_ontology():
+    from ampliconflow.enrich.variables import chem
+
+    nitrate = chem("NO3-N (mg kg−1)")
+    assert nitrate and nitrate["chebi_id"] == "CHEBI:17632"
+    assert nitrate["formula"] == "NO3"
+
+
+def test_a_method_in_the_header_is_kept_and_the_analyte_resolved():
+    from ampliconflow.enrich.variables import variable_columns
+
+    rows = [["1.2"], ["2.4"], ["3.1"]]
+    found = variable_columns(["DTPA Cu (mg kg−1)"], rows)[0]
+    assert found.variable == "element Cu"
+    assert found.method == "DTPA" and found.method_class == "extractable"
