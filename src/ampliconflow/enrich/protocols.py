@@ -64,13 +64,14 @@ SAMPLING: dict[str, str] = {
 MEASUREMENTS: list[tuple[str, str]] = [
     ("pH", r"\bsoil\s+pH\b|\bpH\b"),
     ("electrical conductivity", r"\bEC\b|electrical\s+conductivity|electric\s+conductivity"),
-    ("organic carbon", r"organic\s+carbon|organic\s+matter|\bSOC\b|\bTOC\b"),
-    ("total nitrogen", r"total\s+nitrogen|\bTN\b|Kjeldahl"),
+    ("organic carbon", r"organic\s+carbon|organic\s+c\b|org\.?\s*c\b|organic\s+matter|\bSOC\b|\bTOC\b"),
+    ("total nitrogen", r"total\s+nitrogen|total\s+n\b|\bTN\b|Kjeldahl"),
     ("CEC", r"cation\s+exchange\s+capacity|\bCEC\b"),
     ("texture", r"\bclay\b|\bsilt\b|\bsand\b|texture"),
     ("water content", r"water\s+content|moisture|gravimetric"),
     ("available phosphorus", r"available\s+phosphorus|Olsen\s+P|\bP2O5\b"),
     ("metals", r"\bAs\b|\bSb\b|\bCd\b|\bPb\b|\bCu\b|\bZn\b|\bNi\b|pseudo[- ]total|aqua\s+regia"),
+    ("labile metals", r"labile\s+\(|water-soluble\s+and\s+readily\s+exchangeable|\(NH4\)2SO4|NH4OAc|CaCl2\s+extract"),
     ("enzyme activity", r"enzyme\s+activit|dehydrogenase|\bGLU\b|\bURE\b|\bTPF\b|phosphatase"),
 ]
 # How a measured property was measured, found in the sentence that names it. A value without its
@@ -79,16 +80,32 @@ MEASUREMENTS: list[tuple[str, str]] = [
 MEASUREMENT_METHODS: dict[str,str] = {
     "pH": r"in\s+water|CaCl2|KCl|1:2\.5|1:5|soil[- ]to[- ]solution|pH\s*meter",
     "electrical conductivity": r"1:2\.5|1:5|soil[- ]to[- ]water|dS\s*[·/]?\s*m|µS|EC\s*meter",
-    "organic carbon": r"Walkley[- ]Black|dry\s+combustion|dichromate|elemental\s+analyser|CHNS|LOI|loss\s+on\s+ignition",
-    "total nitrogen": r"Kjeldahl|dry\s+combustion|Dumas|elemental\s+analyser|CHNS",
+    "organic carbon": r"Walkley[- ]Black|dry\s+combustion|dichromate|elemental\s+analyser|CHNS?|LOI|loss\s+on\s+ignition",
+    "total nitrogen": r"Kjeldahl|dry\s+combustion|Dumas|elemental\s+analyser|CHNS?",
     "CEC": r"ammonium\s+acetate|cobaltihexammine|BaCl2|sum\s+of\s+exchangeable",
     "texture": r"hydrometer|sedimentation|pipette\s+method|laser\s+diffraction|Bouyoucos",
     "water content": r"gravimetric|105\s*°?C|oven[- ]dr(?:y|ied)",
     "available phosphorus": r"Olsen|Bray|Mehlich|resin",
     # The reagent and the instrument are both part of how a metal value was obtained, so both are
     # collected: "reverse aqua regia, ICP-OES" says far more than "pseudo-total".
+    "labile metals": r"\(NH4\)2SO4|NH4OAc|CaCl2|Wenzel",
     "metals": r"reverse\s+aqua\s+regia|aqua\s+regia|HNO3|HF\b|ICP[- ]MS|ICP[- ]OES|AAS|XRF|pseudo[- ]total",
     "enzyme activity": r"TPF|p-?nitrophenol|PNP|colorimetric|substrate\s+induced",
+}
+# The experiment itself: without it a reader cannot tell whether the release is a field survey or a
+# six-month mesocosm, which changes what the amplicon data can mean.
+EXPERIMENT: dict[str, str] = {
+    "mesocosm_count": r"\b\d{1,3}\s+(?:mesocosms?|microcosms?|plots?)\b",
+    "replicates": r"(?:two|three|four|five|six|\d)\s+replicates?",
+    "incubation_duration": r"incubated\s+for\s+(?:a\s+total\s+)?(?:\d+|one|two|three|four|five|six)\s+months?"
+                           r"|\b\d{1,2}\s+months?\s+of\s+incubation",
+    "incubation_temperature": r"(?:room\s+temperature|kept\s+at|maintained\s+at)\s*\(?(\d{1,2})\s*°?C",
+    "humidity": r"humidity\s*\(?(\d{1,3})\s*%|(\d{1,3})\s*%\s+(?:of\s+)?(?:WHC|water\s+holding)",
+    "sampling_timepoints": r"after\s+\d+(?:\s*,\s*\d+)*(?:\s*,?\s*and\s+\d+)?\s*months?",
+}
+CLIMATE: dict[str, str] = {
+    "mean_annual_temperature": r"average\s+annual\s+temperature\s+of\s+(?:around\s+)?\d{1,2}(?:\.\d+)?\s*°?C",
+    "annual_precipitation": r"\d{1,4}\s*mm\s+(?:annual\s+)?precipitation|annual\s+precipitation\s+of\s+\d{1,4}\s*mm",
 }
 READ_LENGTH: dict[str, str] = {
     "read_length": r"2\s*[×x]\s*\d{2,3}\s*bp|\d{2,3}\s*bp\s+paired",
@@ -457,6 +474,8 @@ def extract_protocol(
         **{name: _find(pattern, cleaned) for name, pattern in DENOISER.items()},
         **{name: _find(pattern, cleaned) for name, pattern in READ_LENGTH.items()},
         **{name: _find(pattern, cleaned) for name, pattern in SAMPLING.items()},
+        **{name: _find(pattern, cleaned) for name, pattern in EXPERIMENT.items()},
+        **{name: _find(pattern, cleaned) for name, pattern in CLIMATE.items()},
         "subfragment": _region(cleaned),
         "primers": _primers(cleaned),
     }
@@ -467,6 +486,15 @@ def extract_protocol(
     measured = [item["variable"] for item in measurement_details(cleaned)]
     if measured:
         matches["measured_variables"] = _Match(measured, ", ".join(measured))
+
+    # Two values read better as the number they are about than as the fragment around it.
+    for name in ("humidity", "incubation_temperature"):
+        match = matches.get(name)
+        if match is not None:
+            digits = re.search(r"\d{1,3}", str(match.value))
+            if digits:
+                unit = "%" if name == "humidity" else " °C"
+                matches[name] = _Match(f"{digits.group(0)}{unit}", match.snippet)
     cycles = CYCLES.search(cleaned)
     if cycles is not None:
         matches["pcr_cycles"] = _Match(int(cycles.group(1)), cycles.group(0))
