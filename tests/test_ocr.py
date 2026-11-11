@@ -29,3 +29,25 @@ def test_no_text_layer_is_none_not_empty_string(tmp_path):
     Image.new("RGB", (200, 200), "white").save(path, "PDF")
     result = ocr_text(path.read_bytes())
     assert result is None or isinstance(result, str)
+
+
+def test_a_scanned_table_is_rebuilt_from_word_positions(tmp_path):
+    from PIL import Image, ImageDraw, ImageFont
+
+    from ampliconflow.enrich.pdf import ocr_table
+
+    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 26)
+    image = Image.new("RGB", (1200, 300), "white")
+    draw = ImageDraw.Draw(image)
+    rows = [("Sample", "pH", "Clay", "SOC"), ("S1", "6.4", "22", "18.5"),
+            ("S2", "5.9", "31", "24.1"), ("S3", "7.1", "18", "12.8")]
+    for index, row in enumerate(rows):
+        draw.text((40, 30 + index * 60), f"{row[0]:<8}{row[1]:<8}{row[2]:<8}{row[3]}",
+                  fill="black", font=font)
+    path = tmp_path / "table.pdf"
+    image.save(path, "PDF", resolution=300)
+
+    pages = ocr_table(path.read_bytes())
+    assert pages, "a clean scan must yield a grid"
+    assert pages[0][0][:4] == ["Sample", "pH", "Clay", "SOC"]
+    assert pages[0][1][:4] == ["S1", "6.4", "22", "18.5"]
