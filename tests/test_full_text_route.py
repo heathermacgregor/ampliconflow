@@ -14,6 +14,8 @@ class _Finder(PublicationFinder):
         self._xml = xml
         self._payload = payload
         self.pdf_url = "https://example.org/paper.pdf"
+        self.email = None
+        self.failures: list[str] = []
 
     def europepmc_full_text(self, pmcid, *, accession):  # noqa: D102 - test stub
         return self._xml
@@ -24,7 +26,7 @@ class _Finder(PublicationFinder):
     def _get_bytes(self, url, *, accession, level):  # noqa: D102 - test stub
         return self._payload
 
-    def read_article_supplements(self, facts, publication, *, accession):  # noqa: D102
+    def read_article_supplements(self, facts, publication, *, accession, base=None):  # noqa: D102
         return None
 
 

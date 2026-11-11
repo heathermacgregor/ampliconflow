@@ -30,7 +30,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin
 
 import httpx
 from pydantic import BaseModel, Field
@@ -40,10 +40,19 @@ from ..cache import MetadataCache, cache_key
 from ..errors import SourceError
 from ..sources.raw import RawStore
 from . import fulltext
-from .pdf import extract_text
+from .pdf import extract_text, reader_available
 from .protocols import ArticleFacts, article_facts, methods_from_text
 from .review import Review, identifier_query
 from .supplements import SupplementFacts, read_single_file, read_supplement
+
+# Timeouts live on the request, not on the client. A client default of 30 s lets one study make a
+# dozen slow calls, and a per-study alarm cannot interrupt a blocked socket: measured 2026-11-10, a
+# study bounded at 45 s ran for 185 s. Each call now carries its own budget.
+METADATA_TIMEOUT = 10.0
+PDF_TIMEOUT = 30.0
+MAX_JATS_CANDIDATES = 1
+MAX_PDF_CANDIDATES = 2
+PAPER_BUDGET = 120.0
 
 EUROPE_PMC = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 EUROPE_PMC_FULL_TEXT = "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML"
@@ -265,12 +274,32 @@ class PublicationFinder:
         user_agent: str = USER_AGENT,
         timeout: float = 30.0,
         pace: float = DEFAULT_PACE,
+        email: str | None = None,
+        text_root: str | None = None,
+        parse_inline: bool = True,
     ):
         self.client = client or httpx.Client(
             headers={"User-Agent": user_agent}, timeout=timeout, follow_redirects=True
         )
+        if cache is None:
+            # Without a cache every query is a live call, and the same Europe PMC search is
+            # repeated across studies. Measured 2026-11-10: seven Europe PMC calls at 3-10 s each
+            # inside a single search. A default on-disk cache makes a rerun offline and collapses
+            # duplicates within a run.
+            from pathlib import Path
+
+            cache = MetadataCache(Path.home() / ".cache" / "ampliconflow" / "metadata")
         self.cache = cache
+        self._memo: dict[str, str] = {}
         self.pace = pace
+        # Contact address for the open-access indexes (Unpaywall requires one). Without it the
+        # ladder is skipped and only the PMC route is used, which is the old behaviour.
+        self.email = email or os.environ.get("AMPLICONFLOW_EMAIL") or None
+        # When a text root is set, every full text is written there with its provenance, and
+        # `parse_inline=False` leaves parsing to a later, resumable step. Fetching and parsing have
+        # different costs and different failures; keeping them apart is what bounds a batch run.
+        self.text_root = text_root
+        self.parse_inline = parse_inline
         # Set per search by `find`, and here too so a single `web_search` call has somewhere
         # to leave the leads it will not assert and the sources that did not answer.
         self.failures: list[str] = []
@@ -292,6 +321,8 @@ class PublicationFinder:
         """
         key = cache_key(url, params)
         canonical = f"{url}?{urlencode(sorted(params.items()))}"
+        if key in self._memo:
+            return self._memo[key], canonical
         if self.cache is not None:
             cached = self.cache.get(key)
             if cached is not None:
@@ -299,12 +330,13 @@ class PublicationFinder:
         if self.pace:
             time.sleep(self.pace)
         try:
-            response = self.client.get(url, params=params)
+            response = self.client.get(url, params=params, timeout=METADATA_TIMEOUT)
             response.raise_for_status()
         except httpx.HTTPError as error:  # pragma: no cover - depends on the network
             raise SourceError(f"{url} failed: {error}") from error
         if self.cache is not None:
             self.cache.put(key, response.text, url=str(response.request.url))
+        self._memo[key] = response.text
         return response.text, str(response.request.url)
 
     @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=0.5, max=5), reraise=True)
@@ -317,12 +349,13 @@ class PublicationFinder:
             if cached is not None:
                 return cached, canonical
         try:
-            response = self.client.post(url, json=body, headers=headers)
+            response = self.client.post(url, json=body, headers=headers, timeout=METADATA_TIMEOUT)
             response.raise_for_status()
         except httpx.HTTPError as error:  # pragma: no cover - depends on the network
             raise SourceError(f"{url} failed: {error}") from error
         if self.cache is not None:
             self.cache.put(key, response.text, url=str(response.request.url))
+        self._memo[key] = response.text
         return response.text, str(response.request.url)
 
     def _web_candidates(
@@ -520,7 +553,17 @@ class PublicationFinder:
     # -- Europe PMC -------------------------------------------------------------
 
     def europepmc(self, query: str, *, accession: str, limit: int = 5) -> list[Publication]:
-        """Europe PMC search; `query` is any Europe PMC query string."""
+        """Europe PMC search; `query` is any Europe PMC query string.
+
+        The same query is asked at two page sizes in one search (5 narrow, 10 wide), which cost a
+        whole extra call: measured 2026-11-10, `PRJNA849367` was queried twice at 6.6 s and 2.4 s.
+        Results are memoised by query string, and the wider page is used if it was asked first.
+        """
+        memo = getattr(self, "_epmc_queries", None)
+        if memo is None:
+            memo = self._epmc_queries = {}
+        if query in memo:
+            return memo[query]
         text, url = self._get(
             EUROPE_PMC, {"query": query, "format": "json", "resultType": "core", "pageSize": limit}
         )
@@ -550,7 +593,9 @@ class PublicationFinder:
                     provenance=provenance,
                 )
             )
-        return [publication for publication in found if publication.id]
+        result = [publication for publication in found if publication.id]
+        memo[query] = result
+        return result
 
     def europepmc_full_text(self, pmcid: str, *, accession: str) -> str | None:
         """The JATS XML of an open-access article, kept raw. None when there is none."""
@@ -1098,6 +1143,10 @@ class PublicationFinder:
             )
             if not data:
                 continue
+            self._keep_text(publication, data, accession=accession, kind="zip",
+                            source=f"europepmc-supplement:{publication.pmcid}")
+            if not getattr(self, "parse_inline", True):
+                continue
             try:
                 publication.supplement = read_supplement(data, label=publication.pmcid)
                 self._reconcile_supplement_links(publication)
@@ -1138,7 +1187,8 @@ class PublicationFinder:
         )
 
     def read_article_supplements(
-        self, facts: Any, publication: Publication, *, accession: str
+        self, facts: Any, publication: Publication, *, accession: str,
+        base: str | None = None,
     ) -> None:
         """Fetch the supplementary files an article points at and read them.
 
@@ -1162,12 +1212,25 @@ class PublicationFinder:
                 # was wrong: the tables from it are in the supplement (2026-09-19).
                 covered += 1
                 continue
+            # JATS hrefs are frequently relative ("MOESM1_ESM.xlsx", "/articles/PMC1/bin/x").
+            # Refusing those was losing the sample table a paper keeps in its supplement, so a
+            # relative link is resolved against the article's own URL (2026-11-10).
+            attempts: list[str] = []
             if not url.lower().startswith("http"):
-                facts.unread.append(f"{short}: named but no URL to fetch")
-                continue
-            data = self._get_bytes(
-                url, accession=accession, level=f"supplement_file_{_slug(short)}"
-            )
+                if not base:
+                    facts.unread.append(f"{short}: relative link with no base URL")
+                    continue
+                # Two layouts are common: the file beside the article, and the file under bin/.
+                attempts = [urljoin(base, url), urljoin(base, f"bin/{short}")]
+            else:
+                attempts = [url]
+            data = None
+            for candidate_url in attempts:
+                data = self._get_bytes(
+                    candidate_url, accession=accession, level=f"supplement_file_{_slug(short)}"
+                )
+                if data:
+                    break
             if not data:
                 facts.unread.append(f"{short}: not fetched")
                 continue
@@ -1190,6 +1253,106 @@ class PublicationFinder:
             f"supplementary files: {covered} already read, {fetched} fetched, of {len(links)}"
         )
 
+    def _keep_text(self, publication: Publication, payload: bytes | str, *, accession: str,
+                   kind: str, source: str, url: str | None = None) -> None:
+        """Write the payload to the text root when one is configured."""
+        if not getattr(self, "text_root", None):
+            return
+        from .fulltext_store import store_full_text
+
+        store_full_text(self.text_root, accession=accession, payload=payload, kind=kind,
+                        source=source, url=url, doi=publication.doi,
+                        pmid=publication.id, pmcid=publication.pmcid)
+
+    def _read_open_access(
+        self, publication: Publication, *, accession: str, tried: set[str]
+    ) -> bool:
+        """Try the open-access ladder for one paper. True when a full text was read.
+
+        JATS candidates are read through the same Europe PMC path as a declared PMCID, so the
+        parsing and the raw-store provenance stay in one place. PDF candidates are fetched and
+        checked for a real PDF before extraction, because an open-access link often answers with
+        a landing page or a consent wall.
+        """
+        if not getattr(self, "email", None):
+            return False
+        from .access import open_access_for
+
+        deadline = time.monotonic() + PAPER_BUDGET
+        jats_used = pdf_used = 0
+        for candidate in open_access_for(publication, email=self.email):
+            if time.monotonic() > deadline:
+                self.failures.append(f"paper budget {PAPER_BUDGET:.0f}s exhausted")
+                return False
+            if candidate.url in tried:
+                continue
+            tried.add(candidate.url)
+            if candidate.kind == "landing":
+                # A landing page is not a text; fetching it spends the budget for nothing.
+                continue
+            if candidate.kind == "jats":
+                if jats_used >= MAX_JATS_CANDIDATES:
+                    continue
+                jats_used += 1
+                pmcid = candidate.evidence.get("pmcid") or ""
+                if not pmcid:
+                    parts = [p for p in candidate.url.split("/") if p]
+                    if "fullTextXML" in parts:
+                        pmcid = parts[parts.index("fullTextXML") - 1]
+                if not pmcid:
+                    continue
+                xml = self.europepmc_full_text(pmcid, accession=accession)
+                if not xml:
+                    self.failures.append(f"oa jats {candidate.source} {pmcid}: no text")
+                    continue
+                self._keep_text(publication, xml, accession=accession, kind="jats",
+                                source=candidate.source, url=candidate.url)
+                if not getattr(self, "parse_inline", True):
+                    publication.pmcid = publication.pmcid or pmcid
+                    publication.full_text_source = f"jats:stored:{candidate.source}"
+                    return True
+                facts = article_facts(xml)
+                publication.methods = facts.methods or None
+                publication.article = facts
+                publication.pmcid = publication.pmcid or pmcid
+                publication.full_text_source = f"jats:{candidate.source}"
+                self.read_article_supplements(facts, publication, accession=accession,
+                                              base=f"https://europepmc.org/articles/{pmcid}/")
+                return True
+            if candidate.kind == "pdf":
+                if pdf_used >= MAX_PDF_CANDIDATES:
+                    continue
+                pdf_used += 1
+                if not reader_available():
+                    publication.full_text_error = (
+                        "no PDF reader installed (pip install 'ampliconflow[pdf]' or pdftotext)")
+                    self.failures.append("pdf reader missing")
+                    continue
+                data = self._get_bytes(candidate.url, accession=accession,
+                                       level=f"pdf_{_slug(candidate.source)}",
+                                       timeout=PDF_TIMEOUT)
+                if not data:
+                    self.failures.append(f"oa pdf {candidate.source}: no bytes")
+                    continue
+                if bytes(data).lstrip()[:4] != b"%PDF":
+                    publication.full_text_error = (
+                        f"{candidate.url} answered {len(data)} bytes that are not a PDF")
+                    continue
+                self._keep_text(publication, data, accession=accession, kind="pdf",
+                                source=candidate.source, url=candidate.url)
+                if not getattr(self, "parse_inline", True):
+                    publication.full_text_source = f"pdf:stored:{candidate.source}"
+                    return True
+                text, how = extract_text(data)
+                if not text:
+                    publication.full_text_error = (
+                        f"{candidate.url} gave a PDF with no extractable text")
+                    continue
+                publication.methods = methods_from_text(text) or None
+                publication.full_text_source = f"pdf:{how}:{candidate.source}"
+                return True
+        return False
+
     def read_full_text(self, publications: list[Publication], *, accession: str) -> None:
         """Read each open-access paper: methods into `methods`, the rest into `article`.
 
@@ -1208,14 +1371,27 @@ class PublicationFinder:
                 else None
             )
             if xml:
+                self._keep_text(publication, xml, accession=accession, kind="jats",
+                                source="europepmc", url=None)
+                if not getattr(self, "parse_inline", True):
+                    publication.full_text_source = "jats:stored"
+                    continue
                 facts = article_facts(xml)
                 publication.methods = facts.methods or None
                 publication.article = facts
                 publication.full_text_source = "jats"
-                self.read_article_supplements(facts, publication, accession=accession)
+                self.read_article_supplements(
+                    facts, publication, accession=accession,
+                    base=f"https://europepmc.org/articles/{publication.pmcid}/")
                 continue
-            # No open-access XML: try the publisher's PDF for the DOI. `full_text_source`
-            # records which reader answered, so a release never passes off one as the other.
+            # No XML from the PMC id: ask the open-access ladder, which also covers papers with
+            # no PMC id at all. JATS first because the tables arrive structured, then PDFs in the
+            # order the indexes rank them. A candidate that fails is recorded and the next is
+            # tried; the ladder never touches a publisher page.
+            if self._read_open_access(publication, accession=accession, tried=set()):
+                continue
+            # Last resort: the publisher's own PDF for the DOI. `full_text_source` records which
+            # reader answered, so a release never passes one off as the other.
             if publication.doi:
                 url = self.oa_pdf_url(publication.doi, accession=accession)
                 if url:

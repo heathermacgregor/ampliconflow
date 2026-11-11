@@ -24,7 +24,12 @@ dependencies = [
   "tenacity>=9.0",
   "dnaio>=1.2",
   "pycountry>=24.6",
+  # a PDF is the only route to many methods and supplement tables; without a reader those
+  # silently read as "no extractable text" (2026-11-10)
+  "pypdf>=4",
   'tomli>=2; python_version < "3.11"',
+  "pdfplumber>=0.11.10",
+  "pytesseract>=0.3.13",
 ]
 
 [project.optional-dependencies]

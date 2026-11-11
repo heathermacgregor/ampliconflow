@@ -126,10 +126,16 @@ def article_facts(xml: str) -> ArticleFacts:
             value = (href or _plain(element)).strip()
             if value:
                 links.append(value)
-        elif kind == "supplementary-material":
+        elif kind == "supplementary-material" or kind == "inline-supplementary-material":
+            # PMC wraps the file in `inline-supplementary-material` with the href on that
+            # element (measured 2026-11-10: spectrum.01543-22-s0001.pdf). Scanning only
+            # `supplementary-material` found the caption and lost the file.
             value = _plain(element)
             if value:
                 supplements.append(value)
+            for attribute, href in (element.attrib or {}).items():
+                if local(attribute) == "href" and href and href not in supplement_links:
+                    supplement_links.append(href)
         elif kind == "media":
             # A JATS `supplementary-material` often holds only the link text ("Click here for
             # additional data file.") while the file itself is a `media` element elsewhere in

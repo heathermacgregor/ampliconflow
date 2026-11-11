@@ -76,6 +76,13 @@ class SupplementFacts(BaseModel):
     unread: list[str] = []
 
 
+# Parsing a supplement is unbounded work by nature: a bundle can hold tens of files and a scanned
+# PDF can take minutes. Measured 2026-11-10: one paper's bundle pushed a study to 185 s against a
+# 45 s cap. The limits below bound the cost; what is skipped is recorded, never silently dropped.
+MAX_FILES_READ = 6
+MAX_PDF_BYTES = 15 * 1024 * 1024
+
+
 def read_supplement(data: bytes, *, label: str) -> SupplementFacts:
     """Read a supplement archive (ZIP), recursing into nested archives."""
     facts = SupplementFacts()
@@ -98,7 +105,21 @@ def read_single_file(data: bytes, *, name: str) -> SupplementFacts:
     if data[:4] == b"%PDF" or suffix == ".pdf":
         from .pdf import extract_text
 
+        if len(data) > MAX_PDF_BYTES:
+            facts.files.append(SupplementFile(
+                name=name, bytes=len(data), kind="document",
+                unread=f"PDF larger than {MAX_PDF_BYTES // (1024 * 1024)} MB, not parsed"))
+            facts.unread.append(f"{name}: too large to parse")
+            return facts
+        layout_tables = _tables_with_pdfplumber(data, name)
+        if layout_tables:
+            facts.files.append(SupplementFile(name=name, bytes=len(data), kind="document"))
+            facts.tables.extend(layout_tables)
+            return facts
         text, _how = extract_text(data)
+        if not text:
+            from .pdf import ocr_text
+            text = ocr_text(data) or ""
         if text:
             facts.files.append(SupplementFile(name=name, bytes=len(data), kind="document"))
             found = _tables_from_pdf_text(text, name)
@@ -121,6 +142,76 @@ def read_single_file(data: bytes, *, name: str) -> SupplementFacts:
     if not facts.tables and facts.files:
         facts.unread.append(f"{name}: no table could be read from the file")
     return facts
+
+
+def _tables_with_pdfplumber(data: bytes, name: str, *, max_pages: int = 12) -> list[SupplementTable]:
+    """Tables as a layout-aware reader sees them, including borderless ones.
+
+    The ruled-line heuristic needs visible rules; most supplementary tables have none, and a scan
+    has no text at all. pdfplumber infers cell boundaries from whitespace and alignment, which is
+    what recovers a chemistry table printed as a grid.
+    """
+    try:
+        import pdfplumber  # imported here so the dependency stays optional at import time
+    except Exception:  # noqa: BLE001 - no reader, no tables; the caller records why
+        return []
+    out: list[SupplementTable] = []
+    try:
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
+            # Three strategies because a printed table can be bordered, ruled only horizontally
+            # (booktabs), or borderless: the default lines strategy finds nothing on the last two.
+            strategies = (
+                None,
+                {"vertical_strategy": "text", "horizontal_strategy": "text"},
+                {"vertical_strategy": "lines", "horizontal_strategy": "text"},
+            )
+            for page_number, page in enumerate(pdf.pages[:max_pages], start=1):
+                extracted = []
+                for settings in strategies:
+                    try:
+                        found = page.extract_tables(settings) if settings else page.extract_tables()
+                    except Exception:  # noqa: BLE001 - one bad page is not a bad document
+                        found = []
+                    if found:
+                        extracted = found
+                        break
+                for index, table in enumerate(extracted or [], start=1):
+                    rows = [[(cell or "").strip() for cell in row] for row in table if row]
+                    rows = [row for row in rows if any(cell for cell in row)]
+                    if len(rows) < 3:
+                        continue
+                    header, body = rows[0], rows[1:]
+                    # No confidence gate here: a header-quality score does not separate a real
+                    # fragment ("Ind", "ividu") from a short real header, so it would only add a
+                    # number that looks like knowledge. The caveat is in the docs and the raw
+                    # text is stored, which is what the later parsing step needs.
+                    out.append(SupplementTable(
+                        label=f"{name}:p{page_number}:t{index}", columns=header, rows=body,
+                        likely_sample_table=_looks_like_samples(header)))
+    except Exception:  # noqa: BLE001 - a broken PDF is not a failed study
+        return out
+    return out
+
+
+def _header_quality(columns: list[str]) -> float:
+    """Share of header cells that look like words rather than character fragments.
+
+    A text-strategy extraction can split "Individual metal contribution" into "Ind", "ividu",
+    "al metal contribut". Those tables are still worth keeping, but a caller has to know that the
+    column boundaries are unreliable before trusting a cell.
+    """
+    cells = [c.strip() for c in columns if c and c.strip()]
+    if not cells:
+        return 0.0
+    good = sum(1 for c in cells if len(c) >= 3 and not c.isdigit())
+    return good / len(cells)
+
+
+def _looks_like_samples(columns: list[str]) -> bool:
+    """A cheap signal that a table is per-sample rather than a summary."""
+    joined = " ".join(c.lower() for c in columns)
+    return any(word in joined for c in columns for word in ("sample", "site", "plot", "id")) or \
+        sum(1 for c in columns if c) > 4
 
 
 def _tables_from_pdf_text(text: str, name: str) -> list[SupplementTable]:
@@ -153,6 +244,10 @@ def _read_archive(data: bytes, label: str, facts: SupplementFacts, *, depth: int
         facts.unread.append(f"{label}: not a readable archive")
         return
     for name, payload in entries:
+        if len(facts.files) >= MAX_FILES_READ:
+            facts.unread.append(
+                f"{len(entries)} entries: only the first {MAX_FILES_READ} were read")
+            return
         _read_entry(name, payload, facts, depth=depth)
 
 
