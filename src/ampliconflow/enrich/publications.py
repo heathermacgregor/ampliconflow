@@ -63,7 +63,7 @@ EUROPE_PMC_SUPPLEMENT = (
 # The supplement bundle Europe PMC serves can be large and slow; the client's 30 s default is
 # too short for it (measured: PMC11090169 read-timed-out at 57.5 s, 2026-10-06), and a bundle
 # that times out leaves the paper's sample table unread, so nothing links.
-SUPPLEMENT_TIMEOUT = 180.0
+SUPPLEMENT_TIMEOUT = 60.0
 PUBMED_SEARCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
 PUBMED_SUMMARY = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
 USER_AGENT = "ampliconflow/0.0.1 (+https://github.com/)"
