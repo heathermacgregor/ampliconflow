@@ -22,7 +22,7 @@ import httpx
 from .errors import SourceError
 from .mirrors import DEFAULT_FASTERQ, fetch_run_from_ncbi
 from .models import Run
-from .qc.marker import non_16s_marker
+from .qc.marker import markers_from_text
 
 PART_SUFFIX = ".part"
 DEFAULT_RETRIES = 3
@@ -48,6 +48,7 @@ def select_runs(
     strategies: Sequence[str] = AMPLICON_STRATEGIES,
     max_reads_per_run: int | None = DEFAULT_MAX_READS_PER_RUN,
     marker_gate: bool = True,
+    expected_marker: str = "16S",
 ) -> tuple[list[Run], list[tuple[str, str]]]:
     """Split runs into (keep, dropped) by declared library strategy and a read cap.
 
@@ -67,9 +68,14 @@ def select_runs(
         # A mixed-marker study says so in its own text: PRJNA188932 declares 12 chitinase
         # runs beside 14 16S ones, all AMPLICON. Dropped before the download, like the
         # strategy filter, because the cost is the download (qc/marker.py).
-        marker = non_16s_marker(run.description) if marker_gate else None
-        if marker:
-            dropped.append((run.accession, f"the run's own text names {marker}, not 16S"))
+        # A mixed-marker study says so in its own text. The run is dropped only when the
+        # text names a marker other than the one this batch is processing, so an 18S batch
+        # keeps its 18S runs and an ITS batch keeps its ITS runs.
+        others = [m for m in markers_from_text(run.description) if m != expected_marker] if marker_gate else []
+        if others:
+            dropped.append(
+                (run.accession, f"the run's own text names {others[0]}, not {expected_marker}")
+            )
             continue
         if max_reads_per_run and run.read_count and run.read_count > max_reads_per_run:
             dropped.append(

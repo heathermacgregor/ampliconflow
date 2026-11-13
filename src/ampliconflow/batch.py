@@ -24,7 +24,11 @@ WORKER_TEMPLATE = """#!/bin/bash
 set -euo pipefail
 SECONDS=0
 STUDIES={studies}
-ACC=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$STUDIES")
+LINE=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$STUDIES")
+ACC=${LINE%% *}
+MARKER=$(printf '%s' "$LINE" | awk '{print $2}')
+MARKER_FLAG=""
+if [ -n "${MARKER:-}" ]; then MARKER_FLAG="--marker $MARKER"; fi
 # Timestamped, study-prefixed logging, so a 2 a.m. read of logs/ shows the timeline.
 log() {{ printf '%s [%s +%ss] %s\n' "$(date '+%F %T')" "${{ACC:-batch}}" "$SECONDS" "$*"; }}
 if [ -z "$ACC" ]; then log "no study for task $SLURM_ARRAY_TASK_ID"; exit 0; fi
@@ -112,7 +116,7 @@ except Exception:
 log "egress to ENA: $EGRESS"
 [ "$EGRESS" = "ok" ] || log "WARNING: no ENA egress from this node; --download will fail"
 log "run {engine}: $ACC --download -> $RUNDIR"
-{ampflow} run --source ena "$ACC" --download --engine {engine} --out "$RUNDIR" {run_flags}
+{ampflow} run --source ena "$ACC" --download --engine {engine} --out "$RUNDIR" $MARKER_FLAG {run_flags}
 log "run done (${{SECONDS}}s)"
 log "enrich: publications (limit {enrich_timeout}s)"
 timeout -k 60 {enrich_timeout} {ampflow} enrich publications "$ACC" --run-dir "$RUNDIR" \
@@ -144,9 +148,9 @@ def read_studies(path: str | Path) -> list[str]:
     """The accessions in a study list: one per line, blanks and `#` comments dropped."""
     studies: list[str] = []
     for line in Path(path).read_text(encoding="utf-8").splitlines():
-        accession = line.split("#", 1)[0].strip()
-        if accession:
-            studies.append(accession)
+        entry = line.split("#", 1)[0].strip()
+        if entry:
+            studies.append(entry)
     if not studies:
         raise ValueError(f"{path} holds no study accessions")
     return studies

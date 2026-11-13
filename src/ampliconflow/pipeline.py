@@ -58,6 +58,20 @@ from .qc import (
     trim as trim_module,
 )
 from .qc.figures import trimming_svg
+
+
+def _target_gene(label: str | None) -> TargetGene | None:
+    """The enum member for a marker label, or None when it is not a registered gene.
+
+    The gate is marker-relative: a run that passes as 18S should be recorded as 18S, not
+    relabelled 16S because that was the only enum member.
+    """
+    if not label:
+        return None
+    for member in TargetGene:
+        if member.value == label:
+            return member
+    return None
 from .qc.filters import FilterChoice, choose_filter
 from .qc.primers import PrimerReport
 from .qc.reads import ReadStats
@@ -310,17 +324,30 @@ def _payload(
         gene_report=gene_report,
         fingerprint=fingerprint,
     )
-    # Primer evidence wins when it is there; the anchored span fills the gap and states itself.
+    # Primer evidence wins when it is a pair: two anchored primers name the amplicon
+    # directly. A one-ended inference is weaker evidence than placement, and must not
+    # override a span that agrees with itself. Measured on PRJEB21351 (2026-10-30): 1,715 of
+    # 1,783 runs had a one-ended primer call of V4 or V5 while the anchored span was V4-V5 on
+    # 100% of placements with no conflict, and the release inherited the weaker call.
     region = gene_report.subfragment
     region_confidence = gene_report.subfragment_confidence
     region_evidence: list[str] = []
-    if not region and span_call is not None and span_call.known:
-        region = span_call.region
-        region_confidence = span_call.confidence
-        region_evidence = [f"region from the anchored span: {span_call.note}"]
+    span_known = span_call is not None and span_call.known
+    if span_known and span_call.confidence > (region_confidence or 0.0):
+        if region and region != span_call.region:
+            region_evidence.append(
+                f"region from the anchored span, over the primer call {region} "
+                f"(primer confidence {region_confidence:.2f}): {span_call.note}"
+            )
+            region = span_call.region
+            region_confidence = span_call.confidence
+        elif not region:
+            region = span_call.region
+            region_confidence = span_call.confidence
+            region_evidence.append(f"region from the anchored span: {span_call.note}")
     verdict = QcVerdict(
         run_accession=files.accession,
-        target_gene=TargetGene.RRNA_16S if call.call == call.marker else None,
+        target_gene=_target_gene(call.call if call.call == call.marker else None),
         primers=list(gene_report.primers),
         subfragment=region,
         subfragment_confidence=region_confidence,
@@ -337,6 +364,7 @@ def _payload(
         "reads": asdict(stats),
         "primers": [asdict(stat) for stat in primer_report.stats],
         "primer_state": primer_report.primer_state,
+        "primer_ends": primer_report.primer_ends,
         "contamination": primer_report.contamination,
         "identity": asdict(call),
         "alignment": None if alignment is None else asdict(alignment),
@@ -484,7 +512,7 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
         (out_dir / MERGED_DIR).mkdir(parents=True, exist_ok=True)
         merge_stats = merge_module.merge_file(
             files.files[0],
-            files.files[1],
+            files.files[1],  # ordered mate 1 then mate 2 by RunFiles._mate_sort_key
             merged_path,
             min_overlap=job.merge_min_overlap,
             max_mismatches=job.merge_mismatches,
@@ -976,9 +1004,22 @@ def run_pipeline(
     group_runs: dict[str, features.FeatureRun] = {}
     group_tables: dict[str, str] = {}
     if engine is not None and not reads_by_run:
-        notes.append(
-            "every run was excluded as not 16S: no 16S reads to denoise, feature stages skipped"
-        )
+        not16s_n = sum(1 for why in excluded_runs.values() if why.startswith("not 16S"))
+        other_n = len(excluded_runs) - not16s_n
+        if not16s_n and not other_n:
+            notes.append(
+                "every run was excluded as not 16S: no 16S reads to denoise, feature stages skipped"
+            )
+        elif other_n and not not16s_n:
+            notes.append(
+                f"every run was excluded before denoising ({other_n} unreadable or on request): "
+                "no reads to denoise, feature stages skipped"
+            )
+        else:
+            notes.append(
+                f"every run was excluded ({not16s_n} not 16S, {other_n} unreadable or on request): "
+                "no reads to denoise, feature stages skipped"
+            )
     if engine is not None and reads_by_run:
         if cohort.mixed:
             ids = group_ids(list(cohort.groups))
@@ -1080,6 +1121,13 @@ def run_pipeline(
         "engine_version": source_run.engine_version if source_run else None,
         "mode": source_run.mode if source_run else None,
         "identity": source_run.identity if source_run else None,
+        # The marker the run was processed as (16S, ITS, ...). Recorded so a release can be
+        # labelled without re-reading the run's QC payload, and so a mixed corpus can tell
+        # a fungal ITS study from a bacterial 16S one at the release level.
+        # `FeatureRun.identity` is the clustering identity (a float), not the QC identity
+        # call, so the marker comes from the value this pipeline processed the runs as. Runs
+        # that were another marker never reach here: they are excluded above.
+        "marker": marker if source_run else None,
         "min_feature_size": source_run.min_feature_size if source_run else None,
         "reference": source_run.reference if source_run else None,
         "reference_sha256": source_run.reference_sha256 if source_run else None,

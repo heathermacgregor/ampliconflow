@@ -23,6 +23,10 @@ class GeoSource(str, Enum):
 
 class TargetGene(str, Enum):
     RRNA_16S = "16S"
+    RRNA_18S = "18S"
+    ITS = "ITS"
+    RRNA_23S = "23S"
+    COI = "COI"
 
 
 class LibraryLayout(str, Enum):
