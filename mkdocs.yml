@@ -1,8 +1,6 @@
 site_name: ampliconflow
 site_description: Processed amplicon data and the pipeline that produces it
 site_url: https://ampliconflow.readthedocs.io/
-repo_url: https://github.com/heathermacgregor/ampliconflow
-repo_name: heathermacgregor/ampliconflow
 docs_dir: docs/site
 theme:
   name: material
