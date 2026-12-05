@@ -1,0 +1,30 @@
+site_name: ampliconflow
+site_description: Processed amplicon data and the pipeline that produces it
+site_url: https://ampliconflow.readthedocs.io/
+repo_url: https://github.com/heathermacgregor/ampliconflow
+repo_name: heathermacgregor/ampliconflow
+docs_dir: docs/site
+theme:
+  name: material
+  palette:
+    - scheme: slate
+      primary: black
+      accent: teal
+  features:
+    - navigation.sections
+    - content.code.copy
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc
+  - pymdownx.superfences
+nav:
+  - Overview: index.md
+  - Install: install.md
+  - Getting started: getting-started.md
+  - Process an ENA study: process-ena.md
+  - Process your own data: process-your-data.md
+  - Release contract: release-contract.md
+  - API and CLI: api.md
+  - Citation: citation.md
