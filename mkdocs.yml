@@ -6,6 +6,7 @@ repo_name: heathermacgregor/ampliconflow
 docs_dir: docs/site
 theme:
   name: material
+  custom_dir: docs/site/theme-overrides
   palette:
     - scheme: slate
       primary: black
@@ -13,6 +14,8 @@ theme:
   features:
     - navigation.sections
     - content.code.copy
+extra_css:
+  - stylesheets/ampliconflow.css
 markdown_extensions:
   - admonition
   - attr_list
