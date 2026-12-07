@@ -3,7 +3,7 @@
 import math
 import random
 
-from analysis import analyse, pcoa, permanova, permdisp
+from analysis import alpha_diversity, analyse, pcoa, permanova, permdisp
 from transforms import bray_curtis
 
 
@@ -72,6 +72,35 @@ def test_permdisp():
     print("permdisp ok", rq.values["f"], rn.values["f"], rq.values["p"], rn.values["p"])
 
 
+def test_alpha_known():
+    # Two equally common features: H = ln 2, Simpson = 0.5, Pielou = 1.
+    result = alpha_diversity({"a": {"f1": 5, "f2": 5}})
+    row = result.values["samples"]["a"]
+    assert abs(row["shannon"] - math.log(2)) < 1e-6, row
+    assert abs(row["simpson"] - 0.5) < 1e-6, row
+    assert abs(row["pielou"] - 1.0) < 1e-6, row
+    assert row["observed"] == 2
+    # One feature only: no diversity, and Chao1 inflates by the singleton correction.
+    single = alpha_diversity({"b": {"f1": 10}}).values["samples"]["b"]
+    assert single["shannon"] == 0.0 and single["simpson"] == 0.0
+    # Chao1 counts features seen once, not reads: one feature seen 10 times is simply one.
+    assert single["chao1"] == 1.0, single
+    # Ten features each seen once: S=10, f1=10, f2=0, so 10 + 10*9/2 = 55.
+    singletons = {f"f{i}": 1 for i in range(10)}
+    many = alpha_diversity({"c": singletons}).values["samples"]["c"]
+    assert many["chao1"] == 55.0, many
+    print("alpha known ok", row["shannon"], single["chao1"], many["chao1"])
+
+
+def test_alpha_rarefaction():
+    table = {"deep": {"f1": 100, "f2": 100, "f3": 1}, "shallow": {"f1": 10, "f2": 10, "f3": 1}}
+    result = alpha_diversity(table, rarefy="min", seed=7)
+    assert result.values["rarefaction_depth"] == 21, result.values["rarefaction_depth"]
+    assert result.values["samples"]["deep"]["reads_used"] == 21
+    assert result.values["samples"]["shallow"]["reads_used"] == 21
+    print("alpha rarefaction ok", result.values["rarefaction_depth"])
+
+
 def test_gates():
     table = {f"s{i}": {"f1": 10, "f2": 5} for i in range(5)}
     meta = {s: {"group": "A" if i < 3 else "B"} for i, s in enumerate(table)}
@@ -92,6 +121,8 @@ def test_analyse_full():
 
 
 if __name__ == "__main__":
+    test_alpha_known()
+    test_alpha_rarefaction()
     test_pcoa_line()
     test_permanova_separation()
     test_permanova_null()

@@ -35,6 +35,8 @@ MIN_SAMPLES = 12
 MIN_GROUPS = 2
 MIN_PER_GROUP = 3
 DEFAULT_PERMUTATIONS = 999
+# A rarefaction deeper than this costs more time than it buys in comparability.
+MAX_RARE_DEPTH = 20_000
 
 
 def _numpy():
@@ -241,6 +243,81 @@ def permdisp(distances, labels: Sequence[str], *, permutations: int = DEFAULT_PE
     )
 
 
+def _chao1(counts: Sequence[int]) -> float:
+    """Bias-corrected Chao1 richness.
+
+    S_obs + f1(f1-1) / (2(f2+1)). The +1 on f2 is the bias correction for the case where no
+    feature appears exactly twice, which otherwise divides by zero and returns infinity.
+    """
+    observed = sum(1 for value in counts if value > 0)
+    singletons = sum(1 for value in counts if value == 1)
+    doubletons = sum(1 for value in counts if value == 2)
+    return observed + (singletons * (singletons - 1)) / (2 * (doubletons + 1))
+
+
+def alpha_diversity(table, *, rarefy: int | None = None, seed: int = 1) -> AnalysisResult:
+    """Per-sample richness, Shannon, Simpson, Pielou evenness and Chao1.
+
+    Alpha diversity depends on sequencing depth, so the depth is reported with every value
+    and a rarefied column is produced when `rarefy` is given. Rarefying to the minimum depth
+    makes samples comparable and throws reads away; not rarefying keeps every read and makes
+    the comparison depth-confounded. Both are reported rather than one chosen silently.
+
+    `rarefy="min"` uses the smallest sample depth, capped at `MAX_RARE_DEPTH` so one shallow
+    sample does not force the whole study down to nothing.
+    """
+    np = _numpy()
+    samples = list(table)
+    features = sorted({f for row in table.values() for f in row})
+    depth = {s: int(sum(table[s].values())) for s in samples}
+    target: int | None = None
+    if rarefy == "min" or rarefy is True:
+        positive = [value for value in depth.values() if value > 0]
+        target = min(positive) if positive else 0
+        target = min(target, MAX_RARE_DEPTH)
+    elif isinstance(rarefy, int) and rarefy > 0:
+        target = rarefy
+    generator = np.random.default_rng(seed)
+    values: dict[str, Any] = {"depth": depth, "rarefaction_depth": target}
+    rows: dict[str, dict[str, float]] = {}
+    for sample in samples:
+        row = table[sample]
+        counts = [row.get(f, 0) for f in features]
+        total = sum(counts)
+        if total <= 0:
+            continue
+        if target is not None and total > target:
+            pool = np.repeat(np.arange(len(features)), counts)
+            drawn = generator.choice(pool, size=target, replace=False)
+            counts = np.bincount(drawn, minlength=len(features)).tolist()
+            used = target
+        else:
+            used = total
+        proportions = np.asarray([c for c in counts if c > 0], dtype=float) / used
+        observed = int((np.asarray(counts) > 0).sum())
+        shannon = float(-(proportions * np.log(proportions)).sum()) if observed else 0.0
+        # A single feature gives -0.0, which serialises as "-0.0" and reads as a bug.
+        if shannon == 0:
+            shannon = 0.0
+        simpson = float(1 - (proportions ** 2).sum()) if observed else 0.0
+        rows[sample] = {
+            "observed": observed,
+            "shannon": round(shannon, 6),
+            "simpson": round(simpson, 6),
+            "pielou": round(shannon / math.log(observed), 6) if observed > 1 else 0.0,
+            "chao1": round(_chao1([int(c) for c in counts]), 4),
+            "reads_used": used,
+        }
+    values["samples"] = rows
+    return AnalysisResult(
+        "alpha_diversity",
+        "ok",
+        values=values,
+        params={"rarefy": target if target is not None else "none", "seed": seed,
+                "metrics": ["observed", "shannon", "simpson", "pielou", "chao1"]},
+    )
+
+
 def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str] = (),
             permutations: int = DEFAULT_PERMUTATIONS, seed: int = 1) -> list[AnalysisResult]:
     """Run the standard set on a count table.
@@ -261,6 +338,7 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
         return [AnalysisResult("permanova", "not_run",
                                f"{len(samples)} samples, need at least {MIN_SAMPLES}")]
     distances, _ = bray_curtis(subset)
+    results.append(alpha_diversity(subset, rarefy="min", seed=seed))
     results.append(pcoa(distances))
     clr_values, _ = clr(subset)
     aitchison = [

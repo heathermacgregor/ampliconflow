@@ -10,6 +10,37 @@ transform chain from `transforms.py` recorded in provenance.
 
 Not shipped: NMDS and SEM. Their absence is deliberate, and the reason is below.
 
+## Alpha diversity
+
+Per sample: observed features, Shannon (natural log), Gini-Simpson, Pielou evenness and
+bias-corrected Chao1.
+
+Two decisions matter more than the formulas.
+
+**Depth is reported, not assumed.** Shannon and richness both rise with sequencing depth, so
+a table of alpha values without the reads behind them invites a comparison between a deep
+sample and a shallow one. Every value carries `reads_used` and the sample's `depth`.
+
+**Rarefaction is offered, not forced.** `rarefy="min"` subsamples every sample to the
+smallest depth, capped at 20,000 reads. That makes samples comparable and throws reads away.
+Not rarefying keeps every read and makes the comparison depth-confounded. Both are reported:
+the rarefied metrics and the depth, so a reader can see what was traded. The subsample is
+without replacement from the read pool with a fixed seed, which is the standard rarefaction,
+not a bootstrap.
+
+**Chao1 counts features seen once, not reads.** One feature seen ten times is one feature,
+so S_obs is 1 and the correction is zero. Ten features each seen once gives
+1 + 10·9/2 = 55. The distinction sounds trivial and is the commonest way the estimator is
+misapplied.
+
+Verified against values that can be worked out by hand: two equally common features give
+Shannon ln 2 = 0.693147, Simpson 0.5 and Pielou 1.0; one feature gives Shannon 0 and
+Chao1 1.
+
+Not yet included: Faith's phylogenetic diversity. It needs the tree, and the tree is built
+after the table, so PD belongs to a second pass over the release rather than to the first
+analysis run.
+
 ## PCoA
 
 Gower double centring of the squared distance matrix, then an eigen-decomposition. The
