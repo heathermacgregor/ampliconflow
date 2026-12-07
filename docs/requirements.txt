@@ -1,0 +1,3 @@
+sphinx>=8
+myst-parser>=3
+sphinx-click>=6

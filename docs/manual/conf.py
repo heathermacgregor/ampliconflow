@@ -1,0 +1,42 @@
+"""Sphinx configuration for the ampliconflow manual."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / "src"))
+
+project = "ampliconflow"
+author = "Heather MacGregor"
+copyright = "2026, Heather MacGregor"
+
+try:
+    from ampliconflow import __version__ as release
+except Exception:  # the package may not be importable in a docs-only environment
+    release = "unknown"
+
+extensions = [
+    "myst_parser",
+    "sphinx.ext.autodoc",
+    "sphinx.ext.napoleon",
+    "sphinx.ext.viewcode",
+    "sphinx.ext.intersphinx",
+    "sphinx_click",
+]
+
+myst_enable_extensions = ["colon_fence", "deflist"]
+source_suffix = {".md": "markdown", ".rst": "restructuredtext"}
+master_doc = "index"
+exclude_patterns = ["_build"]
+
+autodoc_typehints = "description"
+autodoc_member_order = "bysource"
+napoleon_google_docstring = True
+napoleon_numpy_docstring = False
+
+html_theme = "alabaster"
+html_title = "ampliconflow"
+
+intersphinx_mapping = {"python": ("https://docs.python.org/3", None)}
