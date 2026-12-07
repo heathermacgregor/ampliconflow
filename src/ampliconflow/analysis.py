@@ -243,6 +243,81 @@ def permdisp(distances, labels: Sequence[str], *, permutations: int = DEFAULT_PE
     )
 
 
+def jaccard(counts: Counts) -> tuple[list[list[float]], "object"]:
+    """Jaccard distance on presence/absence.
+
+    Abundance-weighted Bray-Curtis and presence-only Jaccard answer different questions: a
+    taxon that is present everywhere but rare contributes almost nothing to Bray-Curtis and
+    a full presence to Jaccard. Reporting both keeps a rare-but-widespread community from
+    disappearing behind the dominant taxa. Jaccard has no log, so zeros are not a problem.
+    """
+    try:
+        from .transforms import TransformStep
+    except ImportError:  # imported as a flat module by the numeric tests
+        from transforms import TransformStep
+
+    samples = list(counts)
+    features = sorted({f for row in counts.values() for f in row})
+    matrix: list[list[float]] = []
+    for a in samples:
+        presence_a = {f for f in features if counts[a].get(f, 0) > 0}
+        row: list[float] = []
+        for b in samples:
+            presence_b = {f for f in features if counts[b].get(f, 0) > 0}
+            union = presence_a | presence_b
+            shared = presence_a & presence_b
+            row.append(0.0 if not union else 1 - len(shared) / len(union))
+        matrix.append(row)
+    step = TransformStep(
+        stage="transform:jaccard",
+        params={"distance": "jaccard", "input": "presence/absence"},
+        input_shape=(len(samples), len(features)),
+        output_shape=(len(samples), len(samples)),
+        note="presence-only; pairs with Bray-Curtis for abundance",
+    )
+    return matrix, step
+
+
+def rarefaction_curve(counts: Counts, *, depths: Sequence[int] | None = None,
+                      seed: int = 1) -> AnalysisResult:
+    """Mean observed features against sequencing depth, per sample and pooled.
+
+    The curve answers a question the single depth number cannot: whether the sample is
+    saturated. A curve still climbing at the sample's own depth says the richness estimate
+    is a lower bound.
+    """
+    np = _numpy()
+    samples = list(counts)
+    if not samples:
+        return AnalysisResult("rarefaction", "not_run", "no samples")
+    max_depth = max(int(sum(row.values())) for row in counts.values())
+    if depths is None:
+        steps = 12
+        depths = sorted({max(1, int(max_depth * (i + 1) / steps)) for i in range(steps)})
+    generator = np.random.default_rng(seed)
+    features = sorted({f for row in counts.values() for f in row})
+    curves: dict[str, list[float]] = {}
+    for sample in samples:
+        row = counts[sample]
+        pool = np.repeat(np.arange(len(features)), [row.get(f, 0) for f in features])
+        if pool.size == 0:
+            continue
+        curve: list[float] = []
+        for depth in depths:
+            if depth >= pool.size:
+                drawn = pool
+            else:
+                drawn = generator.choice(pool, size=depth, replace=False)
+            curve.append(float(len(np.unique(drawn))))
+        curves[sample] = [round(value, 2) for value in curve]
+    return AnalysisResult(
+        "rarefaction",
+        "ok",
+        values={"depths": list(depths), "curves": curves},
+        params={"seed": seed, "method": "subsample without replacement"},
+    )
+
+
 def _chao1(counts: Sequence[int]) -> float:
     """Bias-corrected Chao1 richness.
 
@@ -300,12 +375,18 @@ def alpha_diversity(table, *, rarefy: int | None = None, seed: int = 1) -> Analy
         if shannon == 0:
             shannon = 0.0
         simpson = float(1 - (proportions ** 2).sum()) if observed else 0.0
+        full = [int(c) for c in counts]
+        singletons = sum(1 for c in full if c == 1)
         rows[sample] = {
             "observed": observed,
             "shannon": round(shannon, 6),
             "simpson": round(simpson, 6),
             "pielou": round(shannon / math.log(observed), 6) if observed > 1 else 0.0,
-            "chao1": round(_chao1([int(c) for c in counts]), 4),
+            "chao1": round(_chao1(full), 4),
+            # Good's coverage: the share of the community the sample has actually seen.
+            "goods_coverage": round(1 - singletons / used, 6) if used else 0.0,
+            # Berger-Parker dominance: the share held by the most abundant feature.
+            "berger_parker": round(float(proportions.max()), 6) if observed else 0.0,
             "reads_used": used,
         }
     values["samples"] = rows
@@ -338,7 +419,9 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
         return [AnalysisResult("permanova", "not_run",
                                f"{len(samples)} samples, need at least {MIN_SAMPLES}")]
     distances, _ = bray_curtis(subset)
+    presence_distances, _ = jaccard(subset)
     results.append(alpha_diversity(subset, rarefy="min", seed=seed))
+    results.append(rarefaction_curve(subset, seed=seed))
     results.append(pcoa(distances))
     clr_values, _ = clr(subset)
     aitchison = [
@@ -366,4 +449,9 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
         aitchison_result.name = "permanova_aitchison"
         aitchison_result.params.update({"factor": factor, "distance": "aitchison"})
         results.append(aitchison_result)
+        jaccard_result = permanova(presence_distances, labels, permutations=permutations,
+                                   seed=seed)
+        jaccard_result.name = "permanova_jaccard"
+        jaccard_result.params.update({"factor": factor, "distance": "jaccard"})
+        results.append(jaccard_result)
     return results

@@ -3,7 +3,8 @@
 import math
 import random
 
-from analysis import alpha_diversity, analyse, pcoa, permanova, permdisp
+from analysis import (alpha_diversity, analyse, jaccard, pcoa, permanova, permdisp,
+                      rarefaction_curve)
 from transforms import bray_curtis
 
 
@@ -101,6 +102,34 @@ def test_alpha_rarefaction():
     print("alpha rarefaction ok", result.values["rarefaction_depth"])
 
 
+def test_coverage_and_dominance():
+    result = alpha_diversity({"a": {"f1": 1, "f2": 1, "f3": 8}})
+    row = result.values["samples"]["a"]
+    # Good's coverage: two singletons out of ten reads, so 0.8.
+    assert abs(row["goods_coverage"] - 0.8) < 1e-9, row
+    assert abs(row["berger_parker"] - 0.8) < 1e-9, row
+    perfect = alpha_diversity({"b": {"f1": 5, "f2": 5}}).values["samples"]["b"]
+    assert perfect["goods_coverage"] == 1.0
+    print("coverage and dominance ok", row["goods_coverage"], row["berger_parker"])
+
+
+def test_jaccard():
+    table = {"a": {"f1": 5, "f2": 5, "f3": 0}, "b": {"f1": 1, "f2": 0, "f3": 9}}
+    distances, _ = jaccard(table)
+    # Shared {f1} of union {f1, f2, f3}: 1 - 1/3.
+    assert abs(distances[0][1] - (1 - 1 / 3)) < 1e-12, distances
+    assert distances[0][0] == 0.0
+    print("jaccard ok", distances[0][1])
+
+
+def test_rarefaction_curve():
+    result = rarefaction_curve({"a": {"f1": 10, "f2": 10}}, depths=[5, 10, 20], seed=3)
+    curve = result.values["curves"]["a"]
+    assert curve[0] <= curve[1] <= curve[2], curve
+    assert curve[-1] == 2.0, curve
+    print("rarefaction curve ok", curve)
+
+
 def test_gates():
     table = {f"s{i}": {"f1": 10, "f2": 5} for i in range(5)}
     meta = {s: {"group": "A" if i < 3 else "B"} for i, s in enumerate(table)}
@@ -121,6 +150,9 @@ def test_analyse_full():
 
 
 if __name__ == "__main__":
+    test_coverage_and_dominance()
+    test_jaccard()
+    test_rarefaction_curve()
     test_alpha_known()
     test_alpha_rarefaction()
     test_pcoa_line()
