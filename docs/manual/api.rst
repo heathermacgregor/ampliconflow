@@ -32,7 +32,13 @@ Provenance
 ----------
 
 .. automodule:: ampliconflow.provenance
-   :members: Step, record, load, digest
+   :members: Step, record, record_chain, load, digest
+
+Compositional transforms
+------------------------
+
+.. automodule:: ampliconflow.transforms
+   :members: prevalence_filter, relative, clr, aitchison, hellinger, bray_curtis, chain
 
 Release writer
 --------------
