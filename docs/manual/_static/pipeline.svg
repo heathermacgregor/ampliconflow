@@ -6,7 +6,7 @@
 </defs>
 <rect width="940" height="1150" fill="#ffffff"/>
 <text x="40" y="38" font-size="21" font-weight="600" fill="#1d2b32">ampliconflow: the commands at each step</text>
-<text x="40" y="58" font-size="13" fill="#5b6b73">Each stage writes its products under the run directory and records them in manifest.json and provenance.jsonl.</text>
+<text x="40" y="58" font-size="13" fill="#5b6b73">Each stage writes its products under the run directory and records them in manifest.json and provenance.jsonl. Step 8 is optional: a release is a self-contained directory you can host anywhere.</text>
 <rect x="40" y="70" width="300" height="96" rx="10" fill="#eef4f2" stroke="#8aa9a1" stroke-width="1.4"/>
 <circle cx="70" cy="100" r="16" fill="#1f6f5c"/><text x="70" y="106" font-size="15" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
 <text x="98" y="106" font-size="15" font-weight="600" fill="#1d2b32">Find candidate studies</text>
@@ -59,8 +59,8 @@
 <line x1="190.0" y1="946" x2="190.0" y2="974" stroke="#5b6b73" stroke-width="1.6" marker-end="url(#arrow)"/>
 <rect x="40" y="980" width="300" height="96" rx="10" fill="#eef4f2" stroke="#8aa9a1" stroke-width="1.4"/>
 <circle cx="70" cy="1010" r="16" fill="#1f6f5c"/><text x="70" y="1016" font-size="15" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
-<text x="98" y="1016" font-size="15" font-weight="600" fill="#1d2b32">Publish the data and the site</text>
+<text x="98" y="1016" font-size="15" font-weight="600" fill="#1d2b32">Share it (optional, your host)</text>
 <rect x="370" y="980" width="530" height="96" rx="10" fill="#1d2b32"/>
 <text x="388" y="1010" font-size="12" fill="#8fb3aa" letter-spacing="0.6">$</text>
-<text x="396" y="1014" font-size="14" fill="#e8f1ee" font-family="DejaVu Sans Mono, Menlo, monospace">rsync -a &lt;release-dir&gt;/ &lt;web-root&gt;/ &amp;&amp; deploy</text>
+<text x="396" y="1014" font-size="14" fill="#e8f1ee" font-family="DejaVu Sans Mono, Menlo, monospace">rsync -a &lt;release-dir&gt;/ &lt;your-host&gt;:/data/</text>
 </svg>

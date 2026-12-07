@@ -42,9 +42,11 @@ the RO-Crate metadata.
 the manifest exists with the recorded size and hash, and the required files are present.
 This is what catches a release that looks fine until a consumer tries to read it.
 
-**8. The last step is not an `ampflow` command.** The release directory goes to the web
-root, and the site build reads it. Keeping it a plain directory copy is deliberate: the
-release is the artefact, and deploying it must not depend on the pipeline being installed.
+**8. Hosting is yours, and it is optional.** A release is a self-contained directory:
+tables, sequences, taxonomy, metadata, tree, QC, provenance, manifest and checksums. Copy it
+to any host, or read it from disk. Nothing in steps 1 to 7 assumes a particular web server,
+and the pipeline never writes outside the paths you give it. This step is drawn as a
+reminder that publishing data is a separate act, not as a required command.
 
 ## Resuming
 
