@@ -12,6 +12,7 @@ engines
 qc-gate
 tree
 platform
+analysis
 provenance-record
 ```
 
