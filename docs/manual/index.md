@@ -11,6 +11,7 @@ site can consume. Every step records what it did.
 
 install
 quickstart
+pipeline
 configuration
 cli
 provenance

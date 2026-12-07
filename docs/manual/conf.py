@@ -36,6 +36,7 @@ autodoc_member_order = "bysource"
 napoleon_google_docstring = True
 napoleon_numpy_docstring = False
 
+html_static_path = ["_static"]
 html_theme = "alabaster"
 html_title = "ampliconflow"
 
