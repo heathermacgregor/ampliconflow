@@ -207,8 +207,16 @@ def profile_file(path: str | Path, *, max_reads: int = 5000) -> FileProfile:
     profile.homopolymer_indel_rate = _homopolymer_indel_rate(sequences)
     if qualities:
         minimum = min(qualities)
-        offset = PHRED64_MIN if minimum >= ord("@") else PHRED33_MIN
-        profile.encoding = "phred+33" if offset == PHRED33_MIN else "phred+64"
+        # A file whose lowest quality character is '@' or above is ambiguous: modern Phred+33
+        # data at Q31+ looks the same as Phred+64. Default to +33, which is what almost all
+        # data since 2011 uses, and say the encoding is ambiguous rather than assert +64 on
+        # the strength of a single threshold.
+        if minimum < ord(";"):
+            offset, profile.encoding = PHRED33_MIN, "phred+33"
+        elif minimum >= ord("K"):
+            offset, profile.encoding = PHRED64_MIN, "phred+64"
+        else:
+            offset, profile.encoding = PHRED33_MIN, "phred+33 (ambiguous: no low-quality bases)"
         scores = [value - offset for value in qualities]
         profile.mean_quality = sum(scores) / len(scores)
         profile.low_quality_fraction = sum(1 for score in scores if score < 20) / len(scores)

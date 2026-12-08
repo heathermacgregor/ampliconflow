@@ -88,3 +88,27 @@ Differential abundance
 
 .. automodule:: ampliconflow.daa
    :members: differential_abundance, entropy
+
+Spectral unmixing
+-----------------
+
+.. automodule:: ampliconflow.unmixing
+   :members: unmix
+
+Release analysis
+----------------
+
+.. automodule:: ampliconflow.release_analysis
+   :members: analyse_release
+
+Release tree
+------------
+
+.. automodule:: ampliconflow.release_tree
+   :members: build_from_release, refresh_contract
+
+Analysis stage
+--------------
+
+.. automodule:: ampliconflow.analysis_stage
+   :members: write_analysis
