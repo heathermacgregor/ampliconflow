@@ -47,6 +47,11 @@ mathjax3_config = {
 napoleon_google_docstring = True
 napoleon_numpy_docstring = False
 
+# Pin the MathJax build. Sphinx 8+ defaults to v4, whose CDN asset is served with a
+# cross-origin policy that blocks a font file; v3 is the version every Sphinx manual in the
+# wild is tested against and it loads the same configuration.
+mathjax_path = "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"
+
 html_static_path = ["_static"]
 html_css_files = ["custom.css"]
 html_theme = "alabaster"
