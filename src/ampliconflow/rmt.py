@@ -379,3 +379,142 @@ def plot_spectrum(values: Mapping[str, Any], path: str | Path, *, bins: int = 60
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("\n".join(parts), encoding="utf-8")
     return target
+
+def rmt_from_matrix(matrix, *, permutations: int = 199, seed: int = 1,
+                    keep_spectrum: bool = False,
+                    min_features: int = MIN_FEATURES) -> RMTResult:
+    """The same test from an already-prepared sample x feature count matrix.
+
+    Exists so the heavy part can run anywhere the matrix can be copied to: the slow step on
+    the cluster was reading the sparse release table row by row in Python, not the maths.
+    """
+    np = _numpy()
+    data = np.asarray(matrix, dtype=float)
+    n, p = data.shape
+    if n < MIN_SAMPLES or p < min_features:
+        return RMTResult("not_run",
+                         f"n={n}, p={p}: RMT needs at least {MIN_SAMPLES} samples and "
+                         f"{min_features} features", params={"samples": n, "features": p})
+    totals = data.sum(axis=1, keepdims=True)
+    totals[totals == 0] = 1.0
+    proportions = data / totals
+    zero = proportions <= 0
+    if zero.any():
+        smallest = np.where(zero, np.inf, proportions).min(axis=1, keepdims=True)
+        delta = 0.65 * smallest
+        delta = np.where(delta * zero.sum(axis=1, keepdims=True) >= 1,
+                         0.5 / np.maximum(zero.sum(axis=1, keepdims=True), 1), delta)
+        scale = 1 - zero.sum(axis=1, keepdims=True) * delta
+        proportions = np.where(zero, delta, proportions * scale)
+    logs = np.log(proportions)
+    centred = logs - logs.mean(axis=1, keepdims=True)
+    scale_column = centred.std(axis=0, ddof=1)
+    scale_column[scale_column == 0] = 1.0
+    standardised = centred / scale_column
+    correlation = (standardised.T @ standardised) / (n - 1)
+    eigenvalues = np.sort(np.linalg.eigvalsh(correlation))[::-1]
+    lower, upper = marchenko_pastur(n, p)
+    observed = _signal_count(eigenvalues, upper)
+    generator = np.random.default_rng(seed)
+    null_counts, null_top = [], []
+    for _ in range(permutations):
+        shuffled = standardised.copy()
+        for column in range(p):
+            shuffled[:, column] = generator.permutation(shuffled[:, column])
+        null_correlation = (shuffled.T @ shuffled) / (n - 1)
+        null_top.append(_top_eigenvalue(np, null_correlation, seed=int(generator.integers(1e9))))
+        # The count above the bulk is not computed for the null: a full eigendecomposition
+        # per permutation costs O(p^3) and made the test unusable at p=2000. The top
+        # eigenvalue decides the p-value and power iteration gives it in O(p^2) per step.
+    null_top = np.asarray(null_top)
+    exceed_top = int((null_top >= eigenvalues[0]).sum())
+    return RMTResult(
+        "ok",
+        values={
+            "samples": n,
+            "features_used": p,
+            "lambda_plus": round(float(upper), 4),
+            "lambda_minus": round(float(lower), 4),
+            "eigenvalues_top": [round(float(v), 4) for v in eigenvalues[:10]],
+            **({"eigenvalues": [round(float(v), 6) for v in eigenvalues]}
+               if keep_spectrum else {}),
+            "signal_eigenvalues": observed,
+            "top_eigenvalue": round(float(eigenvalues[0]), 4),
+            "null_top_mean": round(float(null_top.mean()), 4),
+            "permutation_p_top": round((exceed_top + 1) / (permutations + 1), 4),
+        },
+        params={"permutations": permutations, "seed": seed, "transform": "clr",
+                "null_model": "feature-wise permutation", "q": round(p / n, 4)},
+    )
+
+def rmt_from_counts_matrix(matrix, *, permutations: int = 199, seed: int = 1,
+                           min_features: int = MIN_FEATURES,
+                           keep_spectrum: bool = False) -> RMTResult:
+    """RMT with a null that permutes counts, not CLR coordinates.
+
+    Permuting CLR columns preserves each feature's marginal but breaks the composition in a
+    way that is not a null for compositional data: on a real genus table it produced a null
+    top eigenvalue of 535 against an MP bound of 2.39, which is a broken null rather than a
+    signal. The correct null permutes the raw counts within each feature and re-derives the
+    CLR and the correlation from the permuted table, so the composition constraint is
+    rebuilt every time.
+    """
+    np = _numpy()
+    data = np.asarray(matrix, dtype=float)
+    n, p = data.shape
+    if n < MIN_SAMPLES or p < min_features:
+        return RMTResult("not_run",
+                         f"n={n}, p={p}: needs at least {MIN_SAMPLES} samples and "
+                         f"{min_features} features", params={"samples": n, "features": p})
+
+    def prepare(counts):
+        totals = counts.sum(axis=1, keepdims=True)
+        totals[totals == 0] = 1.0
+        proportions = counts / totals
+        zero = proportions <= 0
+        if zero.any():
+            smallest = np.where(zero, np.inf, proportions).min(axis=1, keepdims=True)
+            delta = 0.65 * smallest
+            delta = np.where(delta * zero.sum(axis=1, keepdims=True) >= 1,
+                             0.5 / np.maximum(zero.sum(axis=1, keepdims=True), 1), delta)
+            scale = 1 - zero.sum(axis=1, keepdims=True) * delta
+            proportions = np.where(zero, delta, proportions * scale)
+        logs = np.log(proportions)
+        centred = logs - logs.mean(axis=1, keepdims=True)
+        spread = centred.std(axis=0, ddof=1)
+        spread[spread == 0] = 1.0
+        return centred / spread
+
+    standardised = prepare(data)
+    correlation = (standardised.T @ standardised) / (n - 1)
+    eigenvalues = np.sort(np.linalg.eigvalsh(correlation))[::-1]
+    lower, upper = marchenko_pastur(n, p)
+    generator = np.random.default_rng(seed)
+    null_top = []
+    for _ in range(permutations):
+        permuted = np.empty_like(data)
+        for column in range(p):
+            permuted[:, column] = generator.permutation(data[:, column])
+        shuffled = prepare(permuted)
+        null_top.append(_top_eigenvalue(np, (shuffled.T @ shuffled) / (n - 1),
+                                        seed=int(generator.integers(1e9))))
+    null_top = np.asarray(null_top)
+    exceed = int((null_top >= eigenvalues[0]).sum())
+    return RMTResult(
+        "ok",
+        values={
+            "samples": n, "features_used": p,
+            "lambda_plus": round(float(upper), 4),
+            "lambda_minus": round(float(lower), 4),
+            "top_eigenvalue": round(float(eigenvalues[0]), 4),
+            "eigenvalues_top": [round(float(v), 4) for v in eigenvalues[:10]],
+            **({"eigenvalues": [round(float(v), 6) for v in eigenvalues]}
+               if keep_spectrum else {}),
+            "signal_eigenvalues": _signal_count(eigenvalues, upper),
+            "null_top_mean": round(float(null_top.mean()), 4),
+            "null_top_p95": round(float(np.percentile(null_top, 95)), 4),
+            "permutation_p_top": round((exceed + 1) / (permutations + 1), 4),
+        },
+        params={"permutations": permutations, "seed": seed, "transform": "clr",
+                "null_model": "count permutation then CLR", "q": round(p / n, 4)},
+    )
