@@ -45,3 +45,34 @@ Release writer
 
 .. automodule:: ampliconflow.publish.release
    :members: write_release
+
+Random matrix theory
+--------------------
+
+.. automodule:: ampliconflow.rmt
+   :members: rmt_test, rmt_from_matrix, rmt_from_counts_matrix, marchenko_pastur,
+             plot_spectrum
+
+Co-occurrence networks
+----------------------
+
+.. automodule:: ampliconflow.network_rmt
+   :members: rmt_network, structure, partition, plot_structure, plot_network
+
+Spatial statistics
+------------------
+
+.. automodule:: ampliconflow.spatial
+   :members: empirical_variogram, fit_variogram, ordinary_kriging, leave_one_out, analyse_spatial
+
+Distances
+---------
+
+.. automodule:: ampliconflow.distances
+   :members: distance, METRICS
+
+Circular-law spectra
+--------------------
+
+.. automodule:: ampliconflow.may_spectrum
+   :members: random_community_matrix, spectrum, circular_law_radius, plot_complex_spectrum
