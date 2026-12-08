@@ -4,7 +4,8 @@ import math
 import random
 
 from analysis import (ALPHA_CATEGORIES, alpha_diversity, analyse, fisher_alpha, group_tests,
-                      jaccard, pcoa, permanova, permdisp, rarefaction_curve)
+                      jaccard, levins_niche_breadth, pca, pcoa, permanova, permdisp,
+                      rarefaction_curve)
 from transforms import bray_curtis
 
 
@@ -178,6 +179,35 @@ def test_alpha_categories():
     print("alpha categories ok")
 
 
+def test_pca_ordering():
+    # Two blocks of samples with different compositions: the first component must carry
+    # most of the variance and separate them.
+    table = {f"a{i}": {"f1": 90, "f2": 10} for i in range(5)}
+    table.update({f"b{i}": {"f1": 10, "f2": 90} for i in range(5)})
+    result = pca(table)
+    assert result.status == "ok"
+    explained = result.values["explained"]
+    assert explained[0] > 0.8, explained
+    scores = result.values["scores"]
+    first = [row[0] for row in scores]
+    assert max(first[:5]) < min(first[5:]), first
+    print("pca ok", explained[:2])
+
+
+def test_levins():
+    table = {"s1": {"even": 5, "lonely": 9}, "s2": {"even": 5}, "s3": {"even": 5},
+             "s4": {"even": 5}}
+    result = levins_niche_breadth(table)
+    rows = result.values["levins_B"]
+    # Spread evenly across four samples: B = 4, standardised 1.
+    assert abs(rows["even"] - 4.0) < 1e-9, rows
+    assert abs(result.values["levins_standardised"]["even"] - 1.0) < 1e-9
+    # Confined to one sample: B = 1, standardised 0.
+    assert abs(rows["lonely"] - 1.0) < 1e-9, rows
+    assert abs(result.values["levins_standardised"]["lonely"]) < 1e-9
+    print("levins ok", rows)
+
+
 def test_gates():
     table = {f"s{i}": {"f1": 10, "f2": 5} for i in range(5)}
     meta = {s: {"group": "A" if i < 3 else "B"} for i, s in enumerate(table)}
@@ -198,6 +228,8 @@ def test_analyse_full():
 
 
 if __name__ == "__main__":
+    test_pca_ordering()
+    test_levins()
     test_alpha_categories()
     test_fisher_alpha()
     test_group_tests_two_levels()

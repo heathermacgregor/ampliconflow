@@ -35,6 +35,9 @@ MIN_SAMPLES = 12
 MIN_GROUPS = 2
 MIN_PER_GROUP = 3
 DEFAULT_PERMUTATIONS = 999
+# Mirrors transforms.ZERO_REPLACEMENT; kept local so this module imports without the
+# transform module at import time.
+ZERO_REPLACEMENT = 0.65
 # A rarefaction deeper than this costs more time than it buys in comparability.
 MAX_RARE_DEPTH = 20_000
 
@@ -722,6 +725,80 @@ def permanova_model(distances, design: dict[str, Sequence[Any]], *, term: str | 
                           params={"permutations": permutations, "seed": seed})
 
 
+def pca(table, *, transform: str = "clr", dimensions: int = 10,
+        delta_multiplier: float = ZERO_REPLACEMENT) -> AnalysisResult:
+    """Principal components of the transformed table.
+
+    PCA on raw counts is dominated by library size, so the table is transformed first: CLR,
+    which is the Aitchison geometry, or Hellinger, which is the standard for constrained
+    ordination. The default is CLR because the coordinates are log-ratios and a component is
+    then a contrast between groups of taxa rather than a contrast in depth.
+    """
+    np = _numpy()
+    try:
+        from .transforms import clr, hellinger
+    except ImportError:  # imported flat by the numeric tests
+        from transforms import clr, hellinger
+
+    if transform == "clr":
+        values, _ = clr(table, delta_multiplier=delta_multiplier)
+    elif transform == "hellinger":
+        values, _ = hellinger(table)
+    else:
+        raise ValueError(f"unknown transform {transform!r} for PCA")
+    samples = list(values)
+    features = sorted({f for row in values.values() for f in row})
+    matrix = np.asarray([[values[s].get(f, 0.0) for f in features] for s in samples])
+    centred = matrix - matrix.mean(axis=0)
+    # SVD on the centred matrix is numerically better than forming a covariance matrix.
+    _, singular, right = np.linalg.svd(centred, full_matrices=False)
+    total = float((singular ** 2).sum())
+    keep = min(dimensions, len(singular))
+    variance = (singular[:keep] ** 2 / total).tolist() if total else []
+    scores = (centred @ right[:keep].T).round(6).tolist()
+    return AnalysisResult(
+        "pca",
+        "ok",
+        values={"scores": scores, "explained": [round(v, 6) for v in variance],
+                "samples": samples},
+        params={"transform": transform, "dimensions": keep,
+                "delta_multiplier": delta_multiplier if transform == "clr" else None},
+    )
+
+
+def levins_niche_breadth(table) -> AnalysisResult:
+    """Levins' niche breadth per feature, and its standardised form.
+
+    B = 1 / sum(p^2) over the proportion of that feature found in each sample. B is 1 when a
+    feature is confined to one sample and n when it is spread evenly across all n. The
+    standardised form (B-1)/(n-1) puts studies with different sample counts on one scale,
+    which is the only version that can be compared between studies.
+    """
+    samples = list(table)
+    if not samples:
+        return AnalysisResult("niche_breadth", "not_run", "no samples")
+    features = sorted({f for row in table.values() for f in row})
+    breadth: dict[str, float] = {}
+    standardised: dict[str, float] = {}
+    denominator = max(len(samples) - 1, 1)
+    for feature in features:
+        counts = [table[s].get(feature, 0) for s in samples]
+        total = sum(counts)
+        if total <= 0:
+            continue
+        proportions = [c / total for c in counts]
+        value = 1.0 / sum(p ** 2 for p in proportions if p > 0)
+        breadth[feature] = round(value, 4)
+        standardised[feature] = round((value - 1) / denominator, 4)
+    return AnalysisResult(
+        "niche_breadth",
+        "ok",
+        values={"levins_B": breadth, "levins_standardised": standardised,
+                "samples": len(samples)},
+        params={"standardisation": "(B-1)/(n-1)", "features": len(breadth)},
+    )
+
+
 def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str] = (),
             permutations: int = DEFAULT_PERMUTATIONS, seed: int = 1,
             newick: str | None = None) -> list[AnalysisResult]:
@@ -770,6 +847,8 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
         unifrac_weighted = weighted_step.values["distances"]
     results.append(rarefaction_curve(subset, seed=seed))
     results.append(pcoa(distances))
+    results.append(pca(subset))
+    results.append(levins_niche_breadth(subset))
     clr_values, _ = clr(subset)
     aitchison = [
         [math.sqrt(sum((clr_values[a].get(f, 0.0) - clr_values[b].get(f, 0.0)) ** 2
