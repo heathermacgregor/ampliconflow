@@ -218,3 +218,108 @@ def db_rda(distances, names: Sequence[str], design: dict[str, Sequence[Any]], *,
                     "engine": "vegan::dbrda", "vegan": values.get("vegan_version"),
                     "r": values.get("r_version")},
         )
+
+ANOSIM_SCRIPT = r"""
+suppressPackageStartupMessages(library(vegan))
+args <- commandArgs(trailingOnly = TRUE)
+dir <- args[1]
+permutations <- as.integer(args[2])
+seed <- as.integer(args[3])
+d <- as.dist(as.matrix(read.delim(file.path(dir, "distance.tsv"), row.names = 1,
+                                  check.names = FALSE)))
+groups <- read.delim(file.path(dir, "groups.tsv"), row.names = 1, check.names = FALSE)[[1]]
+set.seed(seed)
+fit <- anosim(d, grouping = groups, permutations = permutations)
+out <- file.path(dir, "result.tsv")
+cat("statistic\t", format(fit$statistic, digits = 10), "\n", sep = "", file = out)
+cat("p\t", format(fit$signif, digits = 10), "\n", sep = "", append = TRUE, file = out)
+cat("permutations\t", permutations, "\n", sep = "", append = TRUE, file = out)
+cat("vegan_version\t", as.character(packageVersion("vegan")), "\n", sep = "",
+    append = TRUE, file = out)
+cat("r_version\t", R.version.string, "\n", sep = "", append = TRUE, file = out)
+"""
+
+MANTEL_SCRIPT = r"""
+suppressPackageStartupMessages(library(vegan))
+args <- commandArgs(trailingOnly = TRUE)
+dir <- args[1]
+permutations <- as.integer(args[2])
+seed <- as.integer(args[3])
+method <- args[4]
+d1 <- as.dist(as.matrix(read.delim(file.path(dir, "distance.tsv"), row.names = 1,
+                                   check.names = FALSE)))
+d2 <- as.dist(as.matrix(read.delim(file.path(dir, "distance2.tsv"), row.names = 1,
+                                   check.names = FALSE)))
+set.seed(seed)
+fit <- mantel(d1, d2, method = method, permutations = permutations)
+out <- file.path(dir, "result.tsv")
+cat("statistic\t", format(fit$statistic, digits = 10), "\n", sep = "", file = out)
+cat("p\t", format(fit$signif, digits = 10), "\n", sep = "", append = TRUE, file = out)
+cat("method\t", method, "\n", sep = "", append = TRUE, file = out)
+cat("vegan_version\t", as.character(packageVersion("vegan")), "\n", sep = "",
+    append = TRUE, file = out)
+cat("r_version\t", R.version.string, "\n", sep = "", append = TRUE, file = out)
+"""
+
+
+def _write_matrix(path: Path, values, names) -> None:
+    """Write a square matrix with a header, the format the R scripts read."""
+    with path.open("w", encoding="utf-8") as handle:
+        handle.write("sample\t" + "\t".join(names) + "\n")
+        for name, row in zip(names, values):
+            handle.write(name + "\t" + "\t".join(f"{float(v):.10g}" for v in row) + "\n")
+
+
+def anosim(distances, names, labels, *, permutations: int = DEFAULT_PERMUTATIONS,
+           seed: int = 1) -> AnalysisResult:
+    """ANOSIM through vegan::anosim.
+
+    Kept because reviewers ask for it, not because it is better than PERMANOVA: ANOSIM
+    compares ranked distances between and within groups and is sensitive to unequal
+    dispersion, which is exactly what PERMDISP is for. Both are reported so the difference
+    is visible.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        _write_inputs(directory, distances, names, None)
+        with (directory / "groups.tsv").open("w", encoding="utf-8") as handle:
+            handle.write("sample\tgroup\n")
+            for name, label in zip(names, labels):
+                handle.write(f"{name}\t{label}\n")
+        code, _, error = _run(ANOSIM_SCRIPT, [str(directory), str(permutations), str(seed)],
+                              directory)
+        if code != 0:
+            return AnalysisResult("anosim", "not_run", f"R failed: {error.strip()[:300]}",
+                                  params={"seed": seed, "permutations": permutations})
+        values = _read_key_values(directory / "result.tsv")
+        return AnalysisResult(
+            "anosim",
+            "ok",
+            values={"r": values.get("statistic"), "p": values.get("p")},
+            params={"seed": seed, "permutations": permutations, "engine": "vegan::anosim",
+                    "vegan": values.get("vegan_version"), "r": values.get("r_version")},
+        )
+
+
+def mantel(distance_a, distance_b, names, *, method: str = "spearman",
+           permutations: int = DEFAULT_PERMUTATIONS, seed: int = 1) -> AnalysisResult:
+    """Mantel test between two distance matrices, through vegan::mantel."""
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        _write_matrix(directory / "distance.tsv", distance_a, names)
+        _write_matrix(directory / "distance2.tsv", distance_b, names)
+        code, _, error = _run(MANTEL_SCRIPT, [str(directory), str(permutations), str(seed),
+                                              method], directory)
+        if code != 0:
+            return AnalysisResult("mantel", "not_run", f"R failed: {error.strip()[:300]}",
+                                  params={"seed": seed, "permutations": permutations})
+        values = _read_key_values(directory / "result.tsv")
+        return AnalysisResult(
+            "mantel",
+            "ok",
+            values={"r": values.get("statistic"), "p": values.get("p"),
+                    "method": values.get("method")},
+            params={"seed": seed, "permutations": permutations, "correlation": method,
+                    "engine": "vegan::mantel", "vegan": values.get("vegan_version"),
+                    "r": values.get("r_version")},
+        )

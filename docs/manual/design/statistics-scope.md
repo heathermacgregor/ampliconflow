@@ -73,8 +73,9 @@ published table.
 | --- | --- |
 | PERMANOVA | here |
 | PERMDISP | here |
-| ANOSIM | R (`vegan::anosim`); kept because reviewers ask for it, not because it is better |
-| Mantel, partial Mantel | R (`vegan::mantel`) |
+| ANOSIM | R (`vegan::anosim`), implemented; reported beside PERMANOVA so a disagreement is visible |
+| Mantel | R (`vegan::mantel`), implemented |
+| Partial Mantel | R, not yet |
 | Multi-factor PERMANOVA with marginal terms and strata | R (`adonis2`) |
 
 ## Differential abundance

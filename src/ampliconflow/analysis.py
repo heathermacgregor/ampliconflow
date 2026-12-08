@@ -880,6 +880,15 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
         jaccard_result.name = "permanova_jaccard"
         jaccard_result.params.update({"factor": factor, "distance": "jaccard"})
         results.append(jaccard_result)
+        if bridge is not None:
+            # ANOSIM is reported beside PERMANOVA because reviewers ask for it; where the
+            # two disagree, dispersion is usually the reason and PERMDISP says so.
+            anosim_result = bridge.anosim(distances, list(subset), labels, seed=seed,
+                                          permutations=permutations)
+            # Record the skip too: a factor with one sample per level cannot be tested, and
+            # the reason is worth more than the silence.
+            anosim_result.params["factor"] = factor
+            results.append(anosim_result)
         if unifrac_weighted is not None:
             unifrac_result = permanova(unifrac_weighted, labels, permutations=permutations,
                                        seed=seed)
