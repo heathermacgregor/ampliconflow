@@ -799,6 +799,96 @@ def levins_niche_breadth(table) -> AnalysisResult:
     )
 
 
+def beta_rarefaction(counts, *, metric: str = "bray-curtis", depth: int | None = None,
+                     replicates: int = 10, seed: int = 1) -> AnalysisResult:
+    """Average distance matrix over rarefied replicates.
+
+    Beta diversity also depends on depth: two samples rarefied to different depths look more
+    different than they are, and a single deep sample can dominate a PCoA. Rarefying each
+    replicate to a common depth and averaging the distance matrices gives a result that does
+    not move with sequencing effort, at the cost of discarding reads and adding noise, which
+    the replicate count makes visible.
+    """
+    np = _numpy()
+    try:
+        from .distances import METRICS
+    except ImportError:  # imported flat by the numeric tests
+        from distances import METRICS
+
+    samples = list(counts)
+    depths = {s: int(sum(counts[s].values())) for s in samples}
+    positive = [d for d in depths.values() if d > 0]
+    if not positive:
+        return AnalysisResult("beta_rarefaction", "not_run", "no reads")
+    target = depth or min(min(positive), MAX_RARE_DEPTH)
+    if target < 1:
+        return AnalysisResult("beta_rarefaction", "not_run", "rarefaction depth is zero")
+    features = sorted({f for row in counts.values() for f in row})
+    generator = np.random.default_rng(seed)
+    accumulated = np.zeros((len(samples), len(samples)))
+    used = 0
+    for _ in range(replicates):
+        rarefied: dict[str, dict[str, int]] = {}
+        for sample in samples:
+            row = counts[sample]
+            pool = np.repeat(np.arange(len(features)), [row.get(f, 0) for f in features])
+            if pool.size == 0:
+                continue
+            drawn = pool if pool.size <= target else generator.choice(pool, size=target,
+                                                                     replace=False)
+            rarefied[sample] = {features[i]: int(c) for i, c in
+                                zip(*np.unique(drawn, return_counts=True))}
+        if len(rarefied) < 2:
+            continue
+        matrix = METRICS[metric](rarefied)
+        accumulated += np.asarray(matrix)
+        used += 1
+    if not used:
+        return AnalysisResult("beta_rarefaction", "not_run", "no replicate produced a matrix")
+    averaged = (accumulated / used).round(6).tolist()
+    return AnalysisResult(
+        "beta_rarefaction",
+        "ok",
+        values={"samples": samples, "distances": averaged},
+        params={"metric": metric, "depth": target, "replicates": used, "seed": seed},
+    )
+
+
+def niche_overlap(counts) -> AnalysisResult:
+    """Pianka's niche overlap between features, plus Levins' breadth already reported.
+
+    Overlap is computed on each feature's proportional use of samples. Pianka's index is 1
+    for two features that occur in the same proportions across samples and near 0 for two
+    that never co-occur, which separates habitat generalists sharing a niche from taxa that
+    merely co-occur once.
+    """
+    samples = list(counts)
+    features = sorted({f for row in counts.values() for f in row})
+    proportions: dict[str, list[float]] = {}
+    for feature in features:
+        values = [counts[s].get(feature, 0) for s in samples]
+        total = sum(values)
+        if total > 0:
+            proportions[feature] = [v / total for v in values]
+    pairs = []
+    names = sorted(proportions)
+    for i in range(len(names)):
+        for j in range(i + 1, len(names)):
+            a, b = proportions[names[i]], proportions[names[j]]
+            numerator = sum(x * y for x, y in zip(a, b))
+            denominator = math.sqrt(sum(x * x for x in a) * sum(y * y for y in b))
+            if denominator:
+                pairs.append({"a": names[i], "b": names[j],
+                              "pianka": round(numerator / denominator, 4)})
+    pairs.sort(key=lambda item: -item["pianka"])
+    return AnalysisResult(
+        "niche_overlap",
+        "ok",
+        values={"pairs": pairs[:50], "count": len(pairs)},
+        params={"index": "pianka", "features": len(names)},
+    )
+
+
 def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str] = (),
             permutations: int = DEFAULT_PERMUTATIONS, seed: int = 1,
             newick: str | None = None) -> list[AnalysisResult]:
@@ -849,6 +939,8 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
     results.append(pcoa(distances))
     results.append(pca(subset))
     results.append(levins_niche_breadth(subset))
+    results.append(niche_overlap(subset))
+    results.append(beta_rarefaction(subset, seed=seed))
     clr_values, _ = clr(subset)
     aitchison = [
         [math.sqrt(sum((clr_values[a].get(f, 0.0) - clr_values[b].get(f, 0.0)) ** 2

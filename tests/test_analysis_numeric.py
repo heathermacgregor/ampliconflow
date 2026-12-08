@@ -3,9 +3,9 @@
 import math
 import random
 
-from analysis import (ALPHA_CATEGORIES, alpha_diversity, analyse, fisher_alpha, group_tests,
-                      jaccard, levins_niche_breadth, pca, pcoa, permanova, permdisp,
-                      rarefaction_curve)
+from analysis import (ALPHA_CATEGORIES, alpha_diversity, analyse, beta_rarefaction,
+                      fisher_alpha, group_tests, jaccard, levins_niche_breadth,
+                      niche_overlap, pca, pcoa, permanova, permdisp, rarefaction_curve)
 from transforms import bray_curtis
 
 
@@ -208,6 +208,29 @@ def test_levins():
     print("levins ok", rows)
 
 
+def test_beta_rarefaction():
+    table = {"a": {"f1": 50, "f2": 50}, "b": {"f1": 100, "f2": 100}}
+    # Identical composition at different depth: rarefying to 20 reads adds sampling noise,
+    # so the average is small, not exactly zero. A different composition must be far larger.
+    result = beta_rarefaction(table, depth=20, replicates=5, seed=2)
+    assert result.status == "ok", result.reason
+    matrix = result.values["distances"]
+    assert matrix[0][1] < 0.15, matrix
+    other = beta_rarefaction({"a": {"f1": 50, "f2": 50}, "b": {"f1": 1, "f2": 99}},
+                             depth=20, replicates=5, seed=2)
+    assert other.values["distances"][0][1] > 0.5, other.values
+    print("beta rarefaction ok", result.params["depth"], result.params["replicates"])
+
+
+def test_niche_overlap():
+    table = {"s1": {"f1": 5, "f2": 5}, "s2": {"f1": 10, "f2": 10}}
+    result = niche_overlap(table)
+    pair = result.values["pairs"][0]
+    # Same proportional use of both samples: Pianka overlap is 1.
+    assert abs(pair["pianka"] - 1.0) < 1e-6, pair
+    print("niche overlap ok", pair)
+
+
 def test_gates():
     table = {f"s{i}": {"f1": 10, "f2": 5} for i in range(5)}
     meta = {s: {"group": "A" if i < 3 else "B"} for i, s in enumerate(table)}
@@ -228,6 +251,8 @@ def test_analyse_full():
 
 
 if __name__ == "__main__":
+    test_beta_rarefaction()
+    test_niche_overlap()
     test_pca_ordering()
     test_levins()
     test_alpha_categories()

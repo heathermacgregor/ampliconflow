@@ -148,6 +148,107 @@ def gower(counts: Counts) -> list[list[float]]:
                                              for f in features) / width)
 
 
+
+def sorensen(counts: Counts) -> list[list[float]]:
+    """Sørensen-Dice on presence/absence: 1 - 2|shared| / (|a| + |b|)."""
+    samples, features, _ = _proportions(counts)
+
+    def pair(i: int, j: int) -> float:
+        a = {f for f in features if counts[samples[i]].get(f, 0) > 0}
+        b = {f for f in features if counts[samples[j]].get(f, 0) > 0}
+        total = len(a) + len(b)
+        return 0.0 if total == 0 else 1 - 2 * len(a & b) / total
+
+    return _matrix(samples, pair)
+
+
+def chord(counts: Counts) -> list[list[float]]:
+    """Chord distance: Euclidean distance after scaling each sample to unit L2 norm."""
+    samples, features, rows = _proportions(counts)
+    norms = {i: math.sqrt(sum(rows[i][f] ** 2 for f in features)) or 1.0
+             for i in range(len(samples))}
+
+    def pair(i: int, j: int) -> float:
+        return math.sqrt(sum((rows[i][f] / norms[i] - rows[j][f] / norms[j]) ** 2
+                             for f in features))
+
+    return _matrix(samples, pair)
+
+
+def horn(counts: Counts) -> list[list[float]]:
+    """Horn's overlap index as a distance.
+
+    Unlike Morisita-Horn this is entropy-based: it compares the diversity of the pooled
+    sample with the diversity of each, so a shared dominant taxon counts less than it does
+    under Morisita-Horn.
+    """
+    samples, features, rows = _proportions(counts)
+
+    def entropy(values: dict[str, float]) -> float:
+        return -sum(v * math.log(v) for v in values.values() if v > 0)
+
+    def pair(i: int, j: int) -> float:
+        # Horn's overlap: (H(p+q) - H(p) - H(q)) / (2 ln 2). The pooled term uses the sum,
+        # not the mean, because the index compares the pooled sample with each part; using
+        # the mean makes an identical pair come out at distance 1 instead of 0.
+        def term(values: dict[str, float]) -> float:
+            return -sum(v * math.log(v) for v in values.values() if v > 0)
+
+        pooled = {f: rows[i][f] + rows[j][f] for f in features}
+        overlap = (term(rows[i]) + term(rows[j]) - term(pooled)) / (2 * math.log(2))
+        return max(0.0, 1 - overlap)
+
+    return _matrix(samples, pair)
+
+
+def jensen_shannon(counts: Counts, *, root: bool = True) -> list[list[float]]:
+    """Jensen-Shannon divergence, or its square root as a metric distance.
+
+    JSD is symmetric and bounded in [0, 1] in bits, which makes it comparable across studies
+    in a way Kullback-Leibler is not. The square root is a true metric, so it can be used in
+    PCoA and PERMANOVA without the triangle-inequality problem the raw divergence has.
+    """
+    samples, features, rows = _proportions(counts)
+
+    def entropy(values: dict[str, float]) -> float:
+        return -sum(v * math.log2(v) for v in values.values() if v > 0)
+
+    def pair(i: int, j: int) -> float:
+        mixed = {f: 0.5 * (rows[i][f] + rows[j][f]) for f in features}
+        divergence = entropy(mixed) - 0.5 * (entropy(rows[i]) + entropy(rows[j]))
+        divergence = max(0.0, divergence)
+        return math.sqrt(divergence) if root else divergence
+
+    return _matrix(samples, pair)
+
+
+def bhattacharyya(counts: Counts) -> list[list[float]]:
+    """Bhattacharyya distance: -ln(sum of sqrt(p*q)), zero for identical compositions."""
+    samples, features, rows = _proportions(counts)
+
+    def pair(i: int, j: int) -> float:
+        coefficient = sum(math.sqrt(rows[i][f] * rows[j][f]) for f in features)
+        coefficient = min(max(coefficient, 1e-12), 1.0)
+        return -math.log(coefficient)
+
+    return _matrix(samples, pair)
+
+
+def clark(counts: Counts) -> list[list[float]]:
+    """Clark's divergence: sqrt of the summed squared relative differences per feature."""
+    samples, features, rows = _proportions(counts)
+
+    def pair(i: int, j: int) -> float:
+        total = 0.0
+        for feature in features:
+            a, b = rows[i][feature], rows[j][feature]
+            if a + b:
+                total += ((a - b) / (a + b)) ** 2
+        return math.sqrt(total)
+
+    return _matrix(samples, pair)
+
+
 METRICS: dict[str, Callable[[Counts], list[list[float]]]] = {
     "bray-curtis": bray_curtis,
     "jaccard": jaccard,
@@ -157,6 +258,13 @@ METRICS: dict[str, Callable[[Counts], list[list[float]]]] = {
     "morisita-horn": morisita_horn,
     "kulczynski": kulczynski,
     "gower": gower,
+    "sorensen": sorensen,
+    "chord": chord,
+    "horn": horn,
+    "jensen-shannon": jensen_shannon,
+    "jensen-shannon-divergence": lambda counts: jensen_shannon(counts, root=False),
+    "bhattacharyya": bhattacharyya,
+    "clark": clark,
 }
 
 
@@ -179,7 +287,8 @@ def _self_test() -> None:
     # Identical composition at different depth is distance zero for every abundance metric.
     same = {"a": {"f1": 1, "f2": 3}, "b": {"f1": 10, "f2": 30}}
     for name in ("bray-curtis", "manhattan", "euclidean", "canberra", "morisita-horn",
-                 "kulczynski", "jaccard", "gower"):
+                 "kulczynski", "jaccard", "gower", "sorensen", "chord", "horn",
+                 "jensen-shannon", "jensen-shannon-divergence", "bhattacharyya", "clark"):
         value = distance(same, name)[0][1]
         assert abs(value) < 1e-9, (name, value)
     print("distances self-test passed")
