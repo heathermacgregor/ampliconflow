@@ -746,6 +746,20 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
     presence_distances, _ = jaccard(subset)
     alpha_result = alpha_diversity(subset, rarefy="min", seed=seed)
     results.append(alpha_result)
+    # R-backed ordination, when R and vegan are available. A missing R is reported once and
+    # does not stop the analyses that run here.
+    bridge = None
+    try:
+        try:
+            from . import rbridge as bridge
+        except ImportError:  # imported flat by the numeric tests
+            import rbridge as bridge  # type: ignore[no-redef]
+    except Exception:  # noqa: BLE001 - optional dependency
+        bridge = None
+    if bridge is not None:
+        names = list(subset)
+        nmds_result = bridge.nmds(distances, names, seed=seed)
+        results.append(nmds_result)
     unifrac_weighted = None
     if newick:
         # Phylogenetic metrics need the tree, so they are reported only when one exists and
@@ -818,4 +832,7 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
                 terms[index]["values"]["p_adjusted"] = round(adjusted, 4)
                 previous = adjusted
             results.append(model)
+            if bridge is not None:
+                rda = bridge.db_rda(distances, list(subset), design, seed=seed)
+                results.append(rda)
     return results
