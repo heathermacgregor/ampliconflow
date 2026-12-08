@@ -38,9 +38,18 @@ def _read_tables(release_dir: Path) -> tuple[dict[str, dict[str, int]], dict[str
     feature_ids = features["feature_id"].tolist()
     sample_ids = samples.iloc[:, 0].tolist()
     counts: dict[str, dict[str, int]] = {}
+    skipped = 0
     for row in counts_frame.itertuples(index=False):
-        sample = sample_ids[int(row.sample_index)]
-        feature = feature_ids[int(row.feature_index)]
+        sample_index = int(row.sample_index)
+        feature_index = int(row.feature_index)
+        # The sparse table indexes the original matrix, which can be larger than the sample
+        # table after controls were removed at publish time. An out-of-range index is a
+        # record about a sample that is not in the release, so it is skipped, not fatal.
+        if sample_index >= len(sample_ids) or feature_index >= len(feature_ids):
+            skipped += 1
+            continue
+        sample = sample_ids[sample_index]
+        feature = feature_ids[feature_index]
         counts.setdefault(str(sample), {})[str(feature)] = int(row.count)
     metadata = {
         str(record.get(samples.columns[0])): {c: record.get(c) for c in samples.columns}
