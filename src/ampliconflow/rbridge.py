@@ -25,6 +25,9 @@ from typing import Any, Sequence
 
 from .analysis import AnalysisResult, DEFAULT_PERMUTATIONS
 
+# IndVal below this is a weak association, not an indicator.
+INDVAL_MIN_STATISTIC = 0.5
+
 NMDS_SCRIPT = r"""
 suppressPackageStartupMessages(library(vegan))
 args <- commandArgs(trailingOnly = TRUE)
@@ -321,5 +324,186 @@ def mantel(distance_a, distance_b, names, *, method: str = "spearman",
                     "method": values.get("method")},
             params={"seed": seed, "permutations": permutations, "correlation": method,
                     "engine": "vegan::mantel", "vegan": values.get("vegan_version"),
+                    "r": values.get("r_version")},
+        )
+
+PARTIAL_MANTEL_SCRIPT = r"""
+suppressPackageStartupMessages(library(vegan))
+args <- commandArgs(trailingOnly = TRUE)
+dir <- args[1]
+permutations <- as.integer(args[2])
+seed <- as.integer(args[3])
+method <- args[4]
+read_matrix <- function(name) as.dist(as.matrix(read.delim(file.path(dir, name),
+                                                          row.names = 1, check.names = FALSE)))
+set.seed(seed)
+fit <- mantel.partial(read_matrix("distance.tsv"), read_matrix("distance2.tsv"),
+                      read_matrix("distance3.tsv"), method = method,
+                      permutations = permutations)
+out <- file.path(dir, "result.tsv")
+cat("statistic\t", format(fit$statistic, digits = 10), "\n", sep = "", file = out)
+cat("p\t", format(fit$signif, digits = 10), "\n", sep = "", append = TRUE, file = out)
+cat("vegan_version\t", as.character(packageVersion("vegan")), "\n", sep = "",
+    append = TRUE, file = out)
+cat("r_version\t", R.version.string, "\n", sep = "", append = TRUE, file = out)
+"""
+
+INDVAL_SCRIPT = r"""
+suppressPackageStartupMessages(library(indicspecies))
+args <- commandArgs(trailingOnly = TRUE)
+dir <- args[1]
+permutations <- as.integer(args[2])
+seed <- as.integer(args[3])
+community <- read.delim(file.path(dir, "community.tsv"), row.names = 1, check.names = FALSE)
+groups <- read.delim(file.path(dir, "groups.tsv"), row.names = 1, check.names = FALSE)[[1]]
+set.seed(seed)
+fit <- multipatt(community, groups, func = "IndVal.g", control = how(nperm = permutations))
+out <- file.path(dir, "result.tsv")
+# fit$sign already carries one row per feature, the statistic per group combination and the
+# permutation p-value. Writing it whole is more reliable than re-deriving A*B by index.
+sign <- fit$sign
+write.table(data.frame(feature = rownames(sign), sign, check.names = FALSE),
+            file.path(dir, "indicators.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
+cat("vegan_version\t", as.character(packageVersion("indicspecies")), "\n", sep = "",
+    file = out)
+cat("r_version\t", R.version.string, "\n", sep = "", append = TRUE, file = out)
+"""
+
+PHYLO_SIGNAL_SCRIPT = r"""
+suppressPackageStartupMessages(library(phytools))
+args <- commandArgs(trailingOnly = TRUE)
+dir <- args[1]
+tree <- read.tree(file.path(dir, "tree.nwk"))
+traits <- read.delim(file.path(dir, "traits.tsv"), row.names = 1, check.names = FALSE)[[1]]
+names(traits) <- rownames(read.delim(file.path(dir, "traits.tsv"), row.names = 1,
+                                     check.names = FALSE))
+out <- file.path(dir, "result.tsv")
+k <- phylosig(tree, traits, method = "K", test = TRUE, nsim = 999)
+l <- phylosig(tree, traits, method = "lambda", test = TRUE, nsim = 999)
+cat("blomberg_k\t", format(k$K, digits = 10), "\n", sep = "", file = out)
+cat("blomberg_k_p\t", format(k$P, digits = 10), "\n", sep = "", append = TRUE, file = out)
+cat("pagel_lambda\t", format(l$lambda, digits = 10), "\n", sep = "", append = TRUE, file = out)
+cat("pagel_lambda_p\t", format(l$P, digits = 10), "\n", sep = "", append = TRUE, file = out)
+cat("phytools_version\t", as.character(packageVersion("phytools")), "\n", sep = "",
+    append = TRUE, file = out)
+cat("r_version\t", R.version.string, "\n", sep = "", append = TRUE, file = out)
+"""
+
+
+def partial_mantel(distance_a, distance_b, distance_c, names, *, method: str = "spearman",
+                   permutations: int = DEFAULT_PERMUTATIONS, seed: int = 1) -> AnalysisResult:
+    """Mantel of A against B, controlling for C.
+
+    Without the third matrix a Mantel result between community and environment can be a
+    spatial artifact: both are autocorrelated, and the correlation is geography wearing two
+    hats. Partial Mantel is the cheapest honest control.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        _write_matrix(directory / "distance.tsv", distance_a, names)
+        _write_matrix(directory / "distance2.tsv", distance_b, names)
+        _write_matrix(directory / "distance3.tsv", distance_c, names)
+        code, _, error = _run(PARTIAL_MANTEL_SCRIPT,
+                              [str(directory), str(permutations), str(seed), method], directory)
+        if code != 0:
+            return AnalysisResult("partial_mantel", "not_run",
+                                  f"R failed: {error.strip()[:300]}",
+                                  params={"seed": seed, "permutations": permutations})
+        values = _read_key_values(directory / "result.tsv")
+        return AnalysisResult(
+            "partial_mantel",
+            "ok",
+            values={"r": values.get("statistic"), "p": values.get("p")},
+            params={"seed": seed, "permutations": permutations, "correlation": method,
+                    "engine": "vegan::mantel.partial",
+                    "vegan": values.get("vegan_version"), "r": values.get("r_version")},
+        )
+
+
+def indval(counts, names, labels, *, permutations: int = DEFAULT_PERMUTATIONS,
+           seed: int = 1) -> AnalysisResult:
+    """Indicator species analysis (IndVal.g) through indicspecies::multipatt.
+
+    IndVal combines a feature's specificity to a group with its fidelity within it, so a
+    feature that is exclusive but rare scores low, and so does one that is common but
+    everywhere. That combination is why it is preferred over a plain differential test when
+    the question is "which taxa define this group".
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        features = sorted({f for row in counts.values() for f in row})
+        with (directory / "community.tsv").open("w", encoding="utf-8") as handle:
+            handle.write("sample\t" + "\t".join(features) + "\n")
+            for name in names:
+                row = [str(int(counts[name].get(f, 0))) for f in features]
+                handle.write(name + "\t" + "\t".join(row) + "\n")
+        with (directory / "groups.tsv").open("w", encoding="utf-8") as handle:
+            handle.write("sample\tgroup\n")
+            for name, label in zip(names, labels):
+                handle.write(f"{name}\t{label}\n")
+        code, _, error = _run(INDVAL_SCRIPT, [str(directory), str(permutations), str(seed)],
+                              directory)
+        if code != 0:
+            return AnalysisResult("indval", "not_run", f"R failed: {error.strip()[:300]}",
+                                  params={"seed": seed, "permutations": permutations})
+        values = _read_key_values(directory / "result.tsv")
+        indicators = []
+        path = directory / "indicators.tsv"
+        if path.is_file():
+            lines = path.read_text(encoding="utf-8").splitlines()
+            header = lines[0].split("\t")
+            for line in lines[1:]:
+                parts = line.split("\t")
+                if len(parts) != len(header):
+                    continue
+                row = dict(zip(header, parts))
+                # multipatt returns one row per feature with a statistic per group
+                # combination. The best combination is the one to report, and a feature with
+                # a weak statistic is not an indicator whatever its p-value says.
+                statistics = [float(v) for k, v in row.items()
+                              if k.startswith("s.") and v not in ("", "NA")]
+                best = max(statistics) if statistics else 0.0
+                if best < INDVAL_MIN_STATISTIC:
+                    continue
+                indicators.append({
+                    "feature": row.get("feature"),
+                    "indval": round(best, 4),
+                    "p": row.get("p.value"),
+                })
+            indicators.sort(key=lambda item: -item["indval"])
+        return AnalysisResult(
+            "indval",
+            "ok",
+            values={"indicators": indicators[:100], "count": len(indicators)},
+            params={"seed": seed, "permutations": permutations, "statistic": "IndVal.g",
+                    "engine": "indicspecies::multipatt",
+                    "indicspecies": values.get("vegan_version"),
+                    "r": values.get("r_version")},
+        )
+
+
+def phylogenetic_signal(newick: str, traits: dict[str, float]) -> AnalysisResult:
+    """Blomberg's K and Pagel's lambda through phytools::phylosig."""
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        (directory / "tree.nwk").write_text(newick, encoding="utf-8")
+        with (directory / "traits.tsv").open("w", encoding="utf-8") as handle:
+            handle.write("taxon\tvalue\n")
+            for taxon, value in traits.items():
+                handle.write(f"{taxon}\t{value}\n")
+        code, _, error = _run(PHYLO_SIGNAL_SCRIPT, [str(directory)], directory)
+        if code != 0:
+            return AnalysisResult("phylogenetic_signal", "not_run",
+                                  f"R failed: {error.strip()[:300]}")
+        values = _read_key_values(directory / "result.tsv")
+        return AnalysisResult(
+            "phylogenetic_signal",
+            "ok",
+            values={"blomberg_k": values.get("blomberg_k"),
+                    "blomberg_k_p": values.get("blomberg_k_p"),
+                    "pagel_lambda": values.get("pagel_lambda"),
+                    "pagel_lambda_p": values.get("pagel_lambda_p")},
+            params={"engine": "phytools::phylosig",
+                    "phytools": values.get("phytools_version"),
                     "r": values.get("r_version")},
         )

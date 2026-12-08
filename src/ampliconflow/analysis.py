@@ -880,6 +880,16 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
         jaccard_result.name = "permanova_jaccard"
         jaccard_result.params.update({"factor": factor, "distance": "jaccard"})
         results.append(jaccard_result)
+        if bridge is not None and len(labels) >= MIN_SAMPLES:
+            try:
+                indval_result = bridge.indval(subset, list(subset), labels, seed=seed,
+                                              permutations=permutations)
+                indval_result.params["factor"] = factor
+                results.append(indval_result)
+            except Exception as error:  # noqa: BLE001 - optional, and never fatal
+                results.append(AnalysisResult(
+                    "indval", "not_run", f"{type(error).__name__}: {error}",
+                    params={"factor": factor}))
         if bridge is not None:
             # ANOSIM is reported beside PERMANOVA because reviewers ask for it; where the
             # two disagree, dispersion is usually the reason and PERMDISP says so.

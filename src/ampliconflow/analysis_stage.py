@@ -77,6 +77,12 @@ def write_analysis(
 ) -> dict[str, Any]:
     """Compute the standard analyses and write `analysis/` into the release."""
     directory = Path(out_dir) / "analysis"
+    # A republish must not inherit the previous run's files: stale names (indval-2,
+    # permdisp-4) would be hashed into the manifest and read as current results.
+    if directory.is_dir():
+        import shutil
+
+        shutil.rmtree(directory)
     directory.mkdir(parents=True, exist_ok=True)
     counts = {sample: dict(row) for sample, row in counts_by_sample.items()}
     samples = [sample for sample in counts if sample in sample_rows]
