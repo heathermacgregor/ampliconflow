@@ -92,6 +92,23 @@ where the path model needs a proper specification rather than a hand-rolled fit.
 The lesson recorded here is that a statistical routine is not done when it runs. It is done
 when a case with a known answer reproduces that answer.
 
+## In the release
+
+`ampflow publish` runs the analyses and writes `analysis/` into the release: one JSON per
+analysis, `summary.json`, and `provenance.jsonl` whose entries are chained by `step_id` and
+`parent`. The manifest carries the summary and the chain's hash. The factors are chosen from
+the metadata automatically: present for every sample, at most 20 levels, at most 6 factors,
+which keeps a study with 40 covariates from spawning 120 permutation tests.
+
+The stage is an annex. If numpy or R is missing, or the table is too small, the release is
+still written and `analysis/summary.json` says `skipped` or `failed` with the reason. A
+release that could not be built because a statistic was unavailable is worse than a release
+with a legible gap.
+
+Measured on PRJEB30319: 53 samples, 5 factors detected, 36 analyses written, PCoA with 10
+axes (first at 10.1 percent), PERMANOVA p 0.01 for host subject and 0.865 for oxygenation,
+nine alpha metrics compared per factor, and a 36-step chain whose parent links verify.
+
 ## What is verified
 
 - PCoA on three collinear points explains 100 percent on the first axis and places the ends
