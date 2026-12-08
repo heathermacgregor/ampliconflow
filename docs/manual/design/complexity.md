@@ -21,12 +21,19 @@ count of eigenvalues above the bulk, and the largest eigenvalue with its permuta
   CLR removes the row mean only, so without it the diagonal is not 1 and the trace exceeds p.
   That bug produced a "correlation" eigenvalue of 288.9 for a 133-feature matrix, which is
   impossible, and it inverted a study's conclusion from p = 1.0 to p = 0.005 once fixed.
-- Two nulls. Marchenko-Pastur gives the asymptotic bulk `(1 ± sqrt(p/n))²`; a count-permutation
-  null re-derives CLR for every permutation. The permutation null is the one to quote, because
+- Two nulls. Marchenko-Pastur gives the asymptotic bulk
+
+  $$
+  \lambda_{\pm} = \left(1 \pm \sqrt{p/n}\right)^2 \sigma^2
+  $$
+
+  and a count-permutation null re-derives CLR for every permutation. The permutation null is the one to quote, because
   amplicon counts are sparse and over-dispersed. Permuting CLR columns instead of counts is
   wrong and was measured to be wrong: it reported a null top eigenvalue of 535 against a bulk
   edge of 2.39.
 - The p-value is on the largest eigenvalue, with the count above the bulk reported separately.
+  With $n$ samples and $p$ features the correlation matrix has $\operatorname{tr} C = p$, so
+  $\lambda_{\max} \le p$ always; a larger value means the matrix was not standardised.
   The count saturates at 1 when one dominant axis exists.
 - Gates: at least 200 samples and 500 features (configurable), because the asymptotics need
   both dimensions. Features are capped at 2,000 by variance, and the cap is recorded.
@@ -54,8 +61,8 @@ tiny correlations. Then partitions the connected graph with Leiden, measures mod
 reports component sizes, module sizes and the taxa with the highest betweenness.
 :::
 
-- Edges: Fisher's z per pair, Benjamini-Hochberg across pairs, and an explicit effect-size
-  floor. The floor is reported alongside the 95th percentile of |r| under a count-permutation
+- Edges: Fisher's $z = \operatorname{arctanh}(r)$ per pair with standard error
+  $1/\sqrt{n-3}$, Benjamini-Hochberg across pairs, and an explicit effect-size floor. The floor is reported alongside the 95th percentile of |r| under a count-permutation
   null, so statistical and practical significance are not conflated.
 - No correlation cutoff can force the thresholded matrix inside the bulk when the dominant
   axis is real. Measured on a 133-genus table: at |r| ≥ 0.99 the largest eigenvalue was still
@@ -111,6 +118,10 @@ A nugget above 75 percent of the sill means the variance is mostly unstructured 
 sampling density, and kriging then adds little over the mean. Report the cross-validation
 ratio, not the map: a kriged surface always looks plausible.
 :::
+
+The fitted model is exponential or spherical,
+$\gamma(h) = c_0 + (c - c_0)\left(1 - e^{-h/a}\right)$, where $c_0$ is the nugget, $c$ the
+sill and $a$ the range.
 
 Measured on RMQS Shannon diversity (1,679 samples, 16 km grid): spherical model, range 109 km,
 nugget/sill 0.94, cross-validation RMSE 0.275 against an observed SD of 0.303. The conclusion

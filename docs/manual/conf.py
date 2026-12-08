@@ -26,13 +26,14 @@ extensions = [
     "sphinx_click",
 ]
 
-myst_enable_extensions = ["colon_fence", "deflist"]
+myst_enable_extensions = ["colon_fence", "deflist", "dollarmath", "amsmath"]
 source_suffix = {".md": "markdown", ".rst": "restructuredtext"}
 master_doc = "index"
 exclude_patterns = ["_build"]
 
 autodoc_typehints = "description"
 autodoc_member_order = "bysource"
+math_number_all = False
 napoleon_google_docstring = True
 napoleon_numpy_docstring = False
 
