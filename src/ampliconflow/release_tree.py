@@ -97,11 +97,17 @@ def build_from_release(release_dir: str | Path, *, threads: int = 2, force: bool
     if result is None:
         raise RuntimeError("mafft or FastTree is not installed; no tree built")
 
-    processing = dict(manifest.get("processing") or {})
-    processing["tree"] = {**result.as_dict(), "source": str(source.relative_to(out))}
-    manifest["processing"] = processing
+    refresh_contract(out, manifest, processing)
 
-    # Rebuild the file list from the directory, excluding the files regenerated below.
+
+def refresh_contract(out: Path, manifest: dict[str, Any], processing: dict[str, Any]) -> None:
+    """Rewrite the file list, RO-Crate, checksums and manifest, then validate.
+
+    Shared by every stage that adds or replaces a file in an existing release: the tree
+    builder, the analysis backfill. Without this the manifest describes the previous
+    contents and `validate-release` correctly refuses the release.
+    """
+    manifest["processing"] = processing
     files = [
         {
             "path": str(item.relative_to(out)),
@@ -111,15 +117,13 @@ def build_from_release(release_dir: str | Path, *, threads: int = 2, force: bool
         for item in sorted(out.rglob("*"))
         if item.is_file() and item.name not in GENERATED
     ]
-
-    created_at = manifest.get("created_at") or ""
     crate = out / "ro-crate-metadata.json"
     write_ro_crate(
         crate,
         dataset_id=manifest.get("dataset_id") or out.name,
         title=manifest.get("title") or out.name,
         description=manifest.get("description") or "",
-        created_at=created_at,
+        created_at=manifest.get("created_at") or "",
         license_id=(manifest.get("license") or {}).get("id", "CC-BY-4.0"),
         license_url=(manifest.get("license") or {}).get(
             "url", "https://creativecommons.org/licenses/by/4.0/"
@@ -132,14 +136,13 @@ def build_from_release(release_dir: str | Path, *, threads: int = 2, force: bool
     files.append({"path": crate.name, "bytes": crate.stat().st_size,
                   "sha256": formats.sha256_file(crate)})
     manifest["files"] = files
-    formats.write_json(manifest_path, manifest, pretty_under_bytes=None)
-
-    checksum_lines = [f"{entry['sha256']}  {entry['path']}" for entry in files]
-    (out / "checksums.txt").write_text("\n".join(checksum_lines) + "\n", encoding="utf-8")
-
+    formats.write_json(formats.resolve_json(out / "manifest.json"), manifest,
+                       pretty_under_bytes=None)
+    (out / "checksums.txt").write_text(
+        "\n".join(f"{entry['sha256']}  {entry['path']}" for entry in files) + "\n",
+        encoding="utf-8",
+    )
     require_valid_release(out)
-    return {"tree": str(out / TREE_DIR / "tree.nwk"), "alignment": result.alignment,
-            "files": len(files)}
 
 
 if __name__ == "__main__":
