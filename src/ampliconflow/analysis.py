@@ -549,8 +549,182 @@ def _variance(values: Sequence[float]) -> float:
     return sum((v - mean) ** 2 for v in values) / (len(values) - 1)
 
 
+def _tree_edges(newick: str):
+    """Tip paths and, inverted, the tips under each edge. Both are needed for PD and UniFrac."""
+    try:
+        from .tree import _edges_to_root, parse_newick
+    except ImportError:  # imported as a flat module by the numeric tests
+        from tree_src import _edges_to_root, parse_newick
+    root = parse_newick(newick)
+    paths = _edges_to_root(root)
+    below: dict[str, set[str]] = {}
+    lengths: dict[str, float] = {}
+    for tip, path in paths.items():
+        for key, length in path:
+            below.setdefault(key, set()).add(tip)
+            lengths[key] = length
+    return paths, below, lengths
+
+
+def faith_pd_table(table, newick: str) -> AnalysisResult:
+    """Faith's PD per sample, as a branch length and as a share of the tree."""
+    try:
+        from .tree import faith_pd, tree_length
+    except ImportError:
+        from tree_src import faith_pd, tree_length
+    total = tree_length(newick)
+    rows = {sample: {"faith_pd": faith_pd(newick, row),
+                     "faith_pd_fraction": round(faith_pd(newick, row) / total, 6) if total else None}
+            for sample, row in table.items()}
+    return AnalysisResult(
+        "faith_pd",
+        "ok",
+        values={"samples": rows, "tree_length": total},
+        params={"tree_length": total, "presence_only": True},
+    )
+
+
+def unifrac(table, newick: str, *, weighted: bool = False) -> tuple[list[list[float]], AnalysisResult]:
+    """UniFrac distance: shared branch length, unweighted by presence or weighted by abundance.
+
+    Unweighted UniFrac is a Jaccard on branch sets: it asks whether two samples reach the same
+    branches at all, so one read of a taxon counts as much as a thousand. Weighted UniFrac
+    multiplies each branch by the difference in the share of reads below it, so a rare
+    lineage contributes little. They answer different questions and a study can pass one and
+    fail the other.
+    """
+    paths, below, lengths = _tree_edges(newick)
+    samples = [sample for sample in table if any(tip in paths for tip in table[sample])]
+    totals = {sample: sum(value for tip, value in table[sample].items() if tip in paths) or 1
+              for sample in samples}
+    if weighted:
+        clade_share: dict[str, dict[str, float]] = {}
+        for sample in samples:
+            shares: dict[str, float] = {}
+            for tip, value in table[sample].items():
+                if tip not in paths:
+                    continue
+                for key, _ in paths[tip]:
+                    shares[key] = shares.get(key, 0.0) + value / totals[sample]
+            clade_share[sample] = shares
+        matrix: list[list[float]] = []
+        for a in samples:
+            row: list[float] = []
+            for b in samples:
+                numerator = 0.0
+                denominator = 0.0
+                for key, length in lengths.items():
+                    pa = clade_share[a].get(key, 0.0)
+                    pb = clade_share[b].get(key, 0.0)
+                    numerator += length * abs(pa - pb)
+                    denominator += length * (pa + pb)
+                row.append(0.0 if denominator == 0 else numerator / denominator)
+            matrix.append(row)
+    else:
+        sets = {sample: {key for tip in table[sample] if tip in paths for key, _ in paths[tip]}
+                for sample in samples}
+        matrix = []
+        for a in samples:
+            row = []
+            for b in samples:
+                union = sets[a] | sets[b]
+                shared = sets[a] & sets[b]
+                total = sum(lengths[key] for key in union)
+                row.append(0.0 if total == 0 else 1 - sum(lengths[key] for key in shared) / total)
+            matrix.append(row)
+    step = AnalysisResult(
+        "unifrac_weighted" if weighted else "unifrac_unweighted",
+        "ok",
+        values={"samples": samples, "distances": [[round(v, 6) for v in row] for row in matrix]},
+        params={"weighted": weighted, "tree_length": round(sum(lengths.values()), 6)},
+    )
+    return matrix, step
+
+
+def permanova_model(distances, design: dict[str, Sequence[Any]], *, term: str | None = None,
+                    permutations: int = DEFAULT_PERMUTATIONS, seed: int = 1) -> AnalysisResult:
+    """Distance-based linear model with one F test per term, marginal to the others.
+
+    The Gower-centred matrix is the response. Each term's sum of squares is the difference
+    between the fit with and without that term, which is what "marginal" means and is the
+    question a reader actually wants answered: does this factor explain anything the others
+    do not. Permuting rows of the design gives the null; the seed is recorded.
+    """
+    np = _numpy()
+    names = [name for name in design if name != term]
+    rows = len(next(iter(design.values())))
+    d = np.asarray(distances, dtype=float)
+    n = d.shape[0]
+    if n != rows:
+        raise ValueError("design rows do not match the distance matrix")
+    j = np.eye(n) - np.ones((n, n)) / n
+    g = -0.5 * j @ (d ** 2) @ j
+
+    def matrix_for(terms: Sequence[str], values: dict[str, Sequence[Any]] | None = None):
+        columns = [np.ones((n, 1))]
+        for name in terms:
+            labels = (values or design)[name]
+            levels = sorted({str(v) for v in labels})
+            for level in levels[1:]:
+                columns.append(np.asarray([1.0 if str(v) == level else 0.0 for v in labels])[:, None])
+        return np.hstack(columns)
+
+    def ss(x) -> float:
+        projection = x @ np.linalg.pinv(x.T @ x) @ x.T
+        return float((projection * g).sum())
+
+    full_terms = names
+    full = ss(matrix_for(full_terms))
+    total_ss = float(g.trace())
+    residual_df = n - matrix_for(full_terms).shape[1]
+    results = []
+    generator = np.random.default_rng(seed)
+    for name in full_terms:
+        reduced = ss(matrix_for([t for t in full_terms if t != name]))
+        term_ss = full - reduced
+        df_term = matrix_for(full_terms).shape[1] - matrix_for([t for t in full_terms if t != name]).shape[1]
+        if residual_df <= 0:
+            results.append(AnalysisResult(name, "not_run", "no residual degrees of freedom",
+                                          params={"factor": name}))
+            continue
+        if term_ss <= 0:
+            # The term adds nothing beyond the others. That is a real answer, not a failure:
+            # the factor is not confounded, it is empty given the rest of the model.
+            results.append(AnalysisResult(name, "ok",
+                                          values={"pseudo_f": 0.0, "p": 1.0, "ss": 0.0,
+                                                  "r2": 0.0, "df": 0},
+                                          params={"factor": name, "model": "marginal",
+                                                  "permutations": permutations, "seed": seed,
+                                                  "terms": full_terms}))
+            continue
+        observed = (term_ss / df_term) / ((total_ss - full) / residual_df)
+        exceed = 0
+        for _ in range(permutations):
+            shuffled = {k: list(generator.permutation(v)) for k, v in design.items()}
+            perm_full = ss(matrix_for(full_terms, shuffled))
+            perm_reduced = ss(matrix_for([t for t in full_terms if t != name], shuffled))
+            perm_stat = ((perm_full - perm_reduced) / df_term) / ((total_ss - perm_full) / residual_df)
+            if perm_stat >= observed:
+                exceed += 1
+        results.append(AnalysisResult(
+            name, "ok",
+            values={"pseudo_f": round(float(observed), 4),
+                    "p": round((exceed + 1) / (permutations + 1), 4),
+                    "ss": round(term_ss, 6),
+                    "r2": round(term_ss / total_ss, 4) if total_ss else None,
+                    "df": int(df_term)},
+            params={"factor": name, "model": "marginal", "permutations": permutations,
+                    "seed": seed, "terms": full_terms},
+        ))
+    return AnalysisResult("permanova_model", "ok",
+                          values={"terms": [r.as_dict() for r in results],
+                                  "r2_total": round(full / total_ss, 4) if total_ss else None},
+                          params={"permutations": permutations, "seed": seed})
+
+
 def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str] = (),
-            permutations: int = DEFAULT_PERMUTATIONS, seed: int = 1) -> list[AnalysisResult]:
+            permutations: int = DEFAULT_PERMUTATIONS, seed: int = 1,
+            newick: str | None = None) -> list[AnalysisResult]:
     """Run the standard set on a count table.
 
     `table` maps sample to feature to count. `metadata` maps sample to its covariate row.
@@ -572,6 +746,14 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
     presence_distances, _ = jaccard(subset)
     alpha_result = alpha_diversity(subset, rarefy="min", seed=seed)
     results.append(alpha_result)
+    unifrac_weighted = None
+    if newick:
+        # Phylogenetic metrics need the tree, so they are reported only when one exists and
+        # its absence is not an error: the rest of the analysis stands without it.
+        results.append(faith_pd_table(subset, newick))
+        _, weighted_step = unifrac(subset, newick, weighted=True)
+        results.append(weighted_step)
+        unifrac_weighted = weighted_step.values["distances"]
     results.append(rarefaction_curve(subset, seed=seed))
     results.append(pcoa(distances))
     clr_values, _ = clr(subset)
@@ -605,8 +787,35 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
         jaccard_result.name = "permanova_jaccard"
         jaccard_result.params.update({"factor": factor, "distance": "jaccard"})
         results.append(jaccard_result)
+        if unifrac_weighted is not None:
+            unifrac_result = permanova(unifrac_weighted, labels, permutations=permutations,
+                                       seed=seed)
+            unifrac_result.name = "permanova_unifrac_weighted"
+            unifrac_result.params.update({"factor": factor, "distance": "unifrac-weighted"})
+            results.append(unifrac_result)
         if alpha_result is not None:
             tested = group_tests(alpha_result, metadata, factor)
             if tested.status == "ok":
                 results.append(tested)
+    factor_list = [f for f in factors]
+    if len(factor_list) >= 2:
+        design = {}
+        for name in factor_list:
+            values = [metadata[sample].get(name) for sample in clr_values]
+            if all(value not in (None, "") for value in values):
+                design[name] = [str(value) for value in values]
+        if len(design) >= 2:
+            model = permanova_model(distances, design, permutations=permutations, seed=seed)
+            # Benjamini-Hochberg across the terms of one model.
+            terms = model.values["terms"]
+            p_values = [(t["values"].get("p"), i) for i, t in enumerate(terms)
+                        if isinstance(t, dict) and t.get("values")]
+            usable = sorted((p, i) for p, i in p_values if p is not None)
+            previous = 1.0
+            count = len(usable)
+            for rank, (p_value, index) in enumerate(reversed(usable), start=1):
+                adjusted = min(previous, p_value * count / (count - rank + 1))
+                terms[index]["values"]["p_adjusted"] = round(adjusted, 4)
+                previous = adjusted
+            results.append(model)
     return results
