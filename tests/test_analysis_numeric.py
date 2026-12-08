@@ -3,8 +3,8 @@
 import math
 import random
 
-from analysis import (alpha_diversity, analyse, jaccard, pcoa, permanova, permdisp,
-                      rarefaction_curve)
+from analysis import (ALPHA_CATEGORIES, alpha_diversity, analyse, fisher_alpha, group_tests,
+                      jaccard, pcoa, permanova, permdisp, rarefaction_curve)
 from transforms import bray_curtis
 
 
@@ -58,19 +58,25 @@ def test_permanova_null():
 
 
 def test_permdisp():
-    # With 6 per group the dispersion statistic is too noisy to bet on, so the sample size
-    # is raised and the test compares the two F values as well as the p values.
-    quiet, quiet_meta = _two_block_table(spread=1, groups=(20, 20))
-    noisy, noisy_meta = _two_block_table(spread=3, groups=(20, 20))
-    labels_q = [quiet_meta[s]["group"] for s in quiet]
-    labels_n = [noisy_meta[s]["group"] for s in noisy]
-    dq, _ = bray_curtis(quiet)
-    dn, _ = bray_curtis(noisy)
-    rq = permdisp(dq, labels_q, permutations=199)
-    rn = permdisp(dn, labels_n, permutations=199)
-    assert rn.values["f"] > rq.values["f"], (rq.values, rn.values)
-    assert rq.values["p"] > 0.05, rq.values
-    print("permdisp ok", rq.values["f"], rn.values["f"], rq.values["p"], rn.values["p"])
+    # Two groups with the same mean composition, one spread and one tight. Equal jitter on
+    # different mean compositions does not give equal dispersion in Bray-Curtis space, so
+    # the case is built directly rather than assumed from the generator.
+    table, meta = {}, {}
+    rng = random.Random(11)
+    for i in range(20):
+        table[f"spread{i}"] = {"f1": 50 + rng.randint(-20, 20), "f2": 50 + rng.randint(-20, 20)}
+        meta[f"spread{i}"] = {"group": "spread"}
+    for i in range(20):
+        table[f"tight{i}"] = {"f1": 50, "f2": 50}
+        meta[f"tight{i}"] = {"group": "tight"}
+    labels = [meta[s]["group"] for s in table]
+    distances, _ = bray_curtis(table)
+    result = permdisp(distances, labels, permutations=199)
+    assert result.status == "ok"
+    means = result.values["mean_distance_to_centroid"]
+    assert means["spread"] > means["tight"], means
+    assert result.values["p"] <= 0.01, result.values
+    print("permdisp ok", result.values["f"], result.values["p"], means)
 
 
 def test_alpha_known():
@@ -130,6 +136,48 @@ def test_rarefaction_curve():
     print("rarefaction curve ok", curve)
 
 
+def test_fisher_alpha():
+    # One feature is not amenable: fewer features than reads squared, alpha stays small.
+    assert fisher_alpha(1, 10) == 0.0
+    # Verify the solution rather than a remembered number: a must satisfy a ln(1+N/a) = S.
+    value = fisher_alpha(10, 100)
+    residual = value * math.log1p(100 / value) - 10
+    assert abs(residual) < 1e-6, (value, residual)
+    print("fisher alpha ok", round(value, 4))
+
+
+def test_group_tests_two_levels():
+    table, meta = _two_block_table(groups=(8, 8))
+    alpha = alpha_diversity(table, rarefy="min")
+    result = group_tests(alpha, meta, "group")
+    assert result.status == "ok"
+    shannon = [t for t in result.values["tests"] if t["metric"] == "shannon"][0]
+    assert "t_p" in shannon and "u_p" in shannon and "cohens_d" in shannon
+    print("group tests 2 levels ok", shannon["t_p"], shannon["u_p"])
+
+
+def test_group_tests_three_levels():
+    table = {f"s{i}": {"f1": 10 + i, "f2": 20 - i} for i in range(12)}
+    meta = {s: {"group": ["A", "B", "C"][i % 3]} for i, s in enumerate(table)}
+    alpha = alpha_diversity(table, rarefy="min")
+    result = group_tests(alpha, meta, "group")
+    assert result.status == "ok"
+    entry = [t for t in result.values["tests"] if t["metric"] == "observed"][0]
+    assert "f_p" in entry and "h_p" in entry and "eta_squared" in entry
+    assert all("p_adjusted" in t for t in result.values["tests"])
+    # A metric with zero variance must not serialise as NaN.
+    assert all(not (isinstance(v, float) and v != v) for t in result.values["tests"] for v in t.values())
+    print("group tests 3 levels ok", entry["f_p"], entry["h_p"])
+
+
+def test_alpha_categories():
+    assert "shannon" in ALPHA_CATEGORIES["diversity"]
+    assert "chao1" in ALPHA_CATEGORIES["richness"]
+    assert "berger_parker" in ALPHA_CATEGORIES["dominance"]
+    assert "pielou" in ALPHA_CATEGORIES["evenness"]
+    print("alpha categories ok")
+
+
 def test_gates():
     table = {f"s{i}": {"f1": 10, "f2": 5} for i in range(5)}
     meta = {s: {"group": "A" if i < 3 else "B"} for i, s in enumerate(table)}
@@ -150,6 +198,10 @@ def test_analyse_full():
 
 
 if __name__ == "__main__":
+    test_alpha_categories()
+    test_fisher_alpha()
+    test_group_tests_two_levels()
+    test_group_tests_three_levels()
     test_coverage_and_dominance()
     test_jaccard()
     test_rarefaction_curve()

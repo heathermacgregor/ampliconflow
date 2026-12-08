@@ -201,19 +201,25 @@ def hellinger(counts: Counts) -> tuple[dict[str, dict[str, float]], TransformSte
 
 
 def bray_curtis(counts: Counts) -> tuple[list[list[float]], TransformStep]:
-    """Bray-Curtis dissimilarity between samples, on the raw counts.
+    """Bray-Curtis dissimilarity between samples, computed on proportions.
+
+    The counts are closed first. On raw counts Bray-Curtis is not depth invariant: a sample
+    and its exact double would come out at 0.33 rather than 0, because the numerator and
+    denominator scale differently. Closing to proportions removes that, which matters
+    because libraries in one study routinely differ tenfold.
 
     Bray-Curtis is bounded in [0, 1] and does not require a log, so zeros are not a problem
     and no replacement is used. The diagonal is zero.
     """
     samples = list(counts)
     features = sorted({feature for row in counts.values() for feature in row})
+    totals = {sample: sum(counts[sample].values()) or 1 for sample in samples}
     matrix: list[list[float]] = []
     for a in samples:
         row_values: list[float] = []
-        row_a = counts[a]
+        row_a = {f: counts[a].get(f, 0) / totals[a] for f in features}
         for b in samples:
-            row_b = counts[b]
+            row_b = {f: counts[b].get(f, 0) / totals[b] for f in features}
             numerator = sum(abs(row_a.get(f, 0) - row_b.get(f, 0)) for f in features)
             denominator = sum(row_a.get(f, 0) + row_b.get(f, 0) for f in features)
             row_values.append(0.0 if denominator == 0 else numerator / denominator)
@@ -226,6 +232,197 @@ def bray_curtis(counts: Counts) -> tuple[list[list[float]], TransformStep]:
         note="dissimilarity matrix; zeros need no replacement",
     )
     return matrix, step
+
+
+# ---------------------------------------------------------------------------
+# Normalisations that change what "abundance" means, each with its assumption stated.
+# ---------------------------------------------------------------------------
+
+
+def tss(counts: Counts):
+    """Total sum scaling: plain proportions. The same operation as `relative`."""
+    return relative(counts)
+
+
+def alr(counts: Counts, *, reference: str | None = None,
+        delta_multiplier: float = ZERO_REPLACEMENT):
+    """Additive log-ratio against one reference feature.
+
+    ALR keeps n-1 coordinates instead of n, so the reference feature carries no information
+    of its own. That is fine when there is a natural reference (a spike-in, an internal
+    control) and arbitrary otherwise, which is why ILR exists.
+    """
+    proportions, _ = relative(counts)
+    features = sorted({f for row in proportions.values() for f in row})
+    if not features:
+        raise ValueError("empty table")
+    ref = reference or features[0]
+    if ref not in features:
+        raise ValueError(f"reference {ref!r} is not a feature")
+    out: dict[str, dict[str, float]] = {}
+    for sample, row in proportions.items():
+        filled = _replace_zeros(row, delta_multiplier)
+        base = filled[ref]
+        out[sample] = {f: math.log(value / base) for f, value in filled.items() if f != ref}
+    step = TransformStep(
+        stage="transform:alr",
+        params={"reference": ref, "zero_handling": "multiplicative_replacement",
+                "delta_multiplier": delta_multiplier},
+        input_shape=_shape(counts),
+        output_shape=(len(out), max((len(r) for r in out.values()), default=0)),
+        note="n-1 coordinates; the reference carries no information",
+    )
+    return out, step
+
+
+def ilr(counts: Counts, *, delta_multiplier: float = ZERO_REPLACEMENT):
+    """Isometric log-ratio on a Helmert basis.
+
+    The Helmert ordering is arbitrary but orthonormal, so the ILR coordinates preserve
+    Aitchison distance exactly and the transform is invertible. Unlike ALR, no feature is
+    treated as a reference, which is what makes ILR the default choice for modelling.
+    """
+    proportions, _ = relative(counts)
+    features = sorted({f for row in proportions.values() for f in row})
+    out: dict[str, dict[str, float]] = {}
+    for sample, row in proportions.items():
+        filled = _replace_zeros(row, delta_multiplier)
+        logs = [math.log(filled[f]) for f in features]
+        coordinates: dict[str, float] = {}
+        for index in range(1, len(features)):
+            numerator = sum(logs[:index]) / index
+            weight = math.sqrt(index / (index + 1))
+            coordinates[f"ilr{index}"] = weight * (numerator - logs[index])
+        out[sample] = coordinates
+    step = TransformStep(
+        stage="transform:ilr",
+        params={"basis": "helmert", "zero_handling": "multiplicative_replacement",
+                "delta_multiplier": delta_multiplier},
+        input_shape=_shape(counts),
+        output_shape=(len(out), max(0, len(features) - 1)),
+        note="orthonormal basis; preserves Aitchison distance",
+    )
+    return out, step
+
+
+def rle(counts: Counts, *, pseudocount: float = 0.5):
+    """Relative log expression size factors (edgeR's RLE), per sample.
+
+    For each feature, the median ratio of that feature's count in a sample to its geometric
+    mean across samples. The sample's size factor is the median of those ratios. The
+    assumption is that most features are not differentially abundant, which fails when a
+    study is dominated by a few taxa.
+    """
+    samples = list(counts)
+    features = sorted({f for row in counts.values() for f in row})
+    matrix = [[float(counts[s].get(f, 0)) + pseudocount for f in features] for s in samples]
+    logs = [[math.log(value) for value in row] for row in matrix]
+    geometric = []
+    for index in range(len(features)):
+        geometric.append(sum(row[index] for row in logs) / max(len(logs), 1))
+    factors: dict[str, float] = {}
+    for sample, row in zip(samples, logs):
+        ratios = [value - geometric[i] for i, value in enumerate(row)]
+        ratios.sort()
+        mid = len(ratios) // 2
+        median = ratios[mid] if len(ratios) % 2 else (ratios[mid - 1] + ratios[mid]) / 2
+        factors[sample] = math.exp(median)
+    step = TransformStep(
+        stage="transform:rle",
+        params={"pseudocount": pseudocount, "reference": "geometric mean per feature"},
+        input_shape=_shape(counts),
+        output_shape=(len(samples), 1),
+        note="size factors; assumes most features are not differential",
+    )
+    return factors, step
+
+
+def tmm(counts: Counts, *, reference: str | None = None, log_ratio_trim: float = 0.3,
+        sum_trim: float = 0.05, pseudocount: float = 0.5):
+    """Trimmed mean of M-values size factors (edgeR's TMM).
+
+    Trims the most extreme log-ratios and the most extreme abundances before taking a
+    weighted mean, so a handful of differentially abundant features cannot drag the size
+    factor. More robust than RLE when the "most features unchanged" assumption is only
+    roughly true. TMM normalises composition, not depth: two samples with identical
+    composition at different depth receive the same factor, while RLE and CSS scale with
+    depth. That difference is why more than one method is offered.
+    """
+    samples = list(counts)
+    features = sorted({f for row in counts.values() for f in row})
+    libraries = {s: sum(counts[s].get(f, 0) for f in features) for s in samples}
+    ref = reference or samples[0]
+    if ref not in libraries:
+        raise ValueError(f"reference sample {ref!r} not present")
+    ref_total = libraries[ref] or 1.0
+    factors: dict[str, float] = {}
+    for sample in samples:
+        total = libraries[sample] or 1.0
+        records = []
+        for feature in features:
+            a = float(counts[sample].get(feature, 0)) + pseudocount
+            b = float(counts[ref].get(feature, 0)) + pseudocount
+            m = math.log2((a / total) / (b / ref_total))
+            level = 0.5 * math.log2((a / total) * (b / ref_total))
+            weight = (total - a) / (total * a) + (ref_total - b) / (ref_total * b)
+            records.append((m, level, weight))
+        if not records:
+            factors[sample] = 1.0
+            continue
+        by_m = sorted(records, key=lambda item: item[0])
+        by_a = sorted(records, key=lambda item: item[1])
+        keep_m = by_m[int(len(by_m) * log_ratio_trim): len(by_m) - int(len(by_m) * log_ratio_trim) or None]
+        keep_a = by_a[int(len(by_a) * sum_trim): len(by_a) - int(len(by_a) * sum_trim) or None]
+        allowed = {id(item) for item in keep_m} & {id(item) for item in keep_a}
+        chosen = [item for item in records if id(item) in allowed]
+        if not chosen:
+            factors[sample] = 1.0
+            continue
+        numerator = sum(item[0] / item[2] for item in chosen)
+        denominator = sum(1 / item[2] for item in chosen)
+        factors[sample] = 2 ** (numerator / denominator)
+    step = TransformStep(
+        stage="transform:tmm",
+        params={"reference": ref, "log_ratio_trim": log_ratio_trim, "sum_trim": sum_trim,
+                "pseudocount": pseudocount},
+        input_shape=_shape(counts),
+        output_shape=(len(samples), 1),
+        note="size factors; trimmed to resist differential features",
+    )
+    return factors, step
+
+
+def css(counts: Counts, *, quantile: float = 0.5):
+    """Cumulative sum scaling (metagenomeSeq), per sample.
+
+    The scaling factor is the cumulative count up to a quantile of each sample's own
+    abundance distribution, which adapts to library composition instead of library size.
+    """
+    samples = list(counts)
+    features = sorted({f for row in counts.values() for f in row})
+    factors: dict[str, float] = {}
+    for sample in samples:
+        values = sorted((float(counts[sample].get(f, 0)) for f in features), reverse=True)
+        total = sum(values)
+        if total <= 0:
+            factors[sample] = 0.0
+            continue
+        cumulative = 0.0
+        chosen = 0.0
+        for value in values:
+            cumulative += value
+            if cumulative / total >= quantile:
+                chosen = cumulative
+                break
+        factors[sample] = chosen or total
+    step = TransformStep(
+        stage="transform:css",
+        params={"quantile": quantile},
+        input_shape=_shape(counts),
+        output_shape=(len(samples), 1),
+        note="scaling factors; adapts to composition, not depth",
+    )
+    return factors, step
 
 
 def chain(counts: Counts, *, steps: Iterable[str] = ("prevalence", "relative", "clr")):

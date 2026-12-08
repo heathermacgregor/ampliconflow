@@ -13,6 +13,7 @@ qc-gate
 tree
 platform
 analysis
+statistics-scope
 provenance-record
 ```
 

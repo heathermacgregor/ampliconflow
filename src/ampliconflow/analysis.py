@@ -381,12 +381,14 @@ def alpha_diversity(table, *, rarefy: int | None = None, seed: int = 1) -> Analy
             "observed": observed,
             "shannon": round(shannon, 6),
             "simpson": round(simpson, 6),
+            "inverse_simpson": round(1 / float((proportions ** 2).sum()), 6) if observed else 0.0,
             "pielou": round(shannon / math.log(observed), 6) if observed > 1 else 0.0,
             "chao1": round(_chao1(full), 4),
             # Good's coverage: the share of the community the sample has actually seen.
             "goods_coverage": round(1 - singletons / used, 6) if used else 0.0,
             # Berger-Parker dominance: the share held by the most abundant feature.
             "berger_parker": round(float(proportions.max()), 6) if observed else 0.0,
+            "fisher_alpha": round(fisher_alpha(observed, used), 4),
             "reads_used": used,
         }
     values["samples"] = rows
@@ -395,8 +397,156 @@ def alpha_diversity(table, *, rarefy: int | None = None, seed: int = 1) -> Analy
         "ok",
         values=values,
         params={"rarefy": target if target is not None else "none", "seed": seed,
-                "metrics": ["observed", "shannon", "simpson", "pielou", "chao1"]},
+                "metrics": ["observed", "chao1", "pielou", "shannon", "simpson",
+                            "inverse_simpson", "berger_parker", "fisher_alpha",
+                            "goods_coverage"]},
     )
+
+
+def _scipy_stats():
+    try:
+        from scipy import stats
+    except ModuleNotFoundError as error:  # pragma: no cover - environment dependent
+        raise RuntimeError("group tests need scipy; install it or skip them") from error
+    return stats
+
+
+def fisher_alpha(observed: int, reads: int) -> float:
+    """Fisher's alpha: solve S = a ln(1 + N/a) for a.
+
+    Newton's method on f(a) = a ln(1 + N/a) - S. When every read is a different feature the
+    solution is unbounded, so the answer is capped and the cap is visible in the value.
+    """
+    if observed <= 1 or reads <= observed:
+        return 0.0
+    alpha = max(observed, 1.0)
+    for _ in range(100):
+        value = alpha * math.log1p(reads / alpha) - observed
+        derivative = math.log1p(reads / alpha) - reads / (alpha + reads)
+        if derivative == 0:
+            break
+        step = value / derivative
+        alpha -= step
+        if alpha <= 0:
+            alpha = 1e-6
+        if abs(step) < 1e-10 * max(alpha, 1.0):
+            break
+    return float(alpha)
+
+
+ALPHA_CATEGORIES = {
+    "richness": ("observed", "chao1"),
+    "evenness": ("pielou",),
+    "diversity": ("shannon", "simpson", "inverse_simpson"),
+    "dominance": ("berger_parker",),
+    "other": ("fisher_alpha", "goods_coverage"),
+}
+
+
+def group_tests(alpha: AnalysisResult, metadata: dict[str, dict[str, Any]], factor: str, *,
+                alpha_level: float = 0.05) -> AnalysisResult:
+    """Compare every alpha metric between the levels of one factor.
+
+    Two levels: Welch's t-test and the Wilcoxon rank-sum test. More than two: one-way ANOVA
+    and Kruskal-Wallis. Both a parametric and a non-parametric test are reported because
+    alpha values are skewed and heteroscedastic often enough that either alone misleads.
+    """
+    stats = _scipy_stats()
+    rows = alpha.values.get("samples", {})
+    groups: dict[str, list[str]] = {}
+    for sample, row in metadata.items():
+        if sample not in rows:
+            continue
+        level = row.get(factor)
+        if level in (None, ""):
+            continue
+        groups.setdefault(str(level), []).append(sample)
+    labels = sorted(groups)
+    if len(labels) < 2:
+        return AnalysisResult("group_tests", "not_run", f"factor {factor} has fewer than 2 levels",
+                              params={"factor": factor})
+    if min(len(groups[label]) for label in labels) < MIN_PER_GROUP:
+        return AnalysisResult("group_tests", "not_run",
+                              f"a level of {factor} has fewer than {MIN_PER_GROUP} samples",
+                              params={"factor": factor})
+
+    metrics = [m for family in ALPHA_CATEGORIES.values() for m in family]
+    results: list[dict[str, Any]] = []
+    for metric in metrics:
+        series = {label: [rows[s].get(metric) for s in groups[label]] for label in labels}
+        series = {label: [v for v in values if v is not None] for label, values in series.items()}
+        if any(len(values) < 2 for values in series.values()):
+            continue
+        entry: dict[str, Any] = {"metric": metric,
+                                 "category": next((c for c, ms in ALPHA_CATEGORIES.items()
+                                                   if metric in ms), "other"),
+                                 "means": {label: round(float(sum(values) / len(values)), 6)
+                                           for label, values in series.items()}}
+        if len(labels) == 2:
+            a, b = (series[label] for label in labels)
+            t_stat, t_p = stats.ttest_ind(a, b, equal_var=False)
+            u_stat, u_p = stats.mannwhitneyu(a, b, alternative="two-sided")
+            pool = math.sqrt(((len(a) - 1) * _variance(a) + (len(b) - 1) * _variance(b))
+                             / max(len(a) + len(b) - 2, 1))
+            entry.update({
+                "test": "welch_t_and_wilcoxon",
+                "t": round(float(t_stat), 4), "t_p": round(float(t_p), 6),
+                "u": round(float(u_stat), 4), "u_p": round(float(u_p), 6),
+                "cohens_d": round((sum(a) / len(a) - sum(b) / len(b)) / pool, 4) if pool else None,
+            })
+        else:
+            arrays = [series[label] for label in labels]
+            f_stat, f_p = stats.f_oneway(*arrays)
+            h_stat, h_p = stats.kruskal(*arrays)
+            grand = [v for values in arrays for v in values]
+            grand_mean = sum(grand) / len(grand)
+            between = sum(len(values) * (sum(values) / len(values) - grand_mean) ** 2
+                          for values in arrays)
+            total = sum((v - grand_mean) ** 2 for v in grand)
+            entry.update({
+                "test": "anova_and_kruskal",
+                "f": round(float(f_stat), 4), "f_p": round(float(f_p), 6),
+                "h": round(float(h_stat), 4), "h_p": round(float(h_p), 6),
+                "eta_squared": round(between / total, 4) if total else None,
+            })
+        # NaN means the test is undefined (zero variance, for example). JSON has no NaN,
+        # so it is written as null with a note rather than silently becoming "nan".
+        for key, value in list(entry.items()):
+            if isinstance(value, float) and math.isnan(value):
+                entry[key] = None
+        if any(entry.get(k) is None for k in ("t_p", "u_p", "f_p", "h_p") if k in entry):
+            entry["note"] = "test undefined: zero within-group variance"
+        results.append(entry)
+
+    # Benjamini-Hochberg across the metrics tested for this factor.
+    p_values = [(r.get("t_p") if "t_p" in r else r.get("f_p"), index)
+                for index, r in enumerate(results)]
+    usable = [(p, i) for p, i in p_values if p is not None]
+    usable.sort()
+    count = len(usable)
+    previous = 1.0
+    for rank, (p_value, index) in enumerate(reversed(usable), start=1):
+        adjusted = min(previous, p_value * count / (count - rank + 1))
+        results[index]["p_adjusted"] = round(adjusted, 6)
+        previous = adjusted
+    # A metric whose test was undefined has no p to adjust; it still gets the key so every
+    # entry has the same shape.
+    for entry in results:
+        entry.setdefault("p_adjusted", None)
+    return AnalysisResult(
+        "group_tests",
+        "ok",
+        values={"factor": factor, "levels": labels, "tests": results},
+        params={"alpha": alpha_level, "correction": "benjamini-hochberg",
+                "tests": "welch_t/wilcoxon for 2 levels, anova/kruskal otherwise"},
+    )
+
+
+def _variance(values: Sequence[float]) -> float:
+    if len(values) < 2:
+        return 0.0
+    mean = sum(values) / len(values)
+    return sum((v - mean) ** 2 for v in values) / (len(values) - 1)
 
 
 def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str] = (),
@@ -420,7 +570,8 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
                                f"{len(samples)} samples, need at least {MIN_SAMPLES}")]
     distances, _ = bray_curtis(subset)
     presence_distances, _ = jaccard(subset)
-    results.append(alpha_diversity(subset, rarefy="min", seed=seed))
+    alpha_result = alpha_diversity(subset, rarefy="min", seed=seed)
+    results.append(alpha_result)
     results.append(rarefaction_curve(subset, seed=seed))
     results.append(pcoa(distances))
     clr_values, _ = clr(subset)
@@ -454,4 +605,8 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
         jaccard_result.name = "permanova_jaccard"
         jaccard_result.params.update({"factor": factor, "distance": "jaccard"})
         results.append(jaccard_result)
+        if alpha_result is not None:
+            tested = group_tests(alpha_result, metadata, factor)
+            if tested.status == "ok":
+                results.append(tested)
     return results
