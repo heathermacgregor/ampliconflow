@@ -75,7 +75,8 @@ def _top_eigenvalue(np, matrix: np.ndarray) -> float:
 
 
 def rmt_network(counts: Mapping[str, Mapping[str, int]], *, delta_multiplier: float = 0.65,
-                max_nodes: int = MAX_NODES, tolerance: float = 1e-3) -> NetworkResult:
+                max_nodes: int = MAX_NODES, tolerance: float = 1e-3,
+                min_abs_r: float = MIN_ABS_R) -> NetworkResult:
     """Denoise by the bulk edge, then threshold edges to stay inside it."""
     np = _numpy()
     np, correlation, samples, features = _correlation(counts, delta_multiplier)
@@ -94,6 +95,8 @@ def rmt_network(counts: Mapping[str, Mapping[str, int]], *, delta_multiplier: fl
         features = [features[i] for i in keep]
         p = len(features)
 
+    raw_counts = np.asarray([[float(counts[sample].get(feature, 0)) for feature in features]
+                             for sample in samples])
     eigenvalues, eigenvectors = np.linalg.eigh(correlation)
     order = np.argsort(eigenvalues)[::-1]
     eigenvalues = eigenvalues[order]
@@ -128,7 +131,34 @@ def rmt_network(counts: Mapping[str, Mapping[str, int]], *, delta_multiplier: fl
     ranks = np.empty_like(order)
     ranks[order] = np.arange(1, len(p_values) + 1)
     adjusted = p_values * len(p_values) / ranks
-    significant = (adjusted <= 0.05) & (np.abs(values_r) >= MIN_ABS_R)
+    # The effective threshold is the larger of the FDR-surviving minimum and the 95th
+    # percentile of |r| under a count-permutation null. The null percentile is what "the
+    # RMT cutoff" means at the edge level: correlations that the permuted data produce
+    # routinely are not edges, whatever their p-value at large n.
+    null_r = []
+    for _ in range(49):
+        permuted = np.empty_like(raw_counts)
+        generator_null = np.random.default_rng(1000 + len(null_r))
+        for column in range(permuted.shape[1]):
+            permuted[:, column] = generator_null.permutation(raw_counts[:, column])
+        totals = permuted.sum(axis=1, keepdims=True)
+        totals[totals == 0] = 1.0
+        proportions = permuted / totals
+        proportions = np.where(proportions <= 0, 1e-9, proportions)
+        logs = np.log(proportions)
+        centred = logs - logs.mean(axis=1, keepdims=True)
+        centred = centred - centred.mean(axis=0, keepdims=True)
+        spread = centred.std(axis=0, ddof=1)
+        spread[spread == 0] = 1.0
+        null_corr = ((centred / spread).T @ (centred / spread)) / (permuted.shape[0] - 1)
+        null_r.append(np.abs(null_corr[off]))
+    null_cut = float(np.percentile(np.concatenate(null_r), 95))
+    # No correlation cutoff can push this matrix's largest eigenvalue below the bulk edge
+    # when the dominant axis is genuine: even at |r| >= 0.99 the thresholded matrix had
+    # lambda_max 11.0 against lambda+ 2.5. So the cut is an effect size, stated as such,
+    # and the null percentile is reported beside it.
+    threshold_floor = max(min_abs_r, null_cut)
+    significant = (adjusted <= 0.05) & (np.abs(values_r) >= threshold_floor)
     adjacency = np.zeros((p, p), dtype=int)
     adjacency[off] = significant.astype(int)
     adjacency = np.maximum(adjacency, adjacency.T)
@@ -148,6 +178,7 @@ def rmt_network(counts: Mapping[str, Mapping[str, int]], *, delta_multiplier: fl
             "edges": len(edges),
             "density": round(len(edges) / max(p * (p - 1) / 2, 1), 6),
             "r_threshold": round(float(threshold), 4),
+            "null_r_p95": round(float(null_cut), 4),
             "lambda_plus": round(float(upper), 4),
             "lambda_max_original": round(float(eigenvalues[0]), 4),
             "signal_eigenvalues": int(keep.sum()),
@@ -159,7 +190,7 @@ def rmt_network(counts: Mapping[str, Mapping[str, int]], *, delta_multiplier: fl
         },
         params={"samples": n, "features": p, "zero_handling": "multiplicative_replacement",
                 "edge_test": "fisher_z_benjamini_hochberg", "alpha": 0.05,
-                "min_abs_r": MIN_ABS_R,
+                "min_abs_r": min_abs_r, "null_r_p95": round(null_cut, 4),
                 "delta_multiplier": delta_multiplier, "max_nodes": max_nodes},
     )
 
@@ -260,3 +291,220 @@ def plot_network(result: NetworkResult, path: str | Path, *, width: int = 900,
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("\n".join(parts), encoding="utf-8")
     return target
+
+def communities(result: NetworkResult) -> dict[str, int]:
+    """Louvain communities over the drawn graph, for colouring.
+
+    A giant hairball is not a result; the question is whether it decomposes. Louvain
+    maximises modularity, and the assignment is returned by node so the figure can colour
+    by cluster and the caller can report the count.
+    """
+    try:
+        import networkx as nx
+    except ModuleNotFoundError:
+        return {}
+    values = result.values
+    graph = nx.Graph()
+    graph.add_nodes_from(values.get("features", []))
+    for a, b, weight in values.get("edge_list", []):
+        graph.add_edge(a, b, weight=abs(weight))
+    if graph.number_of_edges() == 0:
+        return {}
+    found = nx.community.louvain_communities(graph, weight="weight", seed=7)
+    return {node: index for index, group in enumerate(found) for node in group}
+
+# ---------------------------------------------------------------------------
+# Structure, not just edges: components, modules, modularity and a verdict.
+# ---------------------------------------------------------------------------
+
+
+def _graph(result: NetworkResult):
+    import networkx as nx
+
+    graph = nx.Graph()
+    graph.add_nodes_from(result.values.get("features", []))
+    for a, b, weight in result.values.get("edge_list", []):
+        graph.add_edge(a, b, weight=abs(weight))
+    return graph
+
+
+def partition(graph, *, method: str = "leiden", seed: int = 7) -> dict[str, int]:
+    """Community assignment by Leiden (default) or Louvain.
+
+    Leiden is the default because Louvain can return communities that are internally
+    disconnected; on a core-periphery graph that artefact looks like structure. If both
+    methods agree on the number and sizes, the partition is a property of the graph.
+    """
+    if method == "leiden":
+        try:
+            import igraph as ig
+            import leidenalg
+        except ModuleNotFoundError:
+            method = "louvain"
+        else:
+            nodes = list(graph.nodes())
+            index = {name: i for i, name in enumerate(nodes)}
+            edges = [(index[a], index[b]) for a, b in graph.edges()]
+            weights = [abs(graph[a][b].get("weight", 1.0)) for a, b in graph.edges()]
+            built = ig.Graph(n=len(nodes), edges=edges, directed=False)
+            built.es["weight"] = weights
+            found = leidenalg.find_partition(built, leidenalg.ModularityVertexPartition,
+                                             weights="weight", seed=seed, n_iterations=4)
+            return {nodes[i]: int(m) for i, m in enumerate(found.membership)}
+    import networkx as nx
+
+    communities = nx.community.louvain_communities(graph, weight="weight", seed=seed)
+    return {node: index for index, group in enumerate(communities) for node in group}
+
+
+def structure(result: NetworkResult, *, method: str = "leiden", seed: int = 7) -> dict:
+    """Components, module sizes, modularity and a plain-language verdict.
+
+    The verdict is deliberately blunt. A partition with modularity below 0.3 is reported as
+    "not modular", because calling 40 groups of two a community structure is how a null
+    result gets published as a finding.
+    """
+    import networkx as nx
+
+    graph = _graph(result)
+    degree = dict(graph.degree())
+    isolated = [node for node, value in degree.items() if value == 0]
+    connected = graph.subgraph([node for node, value in degree.items() if value > 0]).copy()
+    components = sorted((len(group) for group in nx.connected_components(connected)) if
+                        connected.number_of_nodes() else [], reverse=True)
+    if connected.number_of_edges() == 0:
+        return {"isolated": len(isolated), "components": components, "communities": 0,
+                "module_sizes": [], "modularity": 0.0, "verdict": "no connected structure"}
+    membership = partition(connected, method=method, seed=seed)
+    groups = {}
+    for node, label in membership.items():
+        groups.setdefault(label, set()).add(node)
+    sizes = sorted((len(group) for group in groups.values()), reverse=True)
+    modularity = float(nx.community.modularity(connected, list(groups.values()),
+                                               weight="weight"))
+    betweenness = nx.betweenness_centrality(connected, weight="weight", normalized=True)
+    hubs = sorted(betweenness, key=lambda name: -betweenness[name])[:10]
+    if modularity >= 0.4:
+        verdict = "modular"
+    elif modularity >= 0.3:
+        verdict = "weakly modular"
+    elif len(sizes) >= 2 and sizes[0] / max(sum(sizes), 1) > 0.5:
+        verdict = "core-periphery: one dominant group, low modularity"
+    else:
+        verdict = "not modular"
+    return {
+        "nodes": graph.number_of_nodes(),
+        "edges": graph.number_of_edges(),
+        "isolated": len(isolated),
+        "connected": connected.number_of_nodes(),
+        "components": components[:10],
+        "communities": len(sizes),
+        "module_sizes": sizes[:20],
+        "modularity": round(modularity, 4),
+        "method": method,
+        "top_betweenness": [(name, round(betweenness[name], 4), int(degree[name]))
+                            for name in hubs],
+        "verdict": verdict,
+    }
+
+
+def plot_structure(result: NetworkResult, path: str | Path, *, method: str = "leiden",
+                   seed: int = 7, width: int = 1500, height: int = 700) -> Path:
+    """Two panels: module-size distribution and the network with communities coloured.
+
+    Isolated nodes are dropped from the drawing and stated in the caption; drawing them
+    around the edge only pads the picture with points that carry no information.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import networkx as nx
+
+    summary = structure(result, method=method, seed=seed)
+    graph = _graph(result)
+    degree = dict(graph.degree())
+    isolated = [node for node, value in degree.items() if value == 0]
+    connected = graph.subgraph([node for node, value in degree.items() if value > 0]).copy()
+    membership = partition(connected, method=method, seed=seed)
+    betweenness = nx.betweenness_centrality(connected, weight="weight", normalized=True)
+    positions = _linlog(connected)
+    palette = ["#4c8c7d", "#c0392b", "#2c6fb1", "#b8860b", "#7d3c98", "#2e8b57", "#8e6e53",
+               "#5d6d7e", "#ca6f1e", "#1abc9c", "#34495e", "#a04000"]
+
+    figure, axes = plt.subplots(1, 2, figsize=(width / 140, height / 140), dpi=140,
+                                gridspec_kw={"width_ratios": [1, 1.7]})
+    sizes = summary["module_sizes"]
+    axes[0].bar(range(1, len(sizes) + 1), sizes, color="#4c8c7d")
+    axes[0].set_xlabel(f"community rank ({summary['method']})")
+    axes[0].set_ylabel("nodes")
+    axes[0].set_title(f"Module sizes: {summary['communities']} communities, "
+                      f"Q = {summary['modularity']:.3f}", fontsize=10)
+    axes[0].annotate(summary["verdict"], xy=(0.02, 0.95), xycoords="axes fraction",
+                     fontsize=8.5, color="#8e44ad", va="top")
+
+    peak = max(betweenness.values()) or 1
+    for a, b in connected.edges():
+        x1, y1 = positions[a]
+        x2, y2 = positions[b]
+        same = membership.get(a) == membership.get(b)
+        axes[1].plot([x1, x2], [y1, y2], color="#888888" if same else "#dddddd",
+                     linewidth=0.3, alpha=0.45, zorder=1)
+    for name in connected.nodes():
+        x, y = positions[name]
+        size = 14 + 320 * (betweenness.get(name, 0) / peak) ** 0.75
+        axes[1].scatter([x], [y], s=size,
+                        color=palette[membership.get(name, 0) % len(palette)],
+                        edgecolor="white", linewidth=0.4, zorder=2)
+    for rank, (name, value, _degree) in enumerate(summary["top_betweenness"][:5]):
+        if value <= 0:
+            continue
+        x, y = positions[name]
+        angle = math.radians(40 + rank * 60)
+        axes[1].annotate(name, (x, y), xytext=(16 * math.cos(angle), 16 * math.sin(angle)),
+                         textcoords="offset points", fontsize=8.5, fontweight="bold",
+                         arrowprops=dict(arrowstyle="-", color="#666666", linewidth=0.6),
+                         bbox=dict(boxstyle="round,pad=0.15", facecolor="white", alpha=0.85,
+                                   edgecolor="none"))
+    axes[1].set_title(f"{summary['method'].title()} communities, LinLog layout", fontsize=10)
+    axes[1].axis("off")
+    axes[1].text(0.01, 0.01,
+                 f"{len(isolated)} taxa with no association above the threshold are not shown",
+                 transform=axes[1].transAxes, fontsize=8, color="#555555")
+    figure.tight_layout()
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(target)
+    plt.close(figure)
+    return target
+
+
+def _linlog(graph, *, iterations: int = 300, seed: int = 5):
+    """Logarithmic-attraction layout with overlap removal.
+
+    Quadratic attraction collapses a dense core into one clump, which hides the very
+    structure the figure is meant to show. Log attraction keeps the core tight and lets the
+    periphery spread.
+    """
+    np = _numpy()
+    generator = np.random.default_rng(seed)
+    nodes = list(graph.nodes())
+    index = {name: i for i, name in enumerate(nodes)}
+    size = len(nodes)
+    positions = generator.normal(size=(size, 2)) * 0.1
+    k = 1.0 / math.sqrt(max(size, 1))
+    for _ in range(iterations):
+        delta = positions[:, None, :] - positions[None, :, :]
+        distance = np.sqrt((delta ** 2).sum(axis=2)) + 1e-6
+        force = ((k ** 2 / distance ** 2)[:, :, None] * delta).sum(axis=1)
+        for a, b in graph.edges():
+            i, j = index[a], index[b]
+            vector = positions[i] - positions[j]
+            length = float(np.linalg.norm(vector)) + 1e-9
+            pull = math.log1p(length / k) * (vector / length)
+            force[i] -= pull
+            force[j] += pull
+        norm = np.linalg.norm(force, axis=1, keepdims=True) + 1e-9
+        positions += (force / norm) * 0.05
+    return {name: (float(positions[index[name]][0]), float(positions[index[name]][1]))
+            for name in nodes}

@@ -408,6 +408,7 @@ def rmt_from_matrix(matrix, *, permutations: int = 199, seed: int = 1,
         proportions = np.where(zero, delta, proportions * scale)
     logs = np.log(proportions)
     centred = logs - logs.mean(axis=1, keepdims=True)
+    centred = centred - centred.mean(axis=0, keepdims=True)
     scale_column = centred.std(axis=0, ddof=1)
     scale_column[scale_column == 0] = 1.0
     standardised = centred / scale_column
@@ -480,7 +481,11 @@ def rmt_from_counts_matrix(matrix, *, permutations: int = 199, seed: int = 1,
             scale = 1 - zero.sum(axis=1, keepdims=True) * delta
             proportions = np.where(zero, delta, proportions * scale)
         logs = np.log(proportions)
+        # CLR removes the row mean, but a correlation matrix needs each *column* centred:
+        # without subtracting the column mean the diagonal is not 1 and the trace exceeds p,
+        # which is how a 133-genera matrix produced a "correlation" eigenvalue of 288.9.
         centred = logs - logs.mean(axis=1, keepdims=True)
+        centred = centred - centred.mean(axis=0, keepdims=True)
         spread = centred.std(axis=0, ddof=1)
         spread[spread == 0] = 1.0
         return centred / spread
