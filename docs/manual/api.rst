@@ -76,3 +76,9 @@ Circular-law spectra
 
 .. automodule:: ampliconflow.may_spectrum
    :members: random_community_matrix, spectrum, circular_law_radius, plot_complex_spectrum
+
+Partial information decomposition
+---------------------------------
+
+.. automodule:: ampliconflow.pid
+   :members: entropy, mutual_information, decompose, pid_test

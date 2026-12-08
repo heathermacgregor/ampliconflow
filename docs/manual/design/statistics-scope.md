@@ -116,6 +116,23 @@ source environment set, which is a study-design question, not a pipeline default
 
 Requires a separate tool and a decision about entropy thresholds. Not a default stage.
 
+:::{admonition} What PID does
+:class: greybox
+Decomposes the information two taxa carry about an outcome into redundancy (shared), unique
+parts, and synergy (only visible together). The two-predictor case is exact, so no estimator
+choice is involved; entropies are plug-in with the Miller-Madow correction and the permutation
+null shuffles the outcome, keeping the predictor-predictor dependence intact.
+:::
+
+:::{admonition} Caveat
+:class: caveat
+Three or more predictors need I_min or BROJA and the answer depends on which. A negative
+component means the plug-in estimates are inconsistent for that table; the module then sets a
+caveat string rather than clipping the value. Measured on RMQS with nuclear contamination
+status as the outcome, the largest genus MI was 0.001 bits with p = 0.31, and redundancy came
+out at -1e-5, which is a null result, not a decomposition.
+:::
+
 ## The R bridge
 
 R-backed methods are called, not reimplemented, through `rbridge.py`. The contract is
