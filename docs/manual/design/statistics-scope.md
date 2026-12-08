@@ -115,6 +115,27 @@ source environment set, which is a study-design question, not a pipeline default
 
 Requires a separate tool and a decision about entropy thresholds. Not a default stage.
 
+## The R bridge
+
+R-backed methods are called, not reimplemented, through `rbridge.py`. The contract is
+deliberately plain:
+
+- Python writes a square distance matrix and a sample-by-factor table as TSV into a temporary
+  directory.
+- R reads them, runs the method, and writes key/value results plus a matrix.
+- Python parses the result and records the R version and the package version in the analysis
+  record.
+
+TSV rather than JSON because `jsonlite` is one more package that can be missing, and a
+missing package should not be the reason an analysis cannot run. Every result carries
+`vegan` and `r` versions, the seed and the permutation count, so a number can be reproduced
+or shown to be irreproducible.
+
+The bridge prefers a dedicated `rstats` conda environment and falls back to the `dada2`
+environment. Current state on LRC: `rstats` with vegan 2.7.5, verified by running
+`metaMDS` and `dbrda` on data with two separated blocks. NMDS stress 0.0, db-RDA R² 0.9998
+with the group term at p 0.01 and a residual row, which is what a working call looks like.
+
 ## What this means in practice
 
 Every release carries the methods implemented here, because they are cheap and deterministic.

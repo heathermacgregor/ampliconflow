@@ -1,0 +1,220 @@
+"""Call R for the ordinations and tests that should not be reimplemented.
+
+The rule in `docs/manual/design/statistics-scope.md`: implement what is short, exactly
+specifiable and testable by hand; call R for what carries a curated implementation and a
+citation that expects it. This module is the calling side.
+
+Contract with the R script:
+
+- Python writes plain TSV files into a temporary directory: a square distance matrix with a
+  header row and a row-name column, and a sample-by-factor table.
+- R reads them, runs the method, and writes either a flat key/value TSV or a matrix TSV.
+- Python parses those, and records the R version and the package version in the result.
+
+Plain TSV rather than JSON on purpose: jsonlite is one more package to install, and a
+missing package should not be the reason an analysis cannot run.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any, Sequence
+
+from .analysis import AnalysisResult, DEFAULT_PERMUTATIONS
+
+NMDS_SCRIPT = r"""
+suppressPackageStartupMessages(library(vegan))
+args <- commandArgs(trailingOnly = TRUE)
+dir <- args[1]
+d <- as.dist(as.matrix(read.delim(file.path(dir, "distance.tsv"), row.names = 1,
+                                  check.names = FALSE)))
+seed <- as.integer(args[2])
+k <- as.integer(args[3])
+trymax <- as.integer(args[4])
+set.seed(seed)
+fit <- metaMDS(d, k = k, trymax = trymax, autotransform = FALSE, trace = 0)
+out <- file.path(dir, "result.tsv")
+cat("stress\t", format(fit$stress, digits = 10), "\n", sep = "", file = out)
+cat("converged\t", fit$converged, "\n", sep = "", append = TRUE, file = out)
+cat("iterations\t", fit$tries, "\n", sep = "", append = TRUE, file = out)
+cat("points\t", file.path(dir, "points.tsv"), "\n", sep = "", append = TRUE, file = out)
+write.table(fit$points, file.path(dir, "points.tsv"), sep = "\t", quote = FALSE)
+cat("vegan_version\t", as.character(packageVersion("vegan")), "\n", sep = "",
+    append = TRUE, file = out)
+cat("r_version\t", R.version.string, "\n", sep = "", append = TRUE, file = out)
+"""
+
+DBRDA_SCRIPT = r"""
+suppressPackageStartupMessages(library(vegan))
+args <- commandArgs(trailingOnly = TRUE)
+dir <- args[1]
+permutations <- as.integer(args[2])
+seed <- as.integer(args[3])
+d <- as.dist(as.matrix(read.delim(file.path(dir, "distance.tsv"), row.names = 1,
+                                  check.names = FALSE)))
+dat <- read.delim(file.path(dir, "design.tsv"), row.names = 1, check.names = FALSE)
+dat[] <- lapply(dat, as.factor)
+set.seed(seed)
+formula <- as.formula(paste("d ~", paste(colnames(dat), collapse = " + ")))
+model <- dbrda(formula, data = dat)
+set.seed(seed)
+anova_result <- anova(model, permutations = permutations, by = "margin")
+adjusted <- RsquareAdj(model)
+out <- file.path(dir, "result.tsv")
+cat("r2\t", format(model$CCA$tot.chi / model$tot.chi, digits = 10), "\n", sep = "",
+    file = out)
+cat("r2_adjusted\t", format(adjusted$adj.r.squared, digits = 10), "\n", sep = "",
+    append = TRUE, file = out)
+cat("vegan_version\t", as.character(packageVersion("vegan")), "\n", sep = "",
+    append = TRUE, file = out)
+cat("r_version\t", R.version.string, "\n", sep = "", append = TRUE, file = out)
+terms <- rownames(anova_result)
+stats <- anova_result
+cat("term\tDf\tSumOfSqs\tF\tPr(>F)\n", sep = "", file = file.path(dir, "terms.tsv"))
+write.table(data.frame(term = terms, stats, check.names = FALSE),
+            file.path(dir, "terms.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
+"""
+
+PERMANOVA_SCRIPT = r"""
+suppressPackageStartupMessages(library(vegan))
+args <- commandArgs(trailingOnly = TRUE)
+dir <- args[1]
+permutations <- as.integer(args[2])
+seed <- as.integer(args[3])
+d <- as.dist(as.matrix(read.delim(file.path(dir, "distance.tsv"), row.names = 1,
+                                  check.names = FALSE)))
+dat <- read.delim(file.path(dir, "design.tsv"), row.names = 1, check.names = FALSE)
+dat[] <- lapply(dat, as.factor)
+set.seed(seed)
+formula <- as.formula(paste("d ~", paste(colnames(dat), collapse = " + ")))
+model <- adonis2(formula, data = dat, permutations = permutations, by = "margin")
+out <- file.path(dir, "terms.tsv")
+write.table(data.frame(term = rownames(model), model, check.names = FALSE), out,
+            sep = "\t", quote = FALSE, row.names = FALSE)
+cat("vegan_version\t", as.character(packageVersion("vegan")), "\n", sep = "",
+    file = file.path(dir, "result.tsv"))
+"""
+
+
+def _rscript() -> str | None:
+    """The Rscript to use, preferring the rstats environment when it exists."""
+    candidates = [
+        Path.home() / "miniconda3" / "envs" / "rstats" / "bin" / "Rscript",
+        Path.home() / "miniconda3" / "envs" / "dada2" / "bin" / "Rscript",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return shutil.which("Rscript")
+
+
+def _write_inputs(directory: Path, distances, names: Sequence[str],
+                  design: dict[str, Sequence[Any]] | None) -> None:
+    with (directory / "distance.tsv").open("w", encoding="utf-8") as handle:
+        handle.write("sample\t" + "\t".join(names) + "\n")
+        for name, row in zip(names, distances):
+            handle.write(name + "\t" + "\t".join(f"{float(value):.10g}" for value in row) + "\n")
+    if design is not None:
+        columns = list(design)
+        with (directory / "design.tsv").open("w", encoding="utf-8") as handle:
+            handle.write("sample\t" + "\t".join(columns) + "\n")
+            for index, name in enumerate(names):
+                values = [str(design[column][index]) for column in columns]
+                handle.write(name + "\t" + "\t".join(values) + "\n")
+
+
+def _run(script: str, arguments: list[str], directory: Path) -> tuple[int, str, str]:
+    rscript = _rscript()
+    if rscript is None:
+        raise RuntimeError("Rscript not found; R-backed statistics are unavailable")
+    path = directory / "script.R"
+    path.write_text(script, encoding="utf-8")
+    completed = subprocess.run([rscript, str(path), *arguments], capture_output=True, text=True)
+    return completed.returncode, completed.stdout, completed.stderr
+
+
+def _read_key_values(path: Path) -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not path.is_file():
+        return values
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if "\t" not in line:
+            continue
+        key, value = line.split("\t", 1)
+        values[key.strip()] = value.strip()
+    return values
+
+
+def nmds(distances, names: Sequence[str], *, dimensions: int = 2, trymax: int = 20,
+         seed: int = 1) -> AnalysisResult:
+    """Non-metric multidimensional scaling through vegan::metaMDS."""
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        _write_inputs(directory, distances, names, None)
+        code, _, error = _run(NMDS_SCRIPT, [str(directory), str(seed), str(dimensions),
+                                            str(trymax)], directory)
+        if code != 0:
+            return AnalysisResult("nmds", "not_run", f"R failed: {error.strip()[:300]}",
+                                  params={"seed": seed, "dimensions": dimensions})
+        values = _read_key_values(directory / "result.tsv")
+        points: list[list[float]] = []
+        points_path = directory / "points.tsv"
+        if points_path.is_file():
+            for line in points_path.read_text(encoding="utf-8").splitlines()[1:]:
+                parts = line.split("\t")
+                if len(parts) > 1:
+                    points.append([round(float(value), 6) for value in parts[1:]])
+        stress = float(values.get("stress", "nan"))
+        return AnalysisResult(
+            "nmds",
+            "ok",
+            values={"stress": round(stress, 6), "points": points,
+                    "converged": values.get("converged") == "TRUE",
+                    "tries": values.get("iterations")},
+            params={"seed": seed, "dimensions": dimensions, "trymax": trymax,
+                    "engine": "vegan::metaMDS",
+                    "vegan": values.get("vegan_version"), "r": values.get("r_version")},
+        )
+
+
+def db_rda(distances, names: Sequence[str], design: dict[str, Sequence[Any]], *,
+           permutations: int = DEFAULT_PERMUTATIONS, seed: int = 1) -> AnalysisResult:
+    """Distance-based RDA with marginal terms, through vegan::dbrda."""
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        _write_inputs(directory, distances, names, design)
+        code, _, error = _run(DBRDA_SCRIPT, [str(directory), str(permutations), str(seed)],
+                              directory)
+        if code != 0:
+            return AnalysisResult("db_rda", "not_run", f"R failed: {error.strip()[:300]}",
+                                  params={"seed": seed, "permutations": permutations})
+        values = _read_key_values(directory / "result.tsv")
+        terms = []
+        terms_path = directory / "terms.tsv"
+        if terms_path.is_file():
+            lines = terms_path.read_text(encoding="utf-8").splitlines()
+            header = lines[0].split("\t")
+            for line in lines[1:]:
+                parts = line.split("\t")
+                if len(parts) != len(header):
+                    continue
+                row = dict(zip(header, parts))
+                terms.append({
+                    "term": row.get("term"),
+                    "df": row.get("Df"),
+                    "ss": row.get("SumOfSqs"),
+                    "f": row.get("F"),
+                    "p": row.get("Pr(>F)"),
+                })
+        return AnalysisResult(
+            "db_rda",
+            "ok",
+            values={"r2": values.get("r2"), "r2_adjusted": values.get("r2_adjusted"),
+                    "terms": terms},
+            params={"seed": seed, "permutations": permutations, "model": "marginal",
+                    "engine": "vegan::dbrda", "vegan": values.get("vegan_version"),
+                    "r": values.get("r_version")},
+        )
