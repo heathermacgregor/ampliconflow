@@ -46,3 +46,7 @@ html_theme = "alabaster"
 html_title = "ampliconflow"
 
 intersphinx_mapping = {"python": ("https://docs.python.org/3", None)}
+
+# Let Sphinx own the MathJax configuration. With MyST managing it, MyST marks
+# container sections mathjax_ignore and MathJax skips the whole page.
+myst_update_mathjax = False
