@@ -9,6 +9,14 @@ wrong.
 
 `ampliconflow.rmt` tests whether a correlation matrix has more structure than noise.
 
+:::{admonition} What this does
+:class: greybox
+Transforms counts with CLR, centres and standardises each feature, and compares the resulting
+correlation spectrum against the Marchenko-Pastur bulk. A largest eigenvalue outside the bulk
+is evidence of structure that the null cannot reproduce. Two statistics are reported: the
+count of eigenvalues above the bulk, and the largest eigenvalue with its permutation p-value.
+:::
+
 - CLR transform, **then column centring**, then correlation. Column centring is not optional:
   CLR removes the row mean only, so without it the diagonal is not 1 and the trace exceeds p.
   That bug produced a "correlation" eigenvalue of 288.9 for a 133-feature matrix, which is
@@ -23,12 +31,28 @@ wrong.
 - Gates: at least 200 samples and 500 features (configurable), because the asymptotics need
   both dimensions. Features are capped at 2,000 by variance, and the cap is recorded.
 
+:::{admonition} Caveat
+:class: caveat
+The permutation null is the one to quote. Permuting CLR columns instead of raw counts is
+wrong, and measurably so: it reported a null top eigenvalue of 535 against a bulk edge of
+2.39 on a genus table, turning a null result into a false signal. Below 200 samples or 500
+features the asymptotics do not apply and the test returns "not run" rather than a p-value.
+:::
+
 Runtime: 199 permutations at p = 2,000 takes about 40 s after replacing a per-permutation
 eigendecomposition with power iteration on the top eigenvalue.
 
 ## Co-occurrence networks and modularity
 
 `ampliconflow.network_rmt` builds a graph and, more importantly, describes its structure.
+
+:::{admonition} What this does
+:class: greybox
+Tests each feature pair with Fisher's z, corrects across pairs with Benjamini-Hochberg, and
+applies an effect-size floor so that significance at large n does not fill the graph with
+tiny correlations. Then partitions the connected graph with Leiden, measures modularity, and
+reports component sizes, module sizes and the taxa with the highest betweenness.
+:::
 
 - Edges: Fisher's z per pair, Benjamini-Hochberg across pairs, and an explicit effect-size
   floor. The floor is reported alongside the 95th percentile of |r| under a count-permutation
@@ -45,12 +69,29 @@ eigendecomposition with power iteration on the top eigenvalue.
 - The layout is LinLog with overlap removal; Fruchterman-Reingold collapsed dense cores.
   Isolated nodes are omitted from the drawing and stated in the caption.
 
+:::{admonition} Caveat
+:class: caveat
+Modularity below 0.3 is reported as "not modular" and carries a machine-readable
+`communities_interpretable: false` plus a caveat string, and the figure prints the caveat as a
+banner. No correlation cutoff can force the thresholded matrix inside the bulk when the
+dominant axis is real: at |r| >= 0.99 the largest eigenvalue was still 11.0 against a bulk
+edge of 2.51.
+:::
+
 Measured example: a 16S genus network with 133 nodes, 1,837 edges, 42 isolated, 91 connected,
 7 Leiden communities and Q = 0.04. The honest description is core-periphery, not modular.
 
 ## Spatial statistics
 
 `ampliconflow.spatial` estimates a variogram, fits a model and cross-validates kriging.
+
+:::{admonition} What this does
+:class: greybox
+Computes haversine distances, removes a linear trend in latitude and longitude, bins
+semivariance with pair counts, fits nugget/sill/range by bounded least squares, and
+cross-validates ordinary kriging with a local neighbourhood. Reports the trend, the fitted
+parameters, and RMSE against the observed standard deviation.
+:::
 
 - Distances are haversine kilometres. A linear trend in latitude and longitude is removed
   before the variogram and reported, because a trend inflates long-lag semivariance and makes
@@ -63,6 +104,13 @@ Measured example: a 16S genus network with 133 nodes, 1,837 edges, 42 isolated, 
   leave-one-out.
 - A nugget above 75 percent of the sill raises a caveat: the variance is mostly unstructured
   at the sampling density, and kriging adds little over the mean.
+
+:::{admonition} Caveat
+:class: caveat
+A nugget above 75 percent of the sill means the variance is mostly unstructured at the
+sampling density, and kriging then adds little over the mean. Report the cross-validation
+ratio, not the map: a kriged surface always looks plausible.
+:::
 
 Measured on RMQS Shannon diversity (1,679 samples, 16 km grid): spherical model, range 109 km,
 nugget/sill 0.94, cross-validation RMSE 0.275 against an observed SD of 0.303. The conclusion

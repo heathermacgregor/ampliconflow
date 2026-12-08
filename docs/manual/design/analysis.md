@@ -41,6 +41,21 @@ Not yet included: Faith's phylogenetic diversity. It needs the tree, and the tre
 after the table, so PD belongs to a second pass over the release rather than to the first
 analysis run.
 
+:::{admonition} What these methods do
+:class: greybox
+Alpha diversity summarises a sample; beta diversity compares samples through a distance
+matrix; PERMANOVA partitions that matrix to test group differences; PERMDISP tests whether
+the groups differ in spread rather than position. Every factor is tested twice, on
+Bray-Curtis and on Aitchison distance, because the two answer different questions.
+:::
+
+:::{admonition} Caveat
+:class: caveat
+A permutation p-value on fewer than 12 samples is a random number. Below the gate the result
+is "not run" with the reason, never a number. A significant PERMANOVA without PERMDISP cannot
+distinguish shifted centroids from unequal dispersion.
+:::
+
 ## PCoA
 
 Gower double centring of the squared distance matrix, then an eigen-decomposition. The

@@ -1,0 +1,42 @@
+/* Grey boxes for method explanations and caveats.
+   The manual distinguishes two kinds of aside: what a method does (neutral grey), and what
+   can go wrong with it (grey with a warning edge). Both are deliberately quiet: a page of
+   coloured callouts trains the reader to skip them. */
+
+div.admonition.greybox {
+  background: #f4f4f4;
+  border: 1px solid #d6d6d6;
+  border-left: 4px solid #7f8c8d;
+  color: #1d2b32;
+  padding: 0.6em 0.9em;
+  margin: 1em 0;
+  border-radius: 2px;
+}
+
+div.admonition.greybox > p.admonition-title {
+  background: transparent;
+  color: #1d2b32;
+  font-weight: 600;
+  margin-top: 0;
+  padding: 0 0 0.2em 0;
+  border: none;
+}
+
+div.admonition.caveat {
+  background: #f4f4f4;
+  border: 1px solid #d6d6d6;
+  border-left: 4px solid #8e44ad;
+  color: #1d2b32;
+  padding: 0.6em 0.9em;
+  margin: 1em 0;
+  border-radius: 2px;
+}
+
+div.admonition.caveat > p.admonition-title {
+  background: transparent;
+  color: #6c3483;
+  font-weight: 600;
+  margin-top: 0;
+  padding: 0 0 0.2em 0;
+  border: none;
+}
