@@ -35,8 +35,15 @@ exclude_patterns = ["_build"]
 autodoc_typehints = "description"
 autodoc_member_order = "bysource"
 math_number_all = False
-mathjax3_config = {"tex": {"inlineMath": [["$", "$"], ["\\(", "\\)"]],
-                                 "displayMath": [["$$", "$$"]]}}
+# Sphinx renders display math as \[...\] and inline math as \(...\). A config that lists
+# only $$ for display leaves every display block untouched, which is exactly what happened:
+# inline symbols rendered and the numbered equation stayed as raw LaTeX.
+mathjax3_config = {
+    "tex": {
+        "inlineMath": [["$", "$"], ["\\(", "\\)"]],
+        "displayMath": [["$$", "$$"], ["\\[", "\\]"]],
+    }
+}
 napoleon_google_docstring = True
 napoleon_numpy_docstring = False
 
