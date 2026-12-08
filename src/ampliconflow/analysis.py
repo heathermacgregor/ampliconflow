@@ -597,7 +597,11 @@ def unifrac(table, newick: str, *, weighted: bool = False) -> tuple[list[list[fl
     fail the other.
     """
     paths, below, lengths = _tree_edges(newick)
-    samples = [sample for sample in table if any(tip in paths for tip in table[sample])]
+    # Every sample is kept, not only those whose tips are in the tree. Dropping the others
+    # returned an empty matrix for a release whose identifiers did not match the tree, and
+    # the caller then indexed a 1-D array. A sample with no tips shares no branches, which
+    # is a distance of 1, not a sample that disappears.
+    samples = list(table)
     totals = {sample: sum(value for tip, value in table[sample].items() if tip in paths) or 1
               for sample in samples}
     if weighted:
@@ -991,12 +995,28 @@ def analyse(table, metadata: dict[str, dict[str, Any]], *, factors: Iterable[str
             # the reason is worth more than the silence.
             anosim_result.params["factor"] = factor
             results.append(anosim_result)
-        if unifrac_weighted is not None:
+        if unifrac_weighted is not None and len(unifrac_weighted) == len(labels):
             unifrac_result = permanova(unifrac_weighted, labels, permutations=permutations,
                                        seed=seed)
             unifrac_result.name = "permanova_unifrac_weighted"
             unifrac_result.params.update({"factor": factor, "distance": "unifrac-weighted"})
             results.append(unifrac_result)
+        # Feature-level differences for this factor, with the compositional caveat carried
+        # through into the release rather than left in a log.
+        try:
+            try:
+                from .daa import differential_abundance
+            except ImportError:
+                from daa import differential_abundance
+            daa = differential_abundance(subset, metadata, factor)
+            results.append(AnalysisResult(
+                "differential_abundance", daa.status, daa.reason,
+                values={**daa.values, "caveat": daa.caveat},
+                params=daa.params))
+        except Exception as error:  # noqa: BLE001 - never fatal for a release
+            results.append(AnalysisResult("differential_abundance", "not_run",
+                                          f"{type(error).__name__}: {error}",
+                                          params={"factor": factor}))
         if alpha_result is not None:
             tested = group_tests(alpha_result, metadata, factor)
             if tested.status == "ok":

@@ -82,3 +82,9 @@ Partial information decomposition
 
 .. automodule:: ampliconflow.pid
    :members: entropy, mutual_information, decompose, pid_test
+
+Differential abundance
+----------------------
+
+.. automodule:: ampliconflow.daa
+   :members: differential_abundance, entropy

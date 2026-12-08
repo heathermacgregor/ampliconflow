@@ -78,6 +78,23 @@ published table.
 | Partial Mantel | R, not yet |
 | Multi-factor PERMANOVA with marginal terms and strata | R (`adonis2`) |
 
+:::{admonition} What the differential abundance test does
+:class: greybox
+Tests each feature's CLR values between the levels of one factor — Wilcoxon rank-sum for two
+levels, Kruskal-Wallis for more — with Benjamini-Hochberg across every feature tested, an
+effect-size gate on Cliff's delta, and a prevalence filter. The number of tests and the
+correction are reported, because the family size is the part most often left out.
+:::
+
+:::{admonition} Caveat: compositional propagation
+:class: caveat
+With one strongly changing feature, every CLR coordinate shifts and unrelated features appear
+to differ. In the self-test, 5 of 41 features passed q < 0.05 with |delta| between 0.3 and 0.4
+when only one was planted; the module now flags exactly this by percent of features. For
+publishable claims use a compositional-aware model (ANCOM-BC2, LinDA, MaAsLin2) rather than
+CLR plus a rank test.
+:::
+
 ## Differential abundance
 
 | Method | Where | Caveat |
