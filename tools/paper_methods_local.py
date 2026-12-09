@@ -32,8 +32,12 @@ BACKENDS = {
     # No API key is read here and nothing is billed per call.
     "openclaw": {"cli": True, "model": "google/gemini-3.5-flash-lite"},
 }
-FIELDS = ("region", "primers", "platforms", "extraction_kits", "pcr_cycles", "read_length",
-          "dna_extraction", "controls", "replication", "sequencing_depth_target")
+FIELDS = (
+    "region", "primers", "platforms", "extraction_kits", "extraction_platforms",
+    "polymerases", "library_prep_kits", "reagents", "companies", "software",
+    "read_length", "pcr_cycles", "annealing_temperature", "run_chemistry",
+    "quantification", "controls", "replication", "sequencing_depth_target",
+)
 
 PROMPT = """You read one microbiology paper and return only what it states.
 
@@ -47,17 +51,25 @@ Several items may share a field: a study can name two instruments, or a kit and 
 names another. The sentence must be copied exactly from the text, including any stray numbers
 the PDF left inside it.
 
-Fields, all optional:
-  region: the 16S/ITS hypervariable region, e.g. "V3-V4", "V4"
-  primers: primer names as the paper writes them, e.g. ["341F", "806R"]
-  platforms: sequencer models, e.g. ["MiSeq"]
-  extraction_kits: DNA extraction kit or method, e.g. ["DNeasy PowerSoil"]
-  pcr_cycles: number of PCR cycles, as a number
-  read_length: sequencing read length in bases, as a number
-  dna_extraction: one short phrase describing the extraction protocol
-  controls: any positive or negative controls mentioned
-  replication: number of biological replicates per group
-  sequencing_depth_target: any target reads or depth the paper states
+Fields, all optional. List every distinct value the paper names, one item each:
+  region: hypervariable region, e.g. "V3-V4", "V4", "ITS2"
+  primers: primer names as written, e.g. "341F", "806R", "ITS4"
+  platforms: sequencing instruments, e.g. "MiSeq", "NextSeq", "Sequel"
+  extraction_kits: DNA extraction kits, e.g. "DNeasy PowerSoil Pro Kit"
+  extraction_platforms: automated extraction instruments, e.g. "QIAcube Connect"
+  polymerases: enzymes or master mixes, e.g. "KAPA HiFi HotStart", "Phusion"
+  library_prep_kits: library preparation kits, e.g. "Nextera XT"
+  reagents: named reagents and consumables, e.g. "AMPure XP beads", "SYBR Green"
+  companies: manufacturers or suppliers, e.g. "Qiagen", "Illumina", "Thermo Fisher"
+  software: analysis software and databases, e.g. "DADA2", "QIIME2", "SILVA"
+  read_length: read length in bases, e.g. 300
+  pcr_cycles: number of PCR cycles, e.g. 30
+  annealing_temperature: annealing temperature, e.g. "55 C"
+  run_chemistry: sequencing chemistry or kit version, e.g. "v3", "600-cycle"
+  quantification: how DNA or libraries were measured, e.g. "Qubit", "Bioanalyzer"
+  controls: positive or negative controls, e.g. "blank", "mock community"
+  replication: biological replicates per group, e.g. "3"
+  sequencing_depth_target: a stated target depth, e.g. "20,000 reads"
 
 Rules:
 - Copy the sentence exactly from the text. Do not paraphrase, do not join sentences.
@@ -163,6 +175,17 @@ SEQUENCERS = re.compile(r"(?i)\b(miseq|miniseq|nextseq|novaseq|hiseq|iseq|genome
 REGION = re.compile(r"(?i)^(?:v\d+(?:[-/]v?\d+)?|its\s?\d?|its\d?[-/]?\d?)$")
 
 
+def _clean_value(field: str, value: str) -> str:
+    """Strip the words models add around a value, without changing the value itself."""
+    value = value.strip().strip(",;:")
+    for suffix in (" region", " platform", " instrument", " kit"):
+        if value.lower().endswith(suffix) and len(value) > len(suffix) + 3:
+            value = value[: -len(suffix)]
+    if value.endswith(".") and not re.search(r"\b(Inc|Ltd|GmbH|Co|Corp)\.$", value):
+        value = value[:-1]
+    return value.strip()
+
+
 def _valid(field: str, value: str) -> bool:
     """A cheap shape check per field, so a lab instrument is not accepted as a sequencer."""
     value = value.strip()
@@ -174,7 +197,9 @@ def _valid(field: str, value: str) -> bool:
         return bool(re.fullmatch(r"\d{1,6}", re.sub(r"[^0-9]", "", value)))
     if field == "primers":
         return bool(re.fullmatch(r"[A-Za-z0-9_.+\-]{2,24}", value))
-    return True
+    # Free-text fields stay short: a sentence is not a kit, and a paragraph is not a company.
+    return len(value) <= 80 and (not value.endswith(".")
+                                 or bool(re.search(r"\b(Inc|Ltd|GmbH|Co|Corp)\.$", value)))
 
 
 def _normalise(text: str) -> str:
@@ -277,7 +302,7 @@ def extract(text: str, *, retries: int = 1, backend: str = "openclaw") -> tuple[
         # each element as its own claim and check them separately.
         candidates = value if isinstance(value, list) else [value]
         for single in candidates:
-            single = str(single)
+            single = _clean_value(field, str(single))
             if not _valid(field, single):
                 rejected.append(f"{field}: {single!r} is not a plausible {field}")
                 continue
@@ -289,9 +314,42 @@ def extract(text: str, *, retries: int = 1, backend: str = "openclaw") -> tuple[
             kept_by_field[field].append(single)
             sentences_by_field.setdefault(field, []).append(sentence)
     for field, values in kept_by_field.items():
+        # "SILVA" and "SILVA v138.1" are one mention written twice; keep the precise one.
+        values = [value for value in values
+                  if not any(other != value
+                             and other.lower().startswith(value.lower() + " ")
+                             for other in values)]
         accepted[field] = {"value": values[0] if len(values) == 1 else values,
                            "sentences": sentences_by_field[field]}
     return accepted, rejected
+
+
+def extract_union(text: str, *, passes: int = 2,
+                  backend: str = "openclaw") -> tuple[dict, list[str]]:
+    """Several independent reads of the same paper, merged.
+
+    One pass misses what another catches, and at temperature zero the misses are systematic
+    rather than random. Each pass is checked on its own, so a union can only add values that
+    already passed the sentence and shape tests.
+    """
+    merged: dict[str, dict] = {}
+    rejected: list[str] = []
+    for _ in range(max(1, passes)):
+        fields, refused = extract(text, backend=backend)
+        rejected.extend(refused)
+        for name, item in fields.items():
+            current = merged.setdefault(name, {"value": [], "sentences": []})
+            values = item["value"] if isinstance(item["value"], list) else [item["value"]]
+            for value in values:
+                if value not in current["value"]:
+                    current["value"].append(value)
+            for sentence in item["sentences"]:
+                if sentence not in current["sentences"]:
+                    current["sentences"].append(sentence)
+    final = {name: {"value": item["value"][0] if len(item["value"]) == 1 else item["value"],
+                    "sentences": item["sentences"]}
+             for name, item in merged.items()}
+    return final, rejected
 
 
 def main() -> int:
@@ -301,6 +359,8 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--backend", choices=sorted(BACKENDS), default="openclaw")
+    parser.add_argument("--passes", type=int, default=2,
+                        help="independent extractions to merge; each value is still verified")
     parser.add_argument("--allow-paid", action="store_true",
                         help="permit a backend that charges per call")
     args = parser.parse_args()
@@ -320,7 +380,7 @@ def main() -> int:
         print(json.dumps({"status": "refused",
                           "reason": f"{args.backend} is a paid backend; pass --allow-paid"}))
         return 2
-    fields, rejected = extract(text, backend=args.backend)
+    fields, rejected = extract_union(text, passes=args.passes, backend=args.backend)
     record = {
         "accession": study,
         "study_accession": study,
@@ -334,7 +394,13 @@ def main() -> int:
         "status": "ok" if fields else "nothing_found",
         "rejected": rejected,
     }
-    print(json.dumps(record, indent=1)[:4000])
+    summary = {name: value for name, value in record.items()
+               if name not in ("sentence_support", "rejected") and value is not None}
+    print(json.dumps(summary, indent=1))
+    if record.get("rejected"):
+        print(f"rejected {len(record['rejected'])}:")
+        for line in record["rejected"][:12]:
+            print(f"  {line}")
     if not args.dry_run:
         target = args.out or (root / "metadata" / f"{study}.paper-methods.json")
         target.write_text(json.dumps(record, indent=1) + "\n")
