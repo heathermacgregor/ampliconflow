@@ -523,6 +523,67 @@ def extended_checks(context) -> list[Check]:
     return out
 
 
+def _plain_summary(qc: ReleaseQC, context) -> list[str]:
+    """The verdict in sentences a reader who is not a bioinformatician can act on."""
+    lines = []
+    failed = [check for check in qc.checks if check.status == "fail"]
+    warned = [check for check in qc.checks if check.status == "warn"]
+    missing = [check for check in qc.checks if check.status == "not_recorded"]
+    if not failed:
+        lines.append("The release is internally consistent enough to analyse.")
+    else:
+        lines.append(f"The release cannot be trusted as shipped: {len(failed)} check(s) failed.")
+    if failed:
+        lines.append("Failed: " + "; ".join(f"{check.name} ({check.detail})" for check in failed)
+                     + ".")
+    if warned:
+        lines.append(f"{len(warned)} thing(s) are worth reading before you interpret a result: "
+                     + ", ".join(check.name for check in warned) + ".")
+    if missing:
+        lines.append(f"{len(missing)} check(s) could not be answered because the release predates "
+                     f"the field: " + ", ".join(check.name for check in missing) + ". "
+                     f"A rebuild would populate them.")
+    depth = next((check for check in qc.checks if check.name == "per_sample_depth"), None)
+    if depth and depth.status == "pass":
+        lines.append("Every sample has enough reads for the diversity measures to mean something.")
+    return lines
+
+
+def qc_figures(context, qc: ReleaseQC, out_dir: str | Path) -> dict:
+    """Three panels: how deep the samples are, how good the reads are, what splits the data."""
+    from .plots import bars_panel, histogram_panel, write_panels
+
+    root = Path(out_dir)
+    panels = {}
+    counts = np.asarray(context.counts, dtype=float)
+    depth = counts.sum(axis=1)
+    panels["qc_depth"] = histogram_panel(
+        depth, title_text="Reads per sample", x_label="Reads", threshold=1000,
+        threshold_label="1,000 read floor")
+    samples = context.samples
+    if "qc_q30_rate" in samples.columns:
+        q30 = [float(value) for value in samples["qc_q30_rate"].tolist() if value == value]
+        if q30:
+            panels["qc_quality"] = histogram_panel(
+                q30, title_text="Share of bases at Q30 or better", x_label="Q30 share",
+                threshold=0.7, threshold_label="0.70 warning line")
+    try:
+        from .batches import batch_scan
+
+        scan = batch_scan(context)
+        rows = scan.get("candidates") or []
+        if rows:
+            top = rows[:8]
+            panels["qc_batch"] = bars_panel(
+                [row["candidate"] for row in top], [row["r2"] for row in top],
+                title_text="What splits the samples", x_label="Share of dissimilarity explained",
+                threshold=scan.get("threshold_r2"),
+                highlight={row["candidate"] for row in scan.get("unreported") or []})
+    except Exception:
+        pass
+    return write_panels(root, panels)
+
+
 def write_release_qc(context, out_dir: str | Path | None = None) -> tuple[Path, Path]:
     """Write `qc_report.md` and `qc_report.json` beside the release."""
     root = Path(out_dir) if out_dir else Path(context.release)
@@ -534,10 +595,20 @@ def write_release_qc(context, out_dir: str | Path | None = None) -> tuple[Path, 
     json_path = root / "qc_report.json"
     json_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
+    figures = qc_figures(context, qc, root / "qc_figures")
     lines = ["# Post-release QC", "",
-             f"Verdict: **{qc.verdict}** "
-             f"({qc.counts['pass']} pass, {qc.counts['warn']} warn, "
-             f"{qc.counts['fail']} fail, {qc.counts['not_recorded']} not recorded)", ""]
+             f"**Verdict: {qc.verdict}.** {qc.counts['pass']} checks passed, "
+             f"{qc.counts['warn']} warned, {qc.counts['fail']} failed, and "
+             f"{qc.counts['not_recorded']} could not be answered.", "",
+             "## In plain terms", ""]
+    lines.extend(f"- {sentence}" for sentence in _plain_summary(qc, context))
+    lines.append("")
+    if figures:
+        lines += ["## Figures", ""]
+        for name, path in figures.items():
+            lines.append(f"![{name}](qc_figures/{path.name})")
+            lines.append("")
+    lines += ["## Every check", ""]
     for check in qc.checks:
         lines.append(f"- **{check.name}** ({check.status}): {check.detail}")
     lines.append("")

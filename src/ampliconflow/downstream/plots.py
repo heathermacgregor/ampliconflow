@@ -25,7 +25,7 @@ METRIC_AXIS = {
 }
 
 __all__ = ["alpha_panel", "pcoa_panel", "composition_panel", "rarefaction_panel",
-           "effect_panel", "write_panels"]
+           "effect_panel", "histogram_panel", "bars_panel", "write_panels"]
 
 
 def _kde(values: np.ndarray, *, points: int = 128, bandwidth: float | None = None):
@@ -378,4 +378,93 @@ def effect_panel(rows, metrics, *, style: Style | None = None,
     canvas.add(text(left, top + panel_height + style.label * 2.9 + style.note * 2.4,
                     note or "hollow markers: p ≥ 0.05 after 199 permutations",
                     size=style.note, style=style))
+    return canvas.document()
+
+
+def histogram_panel(values, *, style: Style | None = None, title_text: str | None = None,
+                    x_label: str = "value", bins: int = 24,
+                    threshold: float | None = None,
+                    threshold_label: str | None = None) -> str:
+    """A distribution with an optional reference line, for the QC report."""
+    style = style or Style()
+    values = np.asarray([float(value) for value in values if value == value], dtype=float)
+    panel_width, panel_height = 620, 360
+    left = style.margin_left
+    heading = wrap(title_text or "distribution", panel_width, style.title)
+    top = style.margin_top + 18 + (len(heading) - 1) * style.title * 1.25
+    canvas = Canvas(left + panel_width + style.margin_right,
+                    top + panel_height + style.margin_bottom, style,
+                    label=title_text or "distribution")
+    canvas.add(title(heading, centre_x=left + panel_width / 2, top=top, size=style.title,
+                     style=style))
+    canvas.add(panel(left, top, panel_width, panel_height, style))
+    if not values.size:
+        canvas.add(text(left + panel_width / 2, top + panel_height / 2, "no values",
+                        size=style.label, style=style, anchor="middle"))
+        return canvas.document()
+    counts, edges = np.histogram(values, bins=bins)
+    ceiling = float(max(counts.max(), 1))
+    width = panel_width / max(len(counts), 1)
+    for index, count in enumerate(counts):
+        height = panel_height * float(count) / ceiling
+        canvas.add([f'<rect x="{left + index * width + 0.5:.1f}" '
+                    f'y="{top + panel_height - height:.1f}" width="{max(width - 1.0, 0.6):.1f}" '
+                    f'height="{height:.1f}" fill="#4c8c7d" fill-opacity="0.75"/>'])
+    if threshold is not None and edges[0] <= threshold <= edges[-1]:
+        x = left + panel_width * (threshold - edges[0]) / (edges[-1] - edges[0])
+        canvas.add([f'<line x1="{x:.1f}" y1="{top:.1f}" x2="{x:.1f}" '
+                    f'y2="{top + panel_height:.1f}" stroke="{style.ink}" stroke-width="1.2" '
+                    f'stroke-dasharray="5 4"/>'])
+        if threshold_label:
+            canvas.add(text(x + 6, top + style.note * 1.2, threshold_label, size=style.note,
+                            style=style))
+    for index in range(5):
+        x = left + panel_width * index / 4
+        value = edges[0] + (edges[-1] - edges[0]) * index / 4
+        canvas.add(text(x, top + panel_height + style.tick * 1.6, f"{value:,.0f}",
+                        size=style.tick, style=style, anchor="middle"))
+    canvas.add(text(left + panel_width / 2, top + panel_height + style.label * 2.6, x_label,
+                    size=style.label, style=style, anchor="middle"))
+    canvas.add(text(left - style.label * 1.9, top + panel_height / 2, "Samples",
+                    size=style.label, style=style, anchor="middle", rotate=-90))
+    return canvas.document()
+
+
+def bars_panel(labels, values, *, style: Style | None = None, title_text: str | None = None,
+               x_label: str = "value", threshold: float | None = None,
+               highlight: set[str] | None = None) -> str:
+    """Horizontal bars with a threshold, for candidate effect sizes."""
+    style = style or Style()
+    labels = [str(label) for label in labels]
+    values = [float(value) for value in values]
+    row_height = 34
+    panel_height = max(120, row_height * len(labels))
+    panel_width = 560
+    label_width = max((len(label) for label in labels), default=8) * 0.56 * style.tick
+    left = style.margin_left + label_width
+    heading = wrap(title_text or "candidates", panel_width, style.title)
+    top = style.margin_top + 18 + (len(heading) - 1) * style.title * 1.25
+    canvas = Canvas(left + panel_width + style.margin_right,
+                    top + panel_height + style.margin_bottom, style,
+                    label=title_text or "candidates")
+    canvas.add(title(heading, centre_x=left + panel_width / 2, top=top, size=style.title,
+                     style=style))
+    canvas.add(panel(left, top, panel_width, panel_height, style))
+    ceiling = max([max(values), threshold or 0.0, 0.01]) * 1.1
+    highlight = highlight or set()
+    for index, (label, value) in enumerate(zip(labels, values, strict=True)):
+        y = top + row_height * index + row_height * 0.15
+        bar = panel_width * (value / ceiling)
+        fill = "#c0392b" if label in highlight else "#4c8c7d"
+        canvas.add([f'<rect x="{left:.1f}" y="{y:.1f}" width="{max(bar, 1):.1f}" '
+                    f'height="{row_height * 0.7:.1f}" fill="{fill}" fill-opacity="0.8"/>'])
+        canvas.add(text(left - 10, y + row_height * 0.5, label, size=style.tick, style=style,
+                        anchor="end"))
+    if threshold is not None:
+        x = left + panel_width * threshold / ceiling
+        canvas.add([f'<line x1="{x:.1f}" y1="{top:.1f}" x2="{x:.1f}" '
+                    f'y2="{top + panel_height:.1f}" stroke="{style.ink}" stroke-width="1.2" '
+                    f'stroke-dasharray="5 4"/>'])
+    canvas.add(text(left + panel_width / 2, top + panel_height + style.label * 2.4, x_label,
+                    size=style.label, style=style, anchor="middle"))
     return canvas.document()
