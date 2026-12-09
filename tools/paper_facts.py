@@ -171,6 +171,32 @@ def tables_in(text: str, limit: int = 40) -> list[dict]:
     return out
 
 
+SAMPLE_WORDS = ("sample", "samples", "id", "accession", "srr", "err", "run", "library")
+GROUP_WORDS = ("treatment", "group", "plot", "site", "category", "class", "compartment",
+               "habitat", "timepoint", "time", "dose", "condition", "drought", "warming",
+               "country", "location", "latitude", "longitude", "ph", "depth", "season",
+               "land", "vegetation", "climate", "temperature", "precipitation")
+
+
+def assignment_tables(tables: list[dict], limit: int = 5) -> list[dict]:
+    """Tables that could join a sample to a treatment.
+
+    A table is a candidate when its header names a sample identifier and something that
+    groups samples. This is a selection rule, not an interpretation: what the columns mean is
+    still a human decision, but the list is short enough to make it.
+    """
+    picked = []
+    for table in tables:
+        columns = [str(column).lower() for column in table["columns"]]
+        has_sample = any(any(word in column for word in SAMPLE_WORDS) for column in columns)
+        has_group = any(any(word in column for word in GROUP_WORDS) for column in columns)
+        if has_sample and has_group:
+            picked.append(table)
+        if len(picked) >= limit:
+            break
+    return picked
+
+
 def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
           extra_text: str = "") -> dict:
     combined = (text + "\n\n" + extra_text).strip()
@@ -226,6 +252,7 @@ def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
         "findings": findings,
         "si_tables": si_tables,
         "main_tables": main_tables,
+        "assignment_tables": assignment_tables(si_tables + main_tables),
         "classification": {name: record[name]["values"] for name in CLASSIFICATION
                            if name in record},
         "rejected": rejected,
