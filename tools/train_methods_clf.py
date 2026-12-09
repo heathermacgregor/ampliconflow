@@ -22,6 +22,7 @@ import argparse
 import json
 import re
 import sys
+import zlib
 from collections import defaultdict
 from pathlib import Path
 
@@ -52,6 +53,12 @@ def sentence_spans(text: str) -> list[tuple[str, int]]:
     return out
 
 
+def _bucket(token: str) -> int:
+    """A stable hash. Python's str hash is salted per process, so a model trained in one
+    process could never be used in another; crc32 is deterministic across runs and machines."""
+    return zlib.crc32(token.encode("utf-8")) % BUCKETS
+
+
 def tokens(text: str) -> list[str]:
     words = [word.lower() for word in TOKEN.findall(text)]
     grams = [f"{a}_{b}" for a, b in zip(words, words[1:], strict=False)]
@@ -59,7 +66,7 @@ def tokens(text: str) -> list[str]:
 
 
 def features(sentence: str, section: str, position: float, in_table: bool) -> list[int]:
-    buckets = [hash(token) % BUCKETS for token in tokens(sentence)]
+    buckets = [_bucket(token) for token in tokens(sentence)]
     structural = [f"sec={section}", f"pos={int(position * 10)}"]
     if in_table:
         structural.append("table")
@@ -67,7 +74,7 @@ def features(sentence: str, section: str, position: float, in_table: bool) -> li
         structural.append("digit")
     if re.search(r"(?i)\b(kit|primer|platform|sequenc|extract|pcr)\b", sentence):
         structural.append("methodword")
-    return buckets + [hash(item) % BUCKETS for item in structural]
+    return buckets + [_bucket(item) for item in structural]
 
 
 def _sentences_with(value: str, sentences: list[tuple[str, int]], text: str) -> str | None:
@@ -194,6 +201,29 @@ def evaluate(rows: list[dict], field: str, model: dict) -> dict:
             "base_rate": round(base, 4), "scored": len(scored)}
 
 
+def calibrate(rows: list[dict], field: str, model: dict) -> float:
+    """The threshold where precision reaches 0.8, or 0.9 if it never does.
+
+    A single threshold for every field is how a rare field gets flooded: replication is a
+    common sentence type and its scores sit high, so one cut chosen for kits over-fires there.
+    """
+    weights, bias = model["weights"], model["bias"]
+    scored = []
+    for row in rows:
+        indices = features(row["sentence"], row["section"], row["position"], row["table"])
+        logit = bias + float(weights[indices].sum())
+        scored.append((1.0 / (1.0 + np.exp(-np.clip(logit, -30, 30))),
+                       1.0 if field in row["labels"] else 0.0))
+    best = 0.9
+    for threshold in (0.5, 0.6, 0.7, 0.8, 0.9):
+        tp = sum(1 for score, label in scored if score >= threshold and label)
+        fp = sum(1 for score, label in scored if score >= threshold and not label)
+        precision = tp / (tp + fp) if tp + fp else 0.0
+        if precision >= 0.8:
+            best = threshold
+    return best
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--papers", type=int, default=200)
@@ -225,9 +255,16 @@ def main() -> int:
               f"(base {report[field]['base_rate']:.3f})")
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    payload = {f"w_{field}": model["weights"] for field, model in models.items()}
+    payload = {}
+    thresholds = {}
+    for field, model in models.items():
+        payload[f"w_{field}"] = model["weights"]
+        payload[f"b_{field}"] = np.array([model["bias"]])
+        thresholds[field] = calibrate(train_rows, field, model)
+    payload["thresholds"] = np.array([thresholds[field] for field in models], dtype=float)
     payload["fields"] = np.array(list(models), dtype=object)
     np.savez_compressed(args.out, **payload)
+    report["_thresholds"] = thresholds
     report["_meta"] = {"papers": len(names), "sentences": len(rows), "buckets": BUCKETS,
                        "split": "by paper, 75/25", "labels": args.labels}
     args.report.write_text(json.dumps(report, indent=1) + "\n")

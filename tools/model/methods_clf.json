@@ -24,21 +24,30 @@
   "scored": 9261
  },
  "pcr_cycles": {
-  "precision": 0.036,
-  "recall": 0.116,
+  "precision": 0.028,
+  "recall": 0.093,
   "base_rate": 0.0046,
   "scored": 9261
  },
  "replication": {
-  "precision": 0.352,
-  "recall": 0.224,
+  "precision": 0.36,
+  "recall": 0.229,
   "base_rate": 0.0925,
   "scored": 9261
+ },
+ "_thresholds": {
+  "extraction_kits": 0.9,
+  "primers": 0.9,
+  "read_length": 0.8,
+  "controls": 0.7,
+  "pcr_cycles": 0.9,
+  "replication": 0.9
  },
  "_meta": {
   "papers": 138,
   "sentences": 37309,
   "buckets": 262144,
-  "split": "by paper, 75/25"
+  "split": "by paper, 75/25",
+  "labels": "rules"
  }
 }

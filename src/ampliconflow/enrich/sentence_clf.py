@@ -14,6 +14,7 @@ decided where to look.
 from __future__ import annotations
 
 import re
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -24,13 +25,19 @@ TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_.+-]{1,}")
 SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
 
+def _bucket(token: str) -> int:
+    """crc32, because Python's str hash is salted per process and a saved model would be
+    unreadable by the next process."""
+    return zlib.crc32(token.encode("utf-8")) % BUCKETS
+
+
 def _tokens(text: str) -> list[str]:
     words = [word.lower() for word in TOKEN.findall(text)]
     return words + [f"{a}_{b}" for a, b in zip(words, words[1:], strict=False)]
 
 
 def _features(sentence: str, section: str, position: float, table: bool) -> list[int]:
-    buckets = [hash(token) % BUCKETS for token in _tokens(sentence)]
+    buckets = [_bucket(token) for token in _tokens(sentence)]
     structural = [f"sec={section}", f"pos={int(position * 10)}"]
     if table:
         structural.append("table")
@@ -38,7 +45,7 @@ def _features(sentence: str, section: str, position: float, table: bool) -> list
         structural.append("digit")
     if re.search(r"(?i)\b(kit|primer|platform|sequenc|extract|pcr)\b", sentence):
         structural.append("methodword")
-    return buckets + [hash(item) % BUCKETS for item in structural]
+    return buckets + [_bucket(item) for item in structural]
 
 
 def load(path: Path | None = None) -> dict | None:
@@ -47,11 +54,14 @@ def load(path: Path | None = None) -> dict | None:
         return None
     data = np.load(target, allow_pickle=True)
     fields = [str(name) for name in data["fields"]]
-    return {field: data[f"w_{field}"] for field in fields}
+    thresholds = data["thresholds"] if "thresholds" in data else None
+    return {field: (data[f"w_{field}"], float(data[f"b_{field}"][0]),
+                    float(thresholds[index]) if thresholds is not None else 0.8)
+            for index, field in enumerate(fields)}
 
 
 def score_sentences(text: str, sections, *, model: dict | None = None,
-                    threshold: float = 0.8) -> list[dict]:
+                    threshold: float | None = None) -> list[dict]:
     """Sentences ranked as likely carriers of a field, with their scores."""
     model = model if model is not None else load()
     if not model:
@@ -60,20 +70,29 @@ def score_sentences(text: str, sections, *, model: dict | None = None,
 
     cleaned = clean(text)
     found = []
+    # A lookbehind pattern yields the whitespace between sentences, not the sentences.
+    spans, start = [], 0
     for match in SENTENCE.finditer(cleaned):
-        sentence = cleaned[match.start(): match.end()].strip()
+        piece = cleaned[start:match.start()].strip()
+        if piece:
+            spans.append((piece, start))
+        start = match.end()
+    tail = cleaned[start:].strip()
+    if tail:
+        spans.append((tail, start))
+    for sentence, offset in spans:
         if len(sentence) < 30:
             continue
         section = "unplaced"
         for span in sections:
-            if span["start"] <= match.start() < span["end"]:
+            if span["start"] <= offset < span["end"]:
                 section = span["label"]
                 break
-        features = _features(sentence, section, match.start() / max(len(cleaned), 1), False)
-        for field, weights in model.items():
-            logit = float(weights[features].sum())
+        features = _features(sentence, section, offset / max(len(cleaned), 1), False)
+        for field, (weights, bias, field_threshold) in model.items():
+            logit = bias + float(weights[features].sum())
             probability = 1.0 / (1.0 + np.exp(-np.clip(logit, -30, 30)))
-            if probability >= threshold:
+            if probability >= (field_threshold if threshold is None else threshold):
                 found.append({"field": field, "sentence": sentence,
                               "score": round(probability, 3), "section": section})
                 break
@@ -81,7 +100,7 @@ def score_sentences(text: str, sections, *, model: dict | None = None,
     return found
 
 
-def propose(text: str, sections, *, threshold: float = 0.8) -> dict[str, list[str]]:
+def propose(text: str, sections, *, threshold: float | None = None) -> dict[str, list[str]]:
     """Candidate sentences per field, for the rules to re-scan."""
     out: dict[str, list[str]] = {}
     for item in score_sentences(text, sections, threshold=threshold):
