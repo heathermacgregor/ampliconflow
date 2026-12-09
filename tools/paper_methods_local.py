@@ -28,16 +28,24 @@ from pathlib import Path
 BACKENDS = {
     "local": {"url": "http://127.0.0.1:8080/v1/chat/completions", "model": "local",
               "key_env": None},
-    "deepseek": {"url": "https://api.deepseek.com/chat/completions",
-                 "model": "deepseek-chat", "key_env": "DEEPSEEK_API_KEY"},
+    # Free-tier models through the OpenClaw runtime, which already holds the credentials.
+    # No API key is read here and nothing is billed per call.
+    "openclaw": {"cli": True, "model": "google/gemini-3.5-flash-lite"},
 }
 FIELDS = ("region", "primers", "platforms", "extraction_kits", "pcr_cycles", "read_length",
           "dna_extraction", "controls", "replication", "sequencing_depth_target")
 
-PROMPT = """You read the methods of one microbiology paper and return only what it states.
+PROMPT = """You read one microbiology paper and return only what it states.
 
-Return a JSON object. For each field you can support, give:
-  {"value": <string or list of strings>, "sentence": <one sentence copied verbatim from the text>}
+Return JSON in this exact shape:
+  {"items": [{"field": <field name>, "value": <one string>, "sentence": <verbatim sentence>}]}
+
+One item carries exactly one value as a plain string. Two primers or two instruments are two
+items, each with its own sentence.
+
+Several items may share a field: a study can name two instruments, or a kit and a table that
+names another. The sentence must be copied exactly from the text, including any stray numbers
+the PDF left inside it.
 
 Fields, all optional:
   region: the 16S/ITS hypervariable region, e.g. "V3-V4", "V4"
@@ -56,11 +64,31 @@ Rules:
 - The text may contain stray line or page numbers inside sentences; drop those numbers when
   you quote, but keep the words in order.
 - If a field is not stated, omit it. Do not guess, do not infer from the primers.
+- The text is assembled in priority order: METHODS first, then TABLE and SUPPLEMENT fragments,
+  then the rest of the paper. When two places disagree, prefer METHODS, then a table.
 - Return JSON only, no prose, no markdown fence.
 
 TEXT:
 __TEXT__
 """
+
+
+def _run_cli(prompt: str, model: str, timeout: int = 600) -> str:
+    """One-shot model call through the OpenClaw runtime, which owns the free-tier credentials."""
+    import subprocess
+
+    result = subprocess.run(
+        ["openclaw", "infer", "model", "run", "--model", model,
+         "--prompt", prompt, "--json"],
+        capture_output=True, text=True, timeout=timeout,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip()[:300] or "model run failed")
+    payload = json.loads(result.stdout)
+    outputs = payload.get("outputs") or []
+    if not outputs:
+        raise RuntimeError("model returned no output")
+    return outputs[0].get("text") or ""
 
 
 def _post(payload: dict, backend: str = "local", timeout: int = 600) -> dict:
@@ -101,11 +129,61 @@ def _methods_text(text: str, limit: int = 12000) -> str:
     return text[start:start + min(end, limit)]
 
 
+def _context(text: str, limit: int = 22000) -> str:
+    """The text the model sees, ordered the way a methods reader would search it.
+
+    Methods first because that is where these facts belong; then anything that looks like a
+    table or a supplement, because papers push primers, kits and instrument names there; then
+    the rest, so a fact stated only in the abstract is still reachable.
+    """
+    methods = _methods_text(text, limit=12000)
+    tabled = []
+    for block in re.split(r"\n\s*\n", text):
+        if len(block) < 40:
+            continue
+        if re.search(r"(?i)\btable\s*\d|supplement|supporting information", block) or \
+                block.count("\t") >= 2 or block.count("|") >= 3:
+            tabled.append(block.strip())
+    supplement = "\n\n".join(tabled)[:6000]
+    remainder = text.replace(methods, "", 1)
+    rest = remainder[: max(limit - len(methods) - len(supplement), 2000)]
+    parts = []
+    if methods:
+        parts.append("[METHODS]\n" + methods)
+    if supplement:
+        parts.append("[TABLES AND SUPPLEMENT]\n" + supplement)
+    if rest:
+        parts.append("[OTHER TEXT]\n" + rest)
+    return "\n\n".join(parts)[:limit]
+
+
+SEQUENCERS = re.compile(r"(?i)\b(miseq|miniseq|nextseq|novaseq|hiseq|iseq|genome ?analyzer|"
+                        r"pacbio|sequel|revio|minion|promethion|nanopore|ion ?torrent|torrent|"
+                        r"454|gs ?flx|ga ?iix?)\b")
+REGION = re.compile(r"(?i)^(?:v\d+(?:[-/]v?\d+)?|its\s?\d?|its\d?[-/]?\d?)$")
+
+
+def _valid(field: str, value: str) -> bool:
+    """A cheap shape check per field, so a lab instrument is not accepted as a sequencer."""
+    value = value.strip()
+    if field == "region":
+        return bool(REGION.match(value.replace(" ", "")))
+    if field == "platforms":
+        return bool(SEQUENCERS.search(value))
+    if field in ("read_length", "pcr_cycles"):
+        return bool(re.fullmatch(r"\d{1,6}", re.sub(r"[^0-9]", "", value)))
+    if field == "primers":
+        return bool(re.fullmatch(r"[A-Za-z0-9_.+\-]{2,24}", value))
+    return True
+
+
 def _normalise(text: str) -> str:
     for dash in ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212"):
         text = text.replace(dash, "-")
     # PDF text wraps mid-word with a hyphen; joining those back is what lets a quote match.
     text = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", text)
+    for mark in ("\u00ae", "\u2122", "\u00a9"):
+        text = text.replace(mark, "")
     text = re.sub(r"\s+", " ", text).strip().lower()
     # Some PDF conversions interleave line or page numbers inside the prose ("was c 117
     # onducted"). They are not words, and leaving them in makes a true quote unmatchable.
@@ -144,54 +222,75 @@ def _parse(content: str) -> dict | None:
         return None
 
 
-def extract(text: str, *, retries: int = 1, backend: str = "local") -> tuple[dict, list[str]]:
+def extract(text: str, *, retries: int = 1, backend: str = "openclaw") -> tuple[dict, list[str]]:
     """Ask the model, then keep only what the paper text can support."""
-    section = _methods_text(text)
-    payload = {
-        "model": BACKENDS[backend]["model"],
-        "temperature": 0,
-        "max_tokens": 2000,
-        "messages": [{"role": "user", "content": PROMPT.replace("__TEXT__", section)}],
-    }
-    if backend == "deepseek":
-        payload["response_format"] = {"type": "json_object"}
+    prompt = PROMPT.replace("__TEXT__", _context(text))
+    config = BACKENDS[backend]
     parsed = None
     for _ in range(retries + 1):
         try:
-            response = _post(payload, backend)
-            content = response["choices"][0]["message"]["content"]
-        except (urllib.error.URLError, KeyError, TimeoutError) as error:
-            return {}, [f"model call failed: {error}"]
-        parsed = _parse(content)
+            if config.get("cli"):
+                content = _run_cli(prompt, config["model"])
+            else:
+                response = _post({
+                    "model": config["model"],
+                    "temperature": 0,
+                    "max_tokens": 3000,
+                    "messages": [{"role": "user", "content": prompt}],
+                }, backend)
+                content = response["choices"][0]["message"]["content"]
+        except Exception as error:
+            return {}, [f"model call failed: {type(error).__name__}: {error}"]
+        parsed = _parse(content or "")
         if parsed:
             break
     if not parsed:
         return {}, ["the model did not return JSON"]
-
     source = _normalise(text)
     accepted: dict = {}
     rejected: list[str] = []
-    for field, item in parsed.items():
-        if field not in FIELDS or not isinstance(item, dict):
+    entries: list[dict] = []
+    if isinstance(parsed.get("items"), list):
+        entries = [entry for entry in parsed["items"] if isinstance(entry, dict)]
+    else:
+        for field, item in parsed.items():
+            if field not in FIELDS or not isinstance(item, dict):
+                continue
+            for entry in item.get("items") or [item]:
+                if isinstance(entry, dict):
+                    entries.append({**entry, "field": field})
+    kept_by_field: dict[str, list[str]] = {}
+    sentences_by_field: dict[str, list[str]] = {}
+    for entry in entries:
+        field = str(entry.get("field") or "")
+        if field not in FIELDS:
             continue
-        value = item.get("value")
-        sentence = str(item.get("sentence") or "")
+        value = entry.get("value")
+        sentence = str(entry.get("sentence") or "")
         if not value or not sentence:
             rejected.append(f"{field}: no sentence")
             continue
         if not _supported(sentence, source):
             rejected.append(f"{field}: sentence not found in the paper")
             continue
-        values = value if isinstance(value, list) else [value]
-        kept = []
-        for single in values:
-            if _normalise(str(single)) in _normalise(sentence):
-                kept.append(single)
-            else:
+        # A model sometimes wraps several values in a list despite being asked not to; treat
+        # each element as its own claim and check them separately.
+        candidates = value if isinstance(value, list) else [value]
+        for single in candidates:
+            single = str(single)
+            if not _valid(field, single):
+                rejected.append(f"{field}: {single!r} is not a plausible {field}")
+                continue
+            if _normalise(single) not in _normalise(sentence):
                 rejected.append(f"{field}: {single!r} not in its sentence")
-        if kept:
-            accepted[field] = {"value": kept if isinstance(value, list) else kept[0],
-                               "sentence": sentence}
+                continue
+            if single in kept_by_field.setdefault(field, []):
+                continue
+            kept_by_field[field].append(single)
+            sentences_by_field.setdefault(field, []).append(sentence)
+    for field, values in kept_by_field.items():
+        accepted[field] = {"value": values[0] if len(values) == 1 else values,
+                           "sentences": sentences_by_field[field]}
     return accepted, rejected
 
 
@@ -201,7 +300,9 @@ def main() -> int:
     parser.add_argument("--text", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--backend", choices=sorted(BACKENDS), default="deepseek")
+    parser.add_argument("--backend", choices=sorted(BACKENDS), default="openclaw")
+    parser.add_argument("--allow-paid", action="store_true",
+                        help="permit a backend that charges per call")
     args = parser.parse_args()
 
     root = args.release
@@ -215,6 +316,10 @@ def main() -> int:
         print(json.dumps({"status": "no_text", "study": study}))
         return 1
     text = text_path.read_text(errors="replace")
+    if BACKENDS[args.backend].get("paid") and not args.allow_paid:
+        print(json.dumps({"status": "refused",
+                          "reason": f"{args.backend} is a paid backend; pass --allow-paid"}))
+        return 2
     fields, rejected = extract(text, backend=args.backend)
     record = {
         "accession": study,
@@ -225,7 +330,7 @@ def main() -> int:
         "model": BACKENDS[args.backend]["model"],
         **{name: item["value"] for name, item in fields.items()},
         "region_basis": "llm methods extraction",
-        "sentence_support": {name: item["sentence"] for name, item in fields.items()},
+        "sentence_support": {name: item["sentences"] for name, item in fields.items()},
         "status": "ok" if fields else "nothing_found",
         "rejected": rejected,
     }
