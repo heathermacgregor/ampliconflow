@@ -70,7 +70,22 @@ def features(sentence: str, section: str, position: float, in_table: bool) -> li
     return buckets + [hash(item) % BUCKETS for item in structural]
 
 
-def build(papers: int, corpus: Path) -> list[dict]:
+def _sentences_with(value: str, sentences: list[tuple[str, int]], text: str) -> str | None:
+    """The sentence a value was read from, for label attachment."""
+    needle = str(value).strip().lower()
+    if not needle:
+        return None
+    for sentence, _offset in sentences:
+        if needle in sentence.lower():
+            return sentence
+    index = text.lower().find(needle)
+    if index < 0:
+        return None
+    start = max(0, index - 200)
+    return " ".join(text[start:index + 250].split())
+
+
+def build(papers: int, corpus: Path, labels: str = "rules") -> list[dict]:
     from methods_layout import in_table, section_of, sections
 
     from ampliconflow.enrich.paper_rules import clean, rule_fields
@@ -108,6 +123,17 @@ def build(papers: int, corpus: Path) -> list[dict]:
                 found[field].append(str(single))
         for hit in primer_hits(text):
             found["primers"].append(hit.name)
+
+        # Hybrid labels: the model's verified values are added to the rules'. Each value is
+        # attached to the sentence that contains it, so the label is still a sentence and the
+        # classifier learns to find that sentence, not the model's phrasing.
+        if labels == "hybrid":
+            import paper_facts as pf
+
+            merged = pf.merge(text, passes=1, use_llm=True)
+            for field, entry in merged["fields"].items():
+                for value in entry["values"]:
+                    found[field].append(str(value))
 
         sentences = sentence_spans(cleaned)
         for sentence, offset in sentences:
@@ -171,13 +197,15 @@ def evaluate(rows: list[dict], field: str, model: dict) -> dict:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--papers", type=int, default=200)
+    parser.add_argument("--labels", choices=("rules", "hybrid"), default="rules",
+                        help="hybrid adds the model's verified values to the rule labels")
     parser.add_argument("--corpus", type=Path,
                         default=Path("/home/macgregor/.openclaw/workspace/papers_text"))
     parser.add_argument("--out", type=Path, default=Path("tools/model/methods_clf.npz"))
     parser.add_argument("--report", type=Path, default=Path("tools/model/methods_clf.json"))
     args = parser.parse_args()
 
-    rows = build(args.papers, args.corpus)
+    rows = build(args.papers, args.corpus, labels=args.labels)
     names = sorted({row["paper"] for row in rows})
     split = int(len(names) * 0.75)
     train_papers, test_papers = set(names[:split]), set(names[split:])
@@ -201,7 +229,7 @@ def main() -> int:
     payload["fields"] = np.array(list(models), dtype=object)
     np.savez_compressed(args.out, **payload)
     report["_meta"] = {"papers": len(names), "sentences": len(rows), "buckets": BUCKETS,
-                       "split": "by paper, 75/25"}
+                       "split": "by paper, 75/25", "labels": args.labels}
     args.report.write_text(json.dumps(report, indent=1) + "\n")
     print(f"wrote {args.out} and {args.report}")
     return 0

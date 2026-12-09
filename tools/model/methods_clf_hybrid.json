@@ -1,0 +1,45 @@
+{
+ "extraction_kits": {
+  "precision": 0.417,
+  "recall": 0.833,
+  "base_rate": 0.0012,
+  "scored": 5115
+ },
+ "primers": {
+  "precision": 0.048,
+  "recall": 0.294,
+  "base_rate": 0.0033,
+  "scored": 5115
+ },
+ "read_length": {
+  "precision": 0.0,
+  "recall": 0.0,
+  "base_rate": 0.0008,
+  "scored": 5115
+ },
+ "controls": {
+  "precision": 1.0,
+  "recall": 0.2,
+  "base_rate": 0.001,
+  "scored": 5115
+ },
+ "pcr_cycles": {
+  "precision": 0.053,
+  "recall": 0.231,
+  "base_rate": 0.0025,
+  "scored": 5115
+ },
+ "replication": {
+  "precision": 0.22,
+  "recall": 0.03,
+  "base_rate": 0.0723,
+  "scored": 5115
+ },
+ "_meta": {
+  "papers": 58,
+  "sentences": 18360,
+  "buckets": 262144,
+  "split": "by paper, 75/25",
+  "labels": "hybrid"
+ }
+}
