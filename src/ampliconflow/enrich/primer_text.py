@@ -118,6 +118,39 @@ def primer_hits(text: str, *, limit: int = 40) -> list[PrimerHit]:
     return hits
 
 
+def region_for_primers(names) -> tuple[str | None, int | None]:
+    """The region and amplicon length a primer pair implies, from the database positions.
+
+    Two anchored primers name the amplicon directly. This is the evidence that a partial read
+    cannot supply: 301 bp of a 465 bp product still starts at V3, however far the read runs.
+    """
+    from ..qc.primer_data import by_name
+
+    table = by_name()
+    bounds = []
+    for name in names:
+        entries = table.get(str(name))
+        if not entries:
+            continue
+        position = entries[0].position
+        if not position:
+            continue
+        parts = position.replace(" ", "").split("-")
+        if len(parts) == 2 and all(part.isdigit() for part in parts):
+            bounds.append((int(parts[0]), int(parts[1])))
+    if len(bounds) < 2:
+        return None, None
+    start = min(bound[0] for bound in bounds)
+    end = max(bound[1] for bound in bounds)
+    span = end - start
+    for label, (low, high) in (("V1-V2", (69, 361)), ("V3-V4", (341, 806)),
+                               ("V4", (515, 806)), ("V4-V5", (515, 907)),
+                               ("V5-V6", (799, 1100)), ("V6-V8", (907, 1392))):
+        if start <= low + 30 and end >= high - 30:
+            return label, span
+    return None, span
+
+
 def region_from_positions(hits: list[PrimerHit]) -> str | None:
     """An approximate region from the primers' E. coli positions.
 

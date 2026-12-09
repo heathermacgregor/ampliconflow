@@ -370,6 +370,28 @@ def _payload(
             region = span_call.region
             region_confidence = span_call.confidence
             region_evidence.append(f"region from the anchored span: {span_call.note}")
+    # A primer pair names the amplicon; a span only says what the reads cover. When the span
+    # is materially shorter than the amplicon the primers imply, the span call describes the
+    # read length, not the library: 301 bp of a 465 bp V3-V4 product places inside V4 and was
+    # being recorded as a V4 study. Primer evidence wins in exactly that case.
+    try:
+        from .enrich.primer_text import region_for_primers
+
+        pair_region, pair_span = region_for_primers(list(gene_report.primers))
+        span_len = None
+        if span_call is not None and span_call.known:
+            span_len = (span_call.median_end or 0) - (span_call.median_start or 0)
+        if (pair_region and region and pair_region != region and pair_span and span_len
+                and span_len < 0.8 * pair_span):
+            region_evidence.append(
+                f"region kept as {pair_region} from the primer pair over the span call "
+                f"{region}: the {span_len} bp span cannot cover the {pair_span} bp amplicon "
+                f"these primers define")
+            region = pair_region
+            region_confidence = max(region_confidence or 0.0, 0.9)
+    except Exception:
+        pass
+
     # The marker decision, in priority order. A positive identity call names the marker
     # directly. When no identity reference was supplied the primer hit is the only evidence
     # available and is used. When a reference did run and the call was negative, the primer
