@@ -10,6 +10,7 @@ from ampliconflow.downstream.figstyle import Style, key_layout, wrap
 from ampliconflow.downstream.plots import (
     alpha_panel,
     composition_panel,
+    effect_panel,
     pcoa_panel,
     rarefaction_panel,
     write_panels,
@@ -97,3 +98,25 @@ def test_write_panels_writes_one_svg_per_panel(tmp_path) -> None:
     written = write_panels(tmp_path, {"pcoa": document})
     assert written["pcoa"].exists()
     assert written["pcoa"].read_text().startswith("<svg")
+
+
+def test_effect_panel_keeps_labels_inside_and_separates_metrics() -> None:
+    rows = [
+        {"factor": "environment_term", "levels": 2,
+         "metrics": {"aitchison": {"r2": 0.055, "p": 0.005},
+                     "bray-curtis": {"r2": 0.055, "p": 0.005},
+                     "jaccard": {"r2": 0.032, "p": 0.2}}},
+        {"factor": "a_very_long_qc_column_name", "levels": 3,
+         "metrics": {"aitchison": {"r2": 0.12, "p": 0.005},
+                     "bray-curtis": {"r2": 0.24, "p": 0.005},
+                     "jaccard": {"r2": 0.32, "p": 0.005}}},
+    ]
+    root = _root(effect_panel(rows, ["aitchison", "bray-curtis", "jaccard"]))
+    width, height = float(root.get("width")), float(root.get("height"))
+    for x, y, value in _texts(root):
+        assert 0 <= x <= width, (value, x)
+        assert 0 <= y <= height, (value, y)
+    markers = [el for el in root.iter() if el.tag.endswith("circle")
+               and float(el.get("r")) >= 6.0]
+    hollow = [el for el in markers if el.get("fill") == "none"]
+    assert len(markers) == 6 and len(hollow) == 1  # the non-significant jaccard marker

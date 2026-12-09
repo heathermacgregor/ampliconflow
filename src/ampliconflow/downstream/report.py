@@ -122,6 +122,46 @@ def write_html_report(
     return path
 
 
+def _markdown_value(key, value, indent: str = "") -> list[str]:
+    """A result value as markdown a person can read.
+
+    A nested dict or a list of rows written with `str()` is technically complete and useless:
+    the PERMANOVA table became one 900-character line. Structure is expanded, scalars stay on
+    one line, and a flat list joins rather than becoming a Python repr.
+    """
+    if isinstance(value, dict) and value and set(value) <= {"r2", "p", "pseudo_f", "q"}:
+        parts = []
+        if "r2" in value:
+            parts.append(f"R2 {value['r2']}")
+        if "q" in value:
+            parts.append(f"q {value['q']}")
+        if "p" in value:
+            parts.append(f"p {value['p']}")
+        if "pseudo_f" in value:
+            parts.append(f"F {value['pseudo_f']}")
+        return [f"{indent}- {key}: " + ", ".join(parts)]
+    if isinstance(value, dict) and value:
+        out = [f"{indent}- {key}:"]
+        for name, inner in value.items():
+            out.extend(_markdown_value(name, inner, indent + "  "))
+        return out
+    if isinstance(value, list) and value and isinstance(value[0], dict):
+        out = [f"{indent}- {key}:"]
+        for record in value:
+            label = record.get("factor") or record.get("metric") or record.get("pair")
+            if label and "levels" in record:
+                label = f"{label} ({record['levels']} levels)"
+            out.append(f"{indent}  - {label or 'entry'}")
+            for name, inner in record.items():
+                if name in ("factor", "levels"):
+                    continue
+                out.extend(_markdown_value(name, inner, indent + "    "))
+        return out
+    if isinstance(value, (list, tuple)):
+        return [f"{indent}- {key}: " + ", ".join(str(item) for item in value)]
+    return [f"{indent}- {key}: {value}"]
+
+
 def write_analysis_report(results: list[dict], context, out_dir: str | Path, *,
                           title: str | None = None) -> tuple[Path, Path]:
     """Write `analysis_report.md` and `analysis_report.json` for a registry run.
@@ -165,7 +205,7 @@ def write_analysis_report(results: list[dict], context, out_dir: str | Path, *,
         for item in ran:
             lines.append(f"### {item['analysis']}")
             for key, value in (item.get("result") or {}).items():
-                lines.append(f"- {key}: {value}")
+                lines.extend(_markdown_value(key, value))
             lines.append("")
     if skipped:
         lines += ["## Skipped, and why", ""]

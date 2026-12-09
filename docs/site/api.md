@@ -54,6 +54,11 @@ rendered = render_panels(context, "PRJEB73799-20261008/analysis/figures")
 print(rendered.written, rendered.skipped)
 ```
 
+`--analysis permanova` reports R2 and permutation p for every usable grouping factor against
+Aitchison, Bray-Curtis and Jaccard, and draws `beta_effect.svg` with one marker per metric. A
+bookkeeping factor that explains more than the biological one is called out in the report rather
+than left for the reader to notice.
+
 The style is plain SVG, so a release needs no plotting stack to render its own figures. Panels
 keep the house rules: black ink on white, a full box around the plotting area, a title centred
 over the panel and wrapped rather than clipped, the key outside the panel with a heading, the

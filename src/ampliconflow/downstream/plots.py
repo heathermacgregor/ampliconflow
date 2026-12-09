@@ -25,7 +25,7 @@ METRIC_AXIS = {
 }
 
 __all__ = ["alpha_panel", "pcoa_panel", "composition_panel", "rarefaction_panel",
-           "write_panels"]
+           "effect_panel", "write_panels"]
 
 
 def _kde(values: np.ndarray, *, points: int = 128, bandwidth: float | None = None):
@@ -302,3 +302,76 @@ def write_panels(out_dir: str | Path, panels: dict) -> dict:
         path.write_text(document + "\n", encoding="utf-8")
         written[name] = path
     return written
+
+
+def effect_panel(rows, metrics, *, style: Style | None = None,
+                 title_text: str | None = None) -> str:
+    """PERMANOVA effect sizes: one row per factor, one marker per metric.
+
+    Anderson's thresholds are drawn because an R2 of 0.05 is a small effect however small the
+    p value, and a reader comparing two significant rows needs the scale to say which matters.
+    A hollow marker is a result that did not clear 0.05.
+    """
+    style = style or Style()
+    metrics = list(metrics)
+    rows = list(rows)
+    row_height = 74
+    panel_width = 620
+    panel_height = max(160, row_height * len(rows))
+    label_width = max((len(str(row["factor"])) for row in rows), default=8) * 0.56 * style.tick
+    left = style.margin_left + label_width
+    heading = wrap(title_text or "PERMANOVA effect size by metric", panel_width, style.title)
+    top = style.margin_top + 18 + (len(heading) - 1) * style.title * 1.25
+    legend = key_layout(metrics, style=style, height=panel_height)
+    canvas = Canvas(left + panel_width + 26 + legend.width + style.margin_right,
+                    top + panel_height + style.margin_bottom + 54, style,
+                    label=title_text or "effect size")
+
+    canvas.add(title(heading, centre_x=left + panel_width / 2, top=top, size=style.title,
+                     style=style))
+    canvas.add(panel(left, top, panel_width, panel_height, style))
+    ceiling = max([0.16] + [float(cell["r2"] or 0) for row in rows
+                            for cell in row["metrics"].values()])
+    ceiling = min(1.0, ceiling * 1.08)
+
+    def to_x(value: float) -> float:
+        return left + panel_width * value / ceiling
+
+    for threshold, word in ((0.01, "small"), (0.06, "medium"), (0.14, "large")):
+        x = to_x(threshold)
+        canvas.add([f'<line x1="{x:.1f}" y1="{top:.1f}" x2="{x:.1f}" '
+                    f'y2="{top + panel_height:.1f}" stroke="{style.ink}" stroke-width="0.8" '
+                    f'stroke-dasharray="4 4" stroke-opacity="0.55"/>'])
+        canvas.add(text(x, top + panel_height + style.note * 0.2, word, size=style.note,
+                        style=style, anchor="middle"))
+    for tick in np.linspace(0, ceiling, 4):
+        canvas.add(text(to_x(tick), top + panel_height + style.tick * 1.8, f"{tick:.2f}",
+                        size=style.tick, style=style, anchor="middle"))
+    canvas.add(text(left + panel_width / 2, top + panel_height + style.label * 2.9,
+                    "R² (share of dissimilarity explained)", size=style.label, style=style,
+                    anchor="middle"))
+
+    offsets = np.linspace(-0.26, 0.26, len(metrics))
+    for row_index, row in enumerate(rows):
+        centre = top + row_height * (row_index + 0.5)
+        canvas.add(text(left - 12, centre + style.tick * 0.35, str(row["factor"]),
+                        size=style.tick, style=style, anchor="end"))
+        for offset, metric in zip(offsets, metrics, strict=True):
+            cell = row["metrics"].get(metric) or {}
+            value = float(cell.get("r2") or 0.0)
+            p = cell.get("p")
+            colour = colour_for(metric, metrics)
+            y = centre + offset * row_height * 0.55
+            if p is not None and p < 0.05:
+                canvas.add([f'<circle cx="{to_x(value):.1f}" cy="{y:.1f}" r="6.4" '
+                            f'fill="{colour}"/>'])
+            else:
+                canvas.add([f'<circle cx="{to_x(value):.1f}" cy="{y:.1f}" r="6.2" '
+                            f'fill="none" stroke="{colour}" stroke-width="2"/>'])
+
+    canvas.add(key(metrics, x=left + panel_width + 26, top=top, style=style, heading="Metric",
+                   rows=legend.rows))
+    canvas.add(text(left, top + panel_height + style.label * 2.9 + style.note * 2.4,
+                    "hollow markers: p ≥ 0.05 after 199 permutations", size=style.note,
+                    style=style))
+    return canvas.document()

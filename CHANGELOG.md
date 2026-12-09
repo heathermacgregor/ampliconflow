@@ -6,6 +6,17 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `downstream.registry`: analysis `permanova`, PERMANOVA R2 and permutation p for every usable
+  grouping factor against Aitchison, Bray-Curtis and Jaccard, because significance without an
+  effect size is the common failure at large n. Equivalent splits under different column names
+  are collapsed, and a bookkeeping column that explains more than the biological factor raises a
+  confounding note in the report.
+- `downstream.plots.effect_panel`: the effect-size chart, one row per factor and one marker per
+  metric, Anderson's 0.01, 0.06 and 0.14 thresholds drawn and hollow markers for p at or above
+  0.05.
+- One square PCoA panel per beta metric, Aitchison plus Bray-Curtis plus Jaccard, rather than a
+  single panel that hides which distance produced the separation.
+- Reports expand nested results, so a PERMANOVA table reads as rows rather than one long line.
 - `ampflow.downstream.figstyle`: the house figure style as tokens and SVG primitives, a haloed
   text, a boxed panel, a title centred over the panel and wrapped rather than clipped, and a key
   that measures its columns before the canvas is cut so it cannot run off the page.

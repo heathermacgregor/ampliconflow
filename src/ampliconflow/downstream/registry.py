@@ -147,6 +147,14 @@ def _beta_distances(counts: np.ndarray, metric: str = "aitchison") -> np.ndarray
         for i in range(n):
             distances[i] = np.linalg.norm(transformed - transformed[i], axis=1)
         return distances
+    if metric == "jaccard":
+        present = (matrix > 0).astype(float)
+        for i in range(n):
+            shared = present @ present[i]
+            union = present[i].sum() + present.sum(axis=1) - shared
+            with np.errstate(divide="ignore", invalid="ignore"):
+                distances[i] = np.where(union > 0, 1.0 - shared / union, 0.0)
+        return distances
     totals = matrix.sum(axis=1)
     relative = np.divide(matrix, totals[:, None], out=np.zeros_like(matrix),
                          where=totals[:, None] > 0)
@@ -169,6 +177,90 @@ def _beta_pcoa(context: Context, metric: str = "aitchison") -> dict:
     return {"metric": metric, "method": "pcoa",
             "pc1_explained": float(positive[0] / positive.sum()) if positive.size else 0.0,
             "pc2_explained": float(positive[1] / positive.sum()) if positive.size > 1 else 0.0}
+
+
+BETA_METRICS = ("aitchison", "bray-curtis", "jaccard")
+
+
+def _partition_codes(values: list[str]) -> tuple[int, ...]:
+    """The split a column describes, independent of what its levels are called."""
+    order: dict[str, int] = {}
+    return tuple(order.setdefault(value, len(order)) for value in values)
+
+
+def grouping_factors(context: Context, *, minimum_per_level: int = 5,
+                     maximum_levels: int = 8) -> list[tuple[str, list[str]]]:
+    """Columns usable as a grouping factor, with their values.
+
+    A factor with a level too small to estimate a group centroid cannot carry a PERMANOVA, and
+    a factor with forty levels is a sample index, not a grouping.
+    """
+    factors: list[tuple[str, list[str]]] = []
+    seen: list[tuple[int, ...]] = []
+    for name in context.samples.columns:
+        values = [str(value) for value in context.samples[name].tolist()
+                  if str(value) not in ("", "nan", "None")]
+        if len(values) != len(context.samples):
+            continue
+        levels = sorted(set(values))
+        if not 2 <= len(levels) <= maximum_levels:
+            continue
+        counts = {level: values.count(level) for level in levels}
+        if min(counts.values()) < minimum_per_level:
+            continue
+        code = _partition_codes(values)
+        if code in seen:
+            # the same split under another name, e.g. qc_primer_state and qc_identity_method
+            continue
+        seen.append(code)
+        factors.append((name, values))
+    return factors
+
+
+def permanova_effects(context: Context, *, permutations: int = 199) -> dict:
+    """PERMANOVA R2 for every usable factor against every beta metric.
+
+    Significance without an effect size is the common failure at large n, so the effect size is
+    the number reported and the p value travels beside it. Metrics disagreeing is the signal
+    that the distance choice, not the biology, is carrying the result.
+    """
+    from .stats import permanova
+
+    counts = context.counts.astype(float)
+    distances = {metric: _beta_distances(counts, metric) for metric in BETA_METRICS}
+    factors = grouping_factors(context)
+    if not factors:
+        return {"available": False, "reason": "no grouping column with five samples per level"}
+    rows = []
+    for name, values in factors:
+        row = {"factor": name, "levels": len(set(values)), "metrics": {}}
+        for metric in BETA_METRICS:
+            result = permanova(distances[metric], values, permutations=permutations)
+            row["metrics"][metric] = {
+                "r2": result.get("r2"),
+                "p": result.get("p"),
+                "pseudo_f": result.get("pseudo_f"),
+            }
+        rows.append(row)
+    result = {"available": True, "metrics": list(BETA_METRICS), "rows": rows,
+              "permutations": permutations}
+    def best(row):
+        return max(float(cell.get("r2") or 0.0) for cell in row["metrics"].values())
+    bookkeeping = [row for row in rows if str(row["factor"]).startswith(("qc_", "run_"))]
+    biology = [row for row in rows if row not in bookkeeping]
+    if bookkeeping and biology:
+        worst = max(bookkeeping, key=best)
+        strongest = max(biology, key=best)
+        if best(worst) > best(strongest):
+            result["confounding_note"] = (
+                f"{worst['factor']} explains more of the dissimilarity than "
+                f"{strongest['factor']} ({best(worst):.3f} against {best(strongest):.3f} R2); "
+                f"treat the biological factor as confounded with processing until shown otherwise")
+    return result
+
+
+def _permanova(context: Context) -> dict:
+    return permanova_effects(context)
 
 
 def _composition(context: Context) -> dict:
@@ -532,6 +624,8 @@ ANALYSES = [
              {"min_samples": 1, "min_features": 1}, _alpha),
     Analysis("rarefaction", "does richness depend on sequencing depth",
              {"min_samples": 2, "min_features": 2}, _rarefaction),
+    Analysis("permanova", "how much of the difference does each factor explain",
+             {"min_samples": 6, "min_features": 2}, _permanova),
     Analysis("beta_pcoa", "how do samples differ in composition",
              {"min_samples": 3, "min_features": 2}, _beta_pcoa),
     Analysis("composition", "which taxa are present and at what rank",

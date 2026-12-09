@@ -49,19 +49,25 @@ def permanova(
     if n < 3 or len(counts) < 2 or (counts == 0).any():
         return {"test": "permanova", "available": False, "reason": "needs at least two groups"}
 
-    def pseudo_f(coded: np.ndarray) -> float:
+    def sums(coded: np.ndarray) -> tuple[float, float]:
         total = float((dist**2).sum()) / n
         within = 0.0
         for group in np.unique(coded):
             index = np.where(coded == group)[0]
             sub = dist[np.ix_(index, index)]
             within += float((sub**2).sum()) / len(index)
+        return total, within
+
+    def pseudo_f(coded: np.ndarray) -> float:
+        total, within = sums(coded)
         groups = len(np.unique(coded))
         numerator = (total - within) / (groups - 1)
         denominator = within / (n - groups)
         return numerator / denominator if denominator > 0 else float("nan")
 
+    total, within = sums(codes)
     observed = pseudo_f(codes)
+    r2 = 1.0 - within / total if total > 0 else float("nan")
     rng = np.random.default_rng(seed)
     hits = 0
     for _ in range(permutations):
@@ -76,7 +82,7 @@ def permanova(
         },
         "n": n,
         "pseudo_f": round(float(observed), 4),
-        "r2": None,
+        "r2": round(float(r2), 4),
         "p": round((hits + 1) / (permutations + 1), 4),
         "permutations": permutations,
     }

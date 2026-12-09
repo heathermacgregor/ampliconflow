@@ -14,7 +14,8 @@ import numpy as np
 
 from .depth import alpha_metrics, rarefy
 from .figstyle import Style
-from .plots import alpha_panel, composition_panel, pcoa_panel, rarefaction_panel, write_panels
+from .plots import (alpha_panel, composition_panel, effect_panel, pcoa_panel,
+                    rarefaction_panel, write_panels)
 
 METRIC_LABELS = {
     "observed": "Observed features",
@@ -96,29 +97,36 @@ def render_panels(context, out_dir, *, style: Style | None = None,
                 groups, metric, style=style, depth_note=note,
                 title_text=f"{METRIC_LABELS.get(metric, metric)} by {_factor_label(factor)}")
 
-    # Ordination: Aitchison via CLR over the whole table, then PCoA. The feature set is the
-    # release's own, so the panel and the report answer the same question.
-    from .spieceasi import clr
+    # Ordination: one square panel per metric, every metric on the same samples. A blended
+    # figure would hide which distance produced the separation.
+    from .registry import BETA_METRICS, _beta_distances, permanova_effects
 
-    matrix = clr(counts)
-    n = matrix.shape[0]
-    distances = np.zeros((n, n))
-    for i in range(n):
-        for j in range(i + 1, n):
-            distances[i, j] = distances[j, i] = np.linalg.norm(matrix[i] - matrix[j])
-    centring = np.eye(n) - np.ones((n, n)) / n
-    gower = -0.5 * centring @ (distances ** 2) @ centring
-    eigenvalues, eigenvectors = np.linalg.eigh(gower)
-    order = np.argsort(eigenvalues)[::-1]
-    coordinates = eigenvectors[:, order][:, :2] * np.sqrt(np.clip(eigenvalues[order][:2], 0, None))
-    positive = np.sort(eigenvalues[eigenvalues > 0])[::-1]
-    explained = positive[:2] / positive.sum() if positive.size else None
-    if factor is None:
-        skipped["beta_pcoa"] = "no grouping column with at least five samples per level"
+    for metric in BETA_METRICS:
+        distances = _beta_distances(counts, metric)
+        n = distances.shape[0]
+        centring = np.eye(n) - np.ones((n, n)) / n
+        gower = -0.5 * centring @ (distances ** 2) @ centring
+        eigenvalues, eigenvectors = np.linalg.eigh(gower)
+        order = np.argsort(eigenvalues)[::-1]
+        coordinates = (eigenvectors[:, order][:, :2]
+                       * np.sqrt(np.clip(eigenvalues[order][:2], 0, None)))
+        positive = np.sort(eigenvalues[eigenvalues > 0])[::-1]
+        explained = positive[:2] / positive.sum() if positive.size else None
+        name = "beta_pcoa" if metric == "aitchison" else f"beta_pcoa_{metric}"
+        if factor is None:
+            skipped[name] = "no grouping column with at least five samples per level"
+            continue
+        panels[name] = pcoa_panel(coordinates, values, explained=explained, style=style,
+                                  title_text=f"PCoA of {metric} distance by "
+                                             f"{_factor_label(factor)}")
+
+    effects = permanova_effects(context)
+    if effects.get("available"):
+        panels["beta_effect"] = effect_panel(
+            effects["rows"], effects["metrics"], style=style,
+            title_text="PERMANOVA effect size by metric")
     else:
-        panels["beta_pcoa"] = pcoa_panel(coordinates, values, explained=explained, style=style,
-                                         title_text=f"PCoA of Aitchison distance by "
-                                                    f"{_factor_label(factor)}")
+        skipped["beta_effect"] = effects.get("reason", "unavailable")
 
     # Composition at phylum, with the top taxa and everything else pooled.
     rank = "phylum"
