@@ -37,6 +37,14 @@ FIELDS = (
     "polymerases", "library_prep_kits", "reagents", "companies", "software",
     "read_length", "pcr_cycles", "annealing_temperature", "run_chemistry",
     "quantification", "controls", "replication", "sequencing_depth_target",
+    # Classification: what kind of study this is, which the release otherwise guesses from
+    # labels. These decide how a result may be generalised, so a paper's own words matter.
+    "study_type", "manipulations", "ecosystem", "habitat", "host", "experiment_duration",
+    "treatments", "site_country",
+    # Findings: what the paper concluded, each tied to the sentence that says it. A claim is
+    # a paraphrase by nature, so it is checked for overlap with its sentence rather than for
+    # appearing in it.
+    "findings",
 )
 
 PROMPT = """You read one microbiology paper and return only what it states.
@@ -70,6 +78,18 @@ Fields, all optional. List every distinct value the paper names, one item each:
   controls: positive or negative controls, e.g. "blank", "mock community"
   replication: biological replicates per group, e.g. "3"
   sequencing_depth_target: a stated target depth, e.g. "20,000 reads"
+  study_type: one of observational, field experiment, mesocosm, microcosm, greenhouse,
+    laboratory incubation, survey, time series, or a clear equivalent the paper uses
+  manipulations: what was experimentally changed, e.g. "drought", "warming", "N addition"
+  ecosystem: the system studied, e.g. "agricultural soil", "forest soil", "freshwater lake"
+  habitat: finer habitat terms, e.g. "bulk soil", "rhizosphere", "phyllosphere"
+  host: host organism if the study is host-associated
+  experiment_duration: how long the experiment ran, e.g. "two years", "28 days"
+  treatments: treatment or group names as the paper writes them
+  site_country: the country or region of the sampling site
+  findings: what the study concluded, one item per result. value is a short claim in your
+    own words ("drought reduced fungal richness"), sentence is the supporting sentence
+    verbatim, and an optional "direction" of increase, decrease or no change
 
 Rules:
 - Copy the sentence exactly from the text. Do not paraphrase, do not join sentences.
@@ -88,19 +108,29 @@ __TEXT__
 def _run_cli(prompt: str, model: str, timeout: int = 600) -> str:
     """One-shot model call through the OpenClaw runtime, which owns the free-tier credentials."""
     import subprocess
+    import time
 
-    result = subprocess.run(
-        ["openclaw", "infer", "model", "run", "--model", model,
-         "--prompt", prompt, "--json"],
-        capture_output=True, text=True, timeout=timeout,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip()[:300] or "model run failed")
-    payload = json.loads(result.stdout)
-    outputs = payload.get("outputs") or []
-    if not outputs:
-        raise RuntimeError("model returned no output")
-    return outputs[0].get("text") or ""
+    last = ""
+    for attempt in range(3):
+        result = subprocess.run(
+            ["openclaw", "infer", "model", "run", "--model", model,
+             "--prompt", prompt, "--json"],
+            capture_output=True, text=True, timeout=timeout,
+        )
+        if result.returncode == 0:
+            payload = json.loads(result.stdout)
+            outputs = payload.get("outputs") or []
+            if outputs:
+                return outputs[0].get("text") or ""
+            last = "model returned no output"
+        else:
+            last = result.stderr.strip()[:300] or "model run failed"
+        # A free tier under load answers 503; the same request a minute later usually works.
+        if "503" in last or "UNAVAILABLE" in last or "high demand" in last:
+            time.sleep(10 * (attempt + 1))
+            continue
+        break
+    raise RuntimeError(last or "model run failed")
 
 
 def _post(payload: dict, backend: str = "local", timeout: int = 600) -> dict:
@@ -141,6 +171,23 @@ def _methods_text(text: str, limit: int = 12000) -> str:
     return text[start:start + min(end, limit)]
 
 
+def _results_text(text: str, limit: int = 14000) -> str:
+    """The results and discussion, where a paper states what it found.
+
+    Sending the methods section to a findings question produces an empty list for the same
+    reason asking for methods in the results produces nothing: the answer is in the other half.
+    """
+    lowered = text.lower()
+    start = -1
+    for heading in ("results", "findings", "conclusions", "discussion"):
+        found = lowered.find(heading)
+        if found >= 0 and (start < 0 or found < start):
+            start = found
+    if start < 0:
+        return text[len(text) // 3:][:limit]
+    return text[start:start + limit]
+
+
 def _context(text: str, limit: int = 22000) -> str:
     """The text the model sees, ordered the way a methods reader would search it.
 
@@ -173,6 +220,29 @@ SEQUENCERS = re.compile(r"(?i)\b(miseq|miniseq|nextseq|novaseq|hiseq|iseq|genome
                         r"pacbio|sequel|revio|minion|promethion|nanopore|ion ?torrent|torrent|"
                         r"454|gs ?flx|ga ?iix?)\b")
 REGION = re.compile(r"(?i)^(?:v\d+(?:[-/]v?\d+)?|its\s?\d?|its\d?[-/]?\d?)$")
+# Fields whose value is an inference from the sentence rather than a quotation of it.
+INFERRED_FIELDS = {"findings", "study_type", "ecosystem", "manipulations"}
+
+POLYMERASES = re.compile(r"(?i)\b(taq|phusion|kapa|q5|pfu|hotstar|amplitaq|platinum|gotaq|"
+                         r"dreamtaq|accuprime|hotstart|polymerase|master ?mix|"
+                         r"high[- ]fidelity)\b")
+STUDY_TYPES = {
+    "observational": "observational", "survey": "survey", "field experiment": "field experiment",
+    "field study": "field experiment", "mesocosm": "mesocosm", "microcosm": "microcosm",
+    "greenhouse": "greenhouse", "laboratory incubation": "laboratory incubation",
+    "lab incubation": "laboratory incubation", "incubation": "laboratory incubation",
+    "time series": "time series", "longitudinal": "time series", "manipulative": "field experiment",
+}
+
+
+def _canonical(field: str, value: str) -> str:
+    if field == "findings":
+        return len(value) <= 220
+    if field == "polymerases":
+        return bool(POLYMERASES.search(value))
+    if field == "study_type":
+        return STUDY_TYPES.get(value.strip().lower(), value)
+    return value
 
 
 def _clean_value(field: str, value: str) -> str:
@@ -188,7 +258,15 @@ def _clean_value(field: str, value: str) -> str:
 
 def _valid(field: str, value: str) -> bool:
     """A cheap shape check per field, so a lab instrument is not accepted as a sequencer."""
-    value = value.strip()
+    if not isinstance(value, (str, int, float)) or isinstance(value, bool):
+        return False
+    value = str(value).strip()
+    if field == "findings":
+        return len(value) <= 220
+    if field == "polymerases":
+        return bool(POLYMERASES.search(value))
+    if field == "study_type":
+        return value.strip().lower() in STUDY_TYPES
     if field == "region":
         return bool(REGION.match(value.replace(" ", "")))
     if field == "platforms":
@@ -247,9 +325,16 @@ def _parse(content: str) -> dict | None:
         return None
 
 
-def extract(text: str, *, retries: int = 1, backend: str = "openclaw") -> tuple[dict, list[str]]:
-    """Ask the model, then keep only what the paper text can support."""
-    prompt = PROMPT.replace("__TEXT__", _context(text))
+def extract(text: str, *, retries: int = 1, backend: str = "openclaw",
+            extra_text: str = "") -> tuple[dict, list[str]]:
+    """Ask the model, then keep only what the paper text can support.
+
+    `extra_text` is the supplementary information. It is given to the model as a labelled
+    section and it counts as source for verification, because a primer or a kit is often named
+    only there.
+    """
+    combined = (text + "\n\n[SUPPLEMENTARY INFORMATION]\n" + extra_text).strip()
+    prompt = PROMPT.replace("__TEXT__", _context(combined))
     config = BACKENDS[backend]
     parsed = None
     for _ in range(retries + 1):
@@ -271,7 +356,7 @@ def extract(text: str, *, retries: int = 1, backend: str = "openclaw") -> tuple[
             break
     if not parsed:
         return {}, ["the model did not return JSON"]
-    source = _normalise(text)
+    source = _normalise(combined)
     accepted: dict = {}
     rejected: list[str] = []
     entries: list[dict] = []
@@ -291,6 +376,14 @@ def extract(text: str, *, retries: int = 1, backend: str = "openclaw") -> tuple[
         if field not in FIELDS:
             continue
         value = entry.get("value")
+        if isinstance(value, dict):
+            value = value.get("claim") or value.get("value") or value.get("text")
+        if isinstance(value, bool) or value is None:
+            # A model that was asked for a claim sometimes sets value true and puts the text
+            # in a sibling key.
+            value = entry.get("claim") or entry.get("text") or entry.get("result")
+        if not value and entry.get("claim"):
+            value = entry.get("claim")
         sentence = str(entry.get("sentence") or "")
         if not value or not sentence:
             rejected.append(f"{field}: no sentence")
@@ -302,11 +395,20 @@ def extract(text: str, *, retries: int = 1, backend: str = "openclaw") -> tuple[
         # each element as its own claim and check them separately.
         candidates = value if isinstance(value, list) else [value]
         for single in candidates:
-            single = _clean_value(field, str(single))
+            if not isinstance(single, (str, int, float)) or isinstance(single, bool):
+                continue
+            single = _canonical(field, _clean_value(field, str(single)))
             if not _valid(field, single):
                 rejected.append(f"{field}: {single!r} is not a plausible {field}")
                 continue
-            if _normalise(single) not in _normalise(sentence):
+            if field in INFERRED_FIELDS:
+                words = {word for word in re.findall(r"[a-z]{4,}", _normalise(single))}
+                sentence_words = set(re.findall(r"[a-z]{4,}", _normalise(sentence)))
+                if words and len(words & sentence_words) / len(words) < 0.4:
+                    rejected.append(f"{field}: {single!r} shares too little with its "
+                                    f"sentence")
+                    continue
+            elif _normalise(single) not in _normalise(sentence):
                 rejected.append(f"{field}: {single!r} not in its sentence")
                 continue
             if single in kept_by_field.setdefault(field, []):
@@ -324,8 +426,64 @@ def extract(text: str, *, retries: int = 1, backend: str = "openclaw") -> tuple[
     return accepted, rejected
 
 
-def extract_union(text: str, *, passes: int = 2,
-                  backend: str = "openclaw") -> tuple[dict, list[str]]:
+FINDINGS_PROMPT = """Read this paper's results and conclusions and list what it found.
+
+Return JSON exactly like this:
+  {"findings": [{"claim": <one short sentence in your own words>, "sentence": <the sentence
+  from the paper that supports it, copied verbatim>, "direction": <increase|decrease|no change>}]}
+
+Rules:
+- One finding per item. A finding is a result, not a method.
+- The claim is your paraphrase; the sentence must be copied from the paper.
+- If the paper reports no clear result for a finding, leave it out.
+- Return JSON only.
+
+TEXT:
+__TEXT__"""
+
+
+def extract_findings(text: str, *, backend: str = "openclaw") -> tuple[list[dict], list[str]]:
+    """A separate call, because findings have a different shape from a method inventory."""
+    prompt = FINDINGS_PROMPT.replace("__TEXT__", _results_text(text))
+    config = BACKENDS[backend]
+    try:
+        if config.get("cli"):
+            content = _run_cli(prompt, config["model"])
+        else:
+            response = _post({"model": config["model"], "temperature": 0, "max_tokens": 3000,
+                              "messages": [{"role": "user", "content": prompt}]}, backend)
+            content = response["choices"][0]["message"]["content"]
+    except Exception as error:
+        return [], [f"findings call failed: {type(error).__name__}: {error}"]
+    parsed = _parse(content or "")
+    if not parsed:
+        return [], ["findings: the model did not return JSON"]
+    items = parsed.get("findings") or parsed.get("items") or []
+    source = _normalise(text)
+    kept, rejected = [], []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        claim = str(item.get("claim") or item.get("value") or "").strip()
+        sentence = str(item.get("sentence") or "").strip()
+        if not claim or not sentence:
+            rejected.append("findings: an item had no claim or no sentence")
+            continue
+        if not _supported(sentence, source):
+            rejected.append(f"findings: sentence not found for {claim[:60]!r}")
+            continue
+        words = set(re.findall(r"[a-z]{4,}", _normalise(claim)))
+        sentence_words = set(re.findall(r"[a-z]{4,}", _normalise(sentence)))
+        if words and len(words & sentence_words) / len(words) < 0.3:
+            rejected.append(f"findings: {claim[:60]!r} shares too little with its sentence")
+            continue
+        kept.append({"claim": claim, "sentence": sentence,
+                     "direction": item.get("direction")})
+    return kept, rejected
+
+
+def extract_union(text: str, *, passes: int = 2, backend: str = "openclaw",
+                  extra_text: str = "") -> tuple[dict, list[str]]:
     """Several independent reads of the same paper, merged.
 
     One pass misses what another catches, and at temperature zero the misses are systematic
@@ -335,7 +493,7 @@ def extract_union(text: str, *, passes: int = 2,
     merged: dict[str, dict] = {}
     rejected: list[str] = []
     for _ in range(max(1, passes)):
-        fields, refused = extract(text, backend=backend)
+        fields, refused = extract(text, backend=backend, extra_text=extra_text)
         rejected.extend(refused)
         for name, item in fields.items():
             current = merged.setdefault(name, {"value": [], "sentences": []})
@@ -359,6 +517,8 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--backend", choices=sorted(BACKENDS), default="openclaw")
+    parser.add_argument("--si", type=Path, action="append", default=[],
+                        help="supplementary file to read alongside the paper; repeatable")
     parser.add_argument("--passes", type=int, default=2,
                         help="independent extractions to merge; each value is still verified")
     parser.add_argument("--allow-paid", action="store_true",
@@ -380,7 +540,9 @@ def main() -> int:
         print(json.dumps({"status": "refused",
                           "reason": f"{args.backend} is a paid backend; pass --allow-paid"}))
         return 2
-    fields, rejected = extract_union(text, passes=args.passes, backend=args.backend)
+    extra_text = "\n\n".join(path.read_text(errors="replace") for path in args.si)
+    fields, rejected = extract_union(text, passes=args.passes, backend=args.backend,
+                                     extra_text=extra_text)
     record = {
         "accession": study,
         "study_accession": study,
