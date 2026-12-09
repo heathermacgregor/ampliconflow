@@ -176,6 +176,20 @@ ADAPTER_SEQUENCES = (
 LAYOUT = re.compile(r"(?i)\b(paired[- ]end|single[- ]end|pe\s?\d{2,3}|se\s?\d{2,3})\b")
 AMPLICON = re.compile(r"(?i)amplicon[^.]{0,40}?(\d{2,4})\s*bp|(\d{2,4})\s*bp\s+amplicon")
 BARCODE = re.compile(r"(?i)\bbarcode[s]?\b[^.]{0,60}?\b([ACGT]{6,12})\b")
+KIT_PRODUCTS = re.compile(
+    r"(?i)\b(?:dneasy\s+(?:powersoil|powerlyzer|plant|blood[^,;.]{0,20})|"
+    r"powersoil(?:\s+(?:pro|dna\s+isolation))?(?:\s+kit)?|powerlyzer|"
+    r"zymobiomics|zymo\s+dna|nucleospin(?:\s+soil)?|fastdna(?:\s+spin)?|"
+    r"qiaamp(?:\s+dna)?|qiagen\s+(?:dneasy|qiaamp|blood)|magattract|"
+    r"e\.?z\.?n\.?a\.?[^,;.]{0,20}|purelink|wizard\s+genomic|"
+    r"mobio|mp\s+biomedicals|phenol[- ]chloroform)")
+LIBRARY_PRODUCTS = re.compile(
+    r"(?i)\b(?:nextera\s*xt|nextera\s*dna|truseq(?:\s+nano)?|kapa\s+hyper(?:\s+prep)?|"
+    r"accel[- ]ngs|illumina\s+dna\s+prep|nebnext\s+ultra\s+ii|swift\s+2s)")
+CONTROLS = re.compile(
+    r"(?i)\b(?:negative\s+control|positive\s+control|no[- ]template\s+control|ntc|"
+    r"blank(?:s)?|mock\s+communit(?:y|ies)|extraction\s+blank|pcr\s+blank)")
+CYCLES = re.compile(r"(?i)\b(\d{1,2})\s*(?:pcr\s+)?cycles?\b")
 NUMBERS = {"duplicate": "2", "triplicate": "3", "quadruplicate": "4", "three": "3",
            "four": "4", "five": "5", "six": "6"}
 
@@ -210,6 +224,22 @@ def rule_fields(text: str) -> dict[str, tuple[str, str]]:
             match = BARCODE.search(sentence.text)
             if match:
                 out["barcodes"] = (match.group(1).upper(), sentence.text)
+        if "extraction_kits" not in out:
+            match = KIT_PRODUCTS.search(sentence.text)
+            if match:
+                out["extraction_kits"] = (match.group(0).strip(), sentence.text)
+        if "library_prep_kits" not in out:
+            match = LIBRARY_PRODUCTS.search(sentence.text)
+            if match:
+                out["library_prep_kits"] = (match.group(0).strip(), sentence.text)
+        if "controls" not in out:
+            match = CONTROLS.search(sentence.text)
+            if match:
+                out["controls"] = (match.group(0).strip(), sentence.text)
+        if "pcr_cycles" not in out:
+            match = CYCLES.search(sentence.text)
+            if match:
+                out["pcr_cycles"] = (match.group(1), sentence.text)
         if "replication" not in out:
             match = REPLICATE.search(sentence.text)
             if match:
