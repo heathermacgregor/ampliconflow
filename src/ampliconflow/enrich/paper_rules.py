@@ -167,6 +167,15 @@ POLYMERASE = re.compile(r"(?i)\b(q5|phusion|kapa\s*hifi|kapa2g|hotstar|amplitaq|
                         r"gotaq|dreamtaq|pfu|accuprime|nebnext|herculase|pfx)\b")
 REPLICATE = re.compile(r"(?i)\b(?:n\s*=\s*(\d{1,3})|(triplicate|quadruplicate|duplicate|"
                        r"three|four|five|six)\s+(?:biological\s+)?replicates?)")
+ADAPTER_SEQUENCES = (
+    ("Nextera", "CTGTCTCTTATACACATCT"),
+    ("Illumina TruSeq", "AGATCGGAAGAGC"),
+    ("Illumina universal", "AGATCGGAAGAG"),
+    ("Nextera transposase", "CTGTCTCTTATA"),
+)
+LAYOUT = re.compile(r"(?i)\b(paired[- ]end|single[- ]end|pe\s?\d{2,3}|se\s?\d{2,3})\b")
+AMPLICON = re.compile(r"(?i)amplicon[^.]{0,40}?(\d{2,4})\s*bp|(\d{2,4})\s*bp\s+amplicon")
+BARCODE = re.compile(r"(?i)\bbarcode[s]?\b[^.]{0,60}?\b([ACGT]{6,12})\b")
 NUMBERS = {"duplicate": "2", "triplicate": "3", "quadruplicate": "4", "three": "3",
            "four": "4", "five": "5", "six": "6"}
 
@@ -189,6 +198,18 @@ def rule_fields(text: str) -> dict[str, tuple[str, str]]:
             match = POLYMERASE.search(sentence.text)
             if match:
                 out["polymerases"] = (match.group(1).title(), sentence.text)
+        if "library_layout" not in out:
+            match = LAYOUT.search(sentence.text)
+            if match:
+                out["library_layout"] = (match.group(1).lower(), sentence.text)
+        if "amplicon_size" not in out:
+            match = AMPLICON.search(sentence.text)
+            if match:
+                out["amplicon_size"] = (next(g for g in match.groups() if g), sentence.text)
+        if "barcodes" not in out:
+            match = BARCODE.search(sentence.text)
+            if match:
+                out["barcodes"] = (match.group(1).upper(), sentence.text)
         if "replication" not in out:
             match = REPLICATE.search(sentence.text)
             if match:
@@ -202,6 +223,10 @@ def facts(text: str) -> dict:
     """Everything the rules can say, in the record shape the extractor uses."""
     study = classify_study(text)
     changes = manipulations(text)
+    adapters = []
+    for label, sequence in ADAPTER_SEQUENCES:
+        if sequence in text.upper().replace(" ", ""):
+            adapters.append((label, sequence))
     from .primer_text import primer_hits, region_from_positions
 
     hits = primer_hits(text)
@@ -210,6 +235,7 @@ def facts(text: str) -> dict:
         "primer_sequences": {hit.name: hit.sequence for hit in hits},
         "region_from_primers": region_from_positions(hits),
         "rule_fields": rule_fields(text),
+        "adapters": adapters,
         "study_type": ({list(study)[0]: study[list(study)[0]]} if study else {}),
         "design_evidence": study,
         "manipulations": changes,

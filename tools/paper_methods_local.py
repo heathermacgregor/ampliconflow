@@ -45,6 +45,7 @@ FIELDS = (
     # a paraphrase by nature, so it is checked for overlap with its sentence rather than for
     # appearing in it.
     "findings",
+    "barcodes", "adapters", "library_layout", "amplicon_size",
 )
 
 PROMPT = """You read one microbiology paper and return only what it states.
@@ -87,6 +88,10 @@ Fields, all optional. List every distinct value the paper names, one item each:
   experiment_duration: how long the experiment ran, e.g. "two years", "28 days"
   treatments: treatment or group names as the paper writes them
   site_country: the country or region of the sampling site
+  barcodes: barcode or index sequences if printed, e.g. "ACGTACGT"
+  adapters: adapter names or sequences, e.g. "Nextera CTGTCTCTTATACACATCT"
+  library_layout: paired-end or single-end, with read configuration if stated
+  amplicon_size: the expected amplicon length in bp
   findings: what the study concluded, one item per result. value is a short claim in your
     own words ("drought reduced fungal richness"), sentence is the supporting sentence
     verbatim, and an optional "direction" of increase, decrease or no change

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import date
 from pathlib import Path
@@ -221,6 +222,13 @@ def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
 
     def add(field: str, value, source: str, evidence: str) -> None:
         entry = record.setdefault(field, {"values": [], "sources": {}, "evidence": {}})
+        # A paper prints "8F/616V" or "8F, 616V"; that is two primers, not one.
+        if field == "primers" and isinstance(value, str) and any(sep in value for sep in ",/; "):
+            parts = [part for part in re.split(r"[,/;\s]+", value) if part]
+            if len(parts) > 1:
+                for part in parts:
+                    add(field, part, source, evidence)
+                return
         for single in (value if isinstance(value, list) else [value]):
             single = str(single).strip()
             if not single or single in entry["values"]:
@@ -252,6 +260,8 @@ def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
     if rules.get("region_from_primers") and not record.get("region"):
         add("region", rules["region_from_primers"], "primer_db",
             rules.get("primers", {}).get("U341F") or "")
+    for label, sequence in rules.get("adapters") or []:
+        add("adapters", sequence, "sequence_match", f"{label} adapter sequence")
     for field, (value, sentence) in rules.get("rule_fields", {}).items():
         add(field, value, "rules", sentence)
     for label, sentence in rules.get("design_evidence", {}).items():

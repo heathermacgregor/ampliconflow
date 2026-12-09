@@ -102,6 +102,68 @@ def find_pmcid(study: str, doi: str | None = None) -> dict:
     return {"available": False, "reason": "no open-access record with a PMCID"}
 
 
+def web_search_pdfs(study: str, *, doi: str | None = None, limit: int = 6) -> list[dict]:
+    """Candidate PDF URLs from the keyless web search, filtered to plausible hosts.
+
+    ResearchGate, university pages and lab sites host PDFs that never appear in Europe PMC.
+    The search is keyless; a block is reported as unavailable rather than as no results.
+    """
+    from ampliconflow.enrich.fulltext import SearchUnavailable, duckduckgo
+
+    queries = [f'"{study}" filetype:pdf']
+    if doi:
+        queries.append(f'"{doi}" pdf')
+    found, seen = [], set()
+    for query in queries:
+        try:
+            results = duckduckgo(query, limit=limit)
+        except SearchUnavailable as error:
+            return [{"error": f"search unavailable: {error}"}]
+        for row in results:
+            url = row.get("url", "")
+            if url in seen:
+                continue
+            seen.add(url)
+            lower = url.lower()
+            plausible = (lower.endswith(".pdf") or any(host in lower for host in
+                        ("researchgate.net", "academia.edu", ".edu/", ".uni-", "biorxiv.org",
+                         "frontiersin.org", "mdpi.com", "nature.com", "springer.com",
+                         "sciencedirect.com", "wiley.com")))
+            if plausible:
+                found.append({"url": url, "title": row.get("title", "")})
+    return found
+
+
+def fetch_web_pdf(study: str, target: Path, url: str) -> dict:
+    """Download one candidate PDF and keep it only if it mentions the study or its primers."""
+    import hashlib
+
+    request = urllib.request.Request(url, headers={"User-Agent": "ampliconflow paper finder"})
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            payload = response.read(40 * 1024 * 1024)
+    except Exception as error:
+        return {"url": url, "status": "failed", "reason": f"{type(error).__name__}: {error}"}
+    web = target / "web"
+    web.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(payload).hexdigest()[:12]
+    path = web / f"{digest}.pdf"
+    path.write_bytes(payload)
+    try:
+        from pypdf import PdfReader
+
+        text = "\n".join((page.extract_text() or "") for page in PdfReader(str(path)).pages)
+    except Exception as error:
+        path.unlink(missing_ok=True)
+        return {"url": url, "status": "unreadable", "reason": f"{type(error).__name__}: {error}"}
+    kept = study.lower() in text.lower() or "PRJ" in text
+    if not kept:
+        path.unlink(missing_ok=True)
+        return {"url": url, "status": "rejected", "reason": "the text does not name the study"}
+    return {"url": url, "status": "kept", "path": str(path), "chars": len(text),
+            "sha256": digest}
+
+
 def fetch(study: str, target: Path, *, doi: str | None = None) -> dict:
     """Download the full text and the supplement package into the release metadata."""
     found = find_pmcid(study, doi)
@@ -168,6 +230,8 @@ def main() -> int:
     parser.add_argument("--doi", default=None,
                         help="DOI to search when the accession is not indexed")
     parser.add_argument("--no-fetch", action="store_true", help="only report what the folders hold")
+    parser.add_argument("--web", action="store_true",
+                        help="also search the web for PDFs when the local folders have none")
     args = parser.parse_args()
 
     folders = args.dir or [Path("/mnt/c/Users/HEATHERPC/Downloads")]
@@ -178,6 +242,12 @@ def main() -> int:
     if args.release and (need_fetch or not found["main"]) and not args.no_fetch:
         target = args.release / "metadata" / "raw" / args.study
         result["fetch"] = fetch(args.study, target, doi=args.doi)
+        if args.web and result["fetch"].get("status") == "not_fetched":
+            target.mkdir(parents=True, exist_ok=True)
+            candidates = web_search_pdfs(args.study, doi=args.doi)
+            result["web_candidates"] = candidates
+            result["web_kept"] = [fetch_web_pdf(args.study, target, row["url"])
+                                  for row in candidates if "url" in row][:3]
 
     print(json.dumps({key: (value if key != "main" and key != "supplement"
                             else [entry["path"] for entry in value])
