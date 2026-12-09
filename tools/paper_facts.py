@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from paper_methods_local import extract_findings, extract_union  # noqa: E402
 
+from ampliconflow.enrich.paper_rules import facts as rule_facts  # noqa: E402
 from ampliconflow.enrich.protocols import extract_protocol  # noqa: E402
 
 # The regex field names and the record field names are not the same vocabulary; this maps the
@@ -198,14 +199,22 @@ def assignment_tables(tables: list[dict], limit: int = 5) -> list[dict]:
 
 
 def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
-          extra_text: str = "") -> dict:
+          extra_text: str = "", use_llm: bool = True) -> dict:
     combined = (text + "\n\n" + extra_text).strip()
     programmatic = extract_protocol(combined)
-    llm, rejected = extract_union(text, passes=passes, backend=backend,
-                                  extra_text=extra_text)
+    rules = rule_facts(combined)
+    llm, rejected = ({}, [])
+    if use_llm:
+        llm, rejected = extract_union(text, passes=passes, backend=backend,
+                                      extra_text=extra_text)
     si_tables = tables_in(extra_text)
     main_tables = tables_in(text)
-    findings, refused = extract_findings(text, backend=backend)
+    findings = rules.get("findings", [])
+    refused = []
+    if use_llm:
+        model_findings, refused = extract_findings(text, backend=backend)
+        seen = {item["claim"] for item in findings}
+        findings.extend(item for item in model_findings if item["claim"] not in seen)
     rejected.extend(refused)
 
     record: dict[str, dict] = {}
@@ -233,7 +242,20 @@ def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
         if value:
             add(target, value, "regex", snippet)
 
+    # The rules settle classification before the model is consulted, and the model only adds
+    # what the rules did not find. A model that contradicts a rule loses, because the rule
+    # can be shown to a reader.
+    for label, sentence in rules.get("design_evidence", {}).items():
+        if not record.get("study_type"):
+            add("study_type", label, "rules", sentence)
+    for label, sentence in rules.get("manipulations", {}).items():
+        add("manipulations", label, "rules", sentence)
+
     for name, item in llm.items():
+        if name in ("study_type",) and record.get(name):
+            continue
+        if name == "manipulations" and record.get(name):
+            continue
         values = item["value"] if isinstance(item["value"], list) else [item["value"]]
         if name == "findings":
             findings = record.setdefault("findings", {"claims": [], "sources": {},
@@ -271,6 +293,8 @@ def main() -> int:
                         help="supplementary file; auto-discovered when omitted")
     parser.add_argument("--corpus", type=Path,
                         default=Path("/home/macgregor/.openclaw/workspace/papers_text"))
+    parser.add_argument("--no-llm", action="store_true",
+                        help="rules only; no model call")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -290,7 +314,8 @@ def main() -> int:
     text = _strip_front_matter(text_path.read_text(errors="replace"))
     si_paths = args.si or find_si(root, study, args.corpus)
     si_text = read_si(si_paths)
-    merged = merge(text, passes=args.passes, backend=args.backend, extra_text=si_text)
+    merged = merge(text, passes=args.passes, backend=args.backend, extra_text=si_text,
+                   use_llm=not args.no_llm)
     record = {
         "accession": study,
         "study_accession": study,
