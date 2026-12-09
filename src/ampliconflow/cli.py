@@ -862,6 +862,69 @@ def analyze(cfg, table, out, rank, draws, no_figures):
 
 
 @main.command()
+@click.argument("release", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--analysis", "analysis_name", default=None,
+              help="Run one analysis by name (see --list)")
+@click.option("--all", "run_everything", is_flag=True, default=False,
+              help="Run every analysis whose conditions the release meets")
+@click.option("--list", "list_only", is_flag=True, default=False,
+              help="Show what applies to this release and what does not")
+@click.option("--json", "as_json", is_flag=True, default=False, help="Machine-readable output")
+@click.option("-o", "--out", type=click.Path(file_okay=False, path_type=Path), default=None,
+              help="Where to write the report (default: <release>/analysis)")
+@click.option("--no-figures", is_flag=True, default=False,
+              help="Write the report only, without the SVG panels")
+@click.pass_obj
+def analyse(cfg, release, analysis_name, run_everything, list_only, as_json, out,
+            no_figures):
+    """Run downstream analyses on a release, one or all applicable."""
+    from .downstream.registry import catalogue, run_all, run_one
+    from .downstream.runner import context_for_release
+
+    context = context_for_release(release)
+    if list_only or (not analysis_name and not run_everything):
+        rows = catalogue(context)
+        if as_json:
+            click.echo(json.dumps(rows, indent=2))
+            return
+        for row in rows:
+            state = "applies" if row["applicable"] else f"skipped: {row['reason']}"
+            click.echo(f"{row['name']:<24} {state}")
+            click.echo(f"    {row['question']}")
+        return
+    results = run_one(analysis_name, context) if analysis_name else run_all(context)
+    if not isinstance(results, list):
+        results = [results]
+    # A report is written by every run, not on request: the record of what was attempted is as
+    # much the deliverable as the numbers, and skipped analyses are part of that record.
+    from .downstream.report import write_analysis_report
+
+    target = out or (context.release / "analysis")
+    markdown_path, json_path = write_analysis_report(results, context, target)
+    if not no_figures:
+        from .downstream.render import render_panels
+
+        rendered = render_panels(context, Path(target) / "figures")
+        for name, path in rendered.written.items():
+            click.echo(f"figure: {path}")
+        for name, reason in rendered.skipped.items():
+            click.echo(f"figure skipped: {name} ({reason})")
+    if as_json:
+        click.echo(json.dumps(results, indent=2, default=float))
+        return
+    click.echo(f"report: {markdown_path}")
+    click.echo(f"report: {json_path}")
+    for item in results:
+        if item["status"] == "ran":
+            click.echo(f"{item['analysis']:<24} ran")
+            for key, value in (item.get("result") or {}).items():
+                click.echo(f"    {key}: {value}")
+        else:
+            click.echo(f"{item['analysis']:<24} {item['status']}: "
+                       f"{item.get('reason') or item.get('error')}")
+
+
+@main.command()
 @click.option("--clear", is_flag=True, default=False, help="Remove every cached response")
 @click.pass_obj
 def cache(cfg, clear):
@@ -1342,10 +1405,19 @@ def publish(
     if out_dir is None:
         # A release is the unit the site and the data store consume, so it lands under the
         # state root unless told otherwise; never in scratch.
-        run_study = read_manifest(Path(run_dir))
         name = dataset_id or run_study.dataset_id or run_study.study_accession
         stamp = (run_study.created_at or datetime.now(timezone.utc)).date().isoformat()
         out_dir = str(cfg.path("releases", f"{name}-{stamp.replace('-', '')}"))
+    run_study = read_manifest(Path(run_dir))
+    if not run_study.cohorts and not run_study.feature_table:
+        # Nothing survived the identity gate, so no feature table exists and there is no
+        # release to build. Failing here turned a clean exclusion into a ConfigError.
+        click.echo(
+            f"nothing to publish for {run_study.study_accession}: "
+            "no cohort survived the identity gate (no feature table)"
+        )
+        return
+
     manifest = write_release(
         Path(run_dir),
         Path(out_dir),
@@ -2042,6 +2114,64 @@ def refs_info(snapshot):
         f"  revision: {source.get('revision', '-')}"
     )
     click.echo(f"entries: {payload.get('count')}  unique: {payload.get('unique_names', '-')}")
+
+
+@main.group("primers")
+def primers_group():
+    """Primer reference data: find primer-like sequences, add them locally."""
+
+
+@primers_group.command("discover")
+@click.argument("paths", nargs=-1, required=True, type=click.Path(exists=True, path_type=str))
+@click.option("--k", type=int, default=20, show_default=True, help="End k-mer length")
+@click.option("--tolerance", type=int, default=10, show_default=True, help="Offsets searched from each end")
+@click.option("--min-rate", type=float, default=0.25, show_default=True)
+@click.option("--max-reads", type=int, default=2000, show_default=True)
+def primers_discover(paths, k, tolerance, min_rate, max_reads):
+    """Over-represented end sequences the snapshot does not carry."""
+    from .qc import primer_discovery
+
+    for path in paths:
+        candidates = primer_discovery.discover(
+            path, k=k, tolerance=tolerance, min_rate=min_rate, max_reads=max_reads
+        )
+        click.echo(f"{path}: {len(candidates)} candidate(s)")
+        for item in candidates:
+            label = item.known or "new"
+            click.echo(
+                f"  {item.sequence}\t{item.end}\t{item.rate:.1%}\tgc={item.gc:.2f}\t{label}"
+            )
+
+
+@primers_group.command("add")
+@click.option("--name", required=True, help="Name to report this primer under")
+@click.option("--seq", required=True, help="IUPAC sequence, 12 bases or longer")
+@click.option("--direction", type=click.Choice(["forward", "reverse"]), default=None)
+@click.option("--position", default=None, help="E. coli bounds, e.g. 907-926")
+@click.option("--source", default=None, help="Where the sequence came from")
+def primers_add(name, seq, direction, position, source):
+    """Add one primer to the local database (never modifies the packaged snapshot)."""
+    from .qc import primer_data
+
+    try:
+        entry = primer_data.add_local_primer(
+            name=name, seq=seq, direction=direction, position=position, source=source
+        )
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"added {entry['name']} ({entry['seq']}) to {primer_data.local_db_path()}")
+
+
+@primers_group.command("list")
+def primers_list():
+    """List locally added primers."""
+    from .qc import primer_data
+
+    path = primer_data.local_db_path()
+    entries = primer_data.load_local()
+    click.echo(f"{len(entries)} local primer(s) in {path}")
+    for entry in entries:
+        click.echo(f"  {entry.get('name')}\t{entry.get('pos') or '-'}\t{entry.get('seq')}")
 
 
 @refs.group("taxonomy")

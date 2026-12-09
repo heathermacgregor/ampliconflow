@@ -120,3 +120,81 @@ def write_html_report(
     path = target / "report.html"
     path.write_text("\n".join(parts), encoding="utf-8")
     return path
+
+
+def write_analysis_report(results: list[dict], context, out_dir: str | Path, *,
+                          title: str | None = None) -> tuple[Path, Path]:
+    """Write `analysis_report.md` and `analysis_report.json` for a registry run.
+
+    Every analysis gets a line whether it ran, was skipped or failed, because the report is the
+    record of what was attempted as much as what succeeded. An analysis that was skipped for a
+    good reason is evidence of care; one that silently vanished is evidence of nothing.
+    """
+    import json
+    import platform
+    from datetime import datetime, timezone
+
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    dataset = getattr(context.release, "name", str(context.release))
+    ran = [item for item in results if item.get("status") == "ran"]
+    skipped = [item for item in results if item.get("status") == "skipped"]
+    failed = [item for item in results if item.get("status") == "failed"]
+
+    payload = {
+        "dataset": dataset,
+        "generated_at": stamp,
+        "environment": {"python": platform.python_version(),
+                        "platform": platform.platform()},
+        "summary": {"analyses": len(results), "ran": len(ran), "skipped": len(skipped),
+                    "failed": len(failed)},
+        "release": {"samples": context.n_samples, "features": context.n_features,
+                    "tree": str(context.tree_path) if context.tree_path else None},
+        "results": results,
+    }
+    json_path = out / "analysis_report.json"
+    json_path.write_text(json.dumps(payload, indent=2, default=float) + "\n")
+
+    lines = [f"# Analysis report: {title or dataset}", "",
+             f"Generated {stamp}. Release `{dataset}` with {context.n_samples} samples and "
+             f"{context.n_features} features.", "",
+             f"{len(ran)} analyses ran, {len(skipped)} were skipped, {len(failed)} failed.", ""]
+    if ran:
+        lines += ["## Analyses that ran", ""]
+        for item in ran:
+            lines.append(f"### {item['analysis']}")
+            for key, value in (item.get("result") or {}).items():
+                lines.append(f"- {key}: {value}")
+            lines.append("")
+    if skipped:
+        lines += ["## Skipped, and why", ""]
+        for item in skipped:
+            lines.append(f"- **{item['analysis']}**: {item.get('reason', 'no reason recorded')}")
+        lines.append("")
+    if failed:
+        lines += ["## Failed", ""]
+        for item in failed:
+            lines.append(f"- **{item['analysis']}**: {item.get('error', 'unknown error')}")
+        lines.append("")
+    from .depth import REDUNDANCY
+
+    if REDUNDANCY:
+        lines += ["## Metrics that are mostly redundant", "",
+                  "Every metric was computed. These do not add independent evidence and should "
+                  "not be read as separate findings:", ""]
+        for metric, note in REDUNDANCY.items():
+            lines.append(f"- **{metric}**: {note}")
+        lines.append("")
+
+    lines += ["## Caveats that travel with these numbers", "",
+              "- Chao1 depends on singletons; on DADA2-denoised data it is a floor, not an estimate.",
+              "- The differential test is Wilcoxon with Benjamini-Hochberg, a simple test rather "
+              "than a compositionally aware method.",
+              "- A null result is not automatically a biological finding: check that the count "
+              "table and the metadata are aligned before reading any association as absence of "
+              "effect.",
+              ""]
+    markdown_path = out / "analysis_report.md"
+    markdown_path.write_text("\n".join(lines) + "\n")
+    return markdown_path, json_path

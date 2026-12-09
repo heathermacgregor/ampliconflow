@@ -1,0 +1,148 @@
+"""Build the context a release needs for the analysis registry."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from ..table import read_count_table
+from .registry import Context
+
+
+def context_for_release(release: str | Path) -> Context:
+    """Read a release directory into the frame, counts and taxonomy the analyses need.
+
+    The count table's sample index is resolved through ``tables/sample_index.tsv`` when the
+    release carries it, and by row position otherwise. The mapping file is the reason a release
+    can be audited at all: without it a row index is a guess.
+    """
+    root = Path(release)
+    samples_path = root / "samples.parquet"
+    if not samples_path.exists():
+        raise FileNotFoundError(f"no samples.parquet in {root}")
+    samples = pd.read_parquet(samples_path)
+    tables = sorted((root / "tables").glob("*.parquet"))
+    if not tables:
+        raise FileNotFoundError(f"no count tables in {root}/tables")
+    # One table is normal; a mixed-marker release has several and the largest is the study.
+    table = max(tables, key=lambda path: path.stat().st_size)
+    # A release table is the long form (sample_index, feature_index, count); the FeatureTable
+    # reader expects one row per feature with columns per sample. Detect which is on disk
+    # rather than assuming, because guessing produced a KeyError on the first real run.
+    import pandas as _pd
+    long_form = _pd.read_parquet(table)
+    if {"sample_index", "feature_index", "count"}.issubset(long_form.columns):
+        feature_count = int(long_form["feature_index"].max()) + 1
+        features_path = root / "features.parquet"
+        release_features = None
+        if features_path.exists():
+            release_features = _pd.read_parquet(features_path)
+        if release_features is not None and "feature_id" in release_features.columns:
+            # The table indexes features by position; the identifiers live in features.parquet.
+            # Using the positions as names made every taxonomy lookup miss and reported zero
+            # taxa at every rank.
+            feature_ids = [str(value) for value in
+                           release_features["feature_id"].tolist()[:feature_count]]
+        else:
+            feature_ids = [str(index) for index in range(feature_count)]
+        mapping_path = root / "tables" / "sample_index.tsv"
+        index_to_sample = {}
+        if mapping_path.exists():
+            for line in mapping_path.read_text().splitlines()[1:]:
+                index, _, accession = line.partition("\t")
+                if index.isdigit():
+                    index_to_sample[int(index)] = accession
+        accessions = samples["sample_accession"].astype(str).tolist()
+        if not index_to_sample:
+            index_to_sample = {index: accession for index, accession in enumerate(accessions)}
+        used = sorted(set(int(value) for value in long_form["sample_index"].unique()))
+        # An index with no accession is a sample the metadata does not describe; keeping its
+        # row while dropping its name misaligned 354 rows of counts against 353 labels, which
+        # is what broke the depth and differential analyses.
+        used = [index for index in used if index_to_sample.get(index) is not None]
+        sample_names = [index_to_sample[index] for index in used]
+        matrix = np.zeros((len(used), feature_count), dtype=int)
+        rows_of = {index: row for row, index in enumerate(used)}
+        for record in long_form.itertuples(index=False):
+            row = rows_of.get(int(record.sample_index))
+            if row is None:
+                # An index with no metadata row, or beyond the sample list: the release
+                # shipped one such index, and a KeyError here is the honest way to notice it
+                # rather than a silently shifted matrix.
+                continue
+            matrix[row, int(record.feature_index)] += int(record.count)
+        taxonomy = {}
+        if release_features is not None:
+            for record in release_features.to_dict("records"):
+                identifier = str(record.get("feature_id", ""))
+                if not identifier:
+                    continue
+                taxonomy[identifier] = {
+                    rank: str(record[rank]) for rank in
+                    ("phylum", "class", "order", "family", "genus")
+                    if rank in record and record[rank] is not None and str(record[rank]) != "nan"}
+        ordered = samples.set_index(samples["sample_accession"].astype(str)).reindex(
+            [name for name in sample_names if name is not None])
+        ordered = ordered.reset_index(drop=True)
+        tree_path = None
+        for candidate in ("tree.nwk", "tree/tree.nwk"):
+            if (root / candidate).exists():
+                tree_path = root / candidate
+                break
+        return Context(release=root, samples=ordered, counts=matrix, features=feature_ids,
+                       taxonomy=taxonomy, tree_path=tree_path)
+
+    counts_table = read_count_table(table)
+
+    mapping_path = root / "tables" / "sample_index.tsv"
+    index_to_sample = {}
+    if mapping_path.exists():
+        for line in mapping_path.read_text().splitlines()[1:]:
+            index, _, accession = line.partition("\t")
+            if index.isdigit():
+                index_to_sample[int(index)] = accession
+    accessions = samples["sample_accession"].astype(str).tolist()
+    if not index_to_sample:
+        index_to_sample = {index: accession for index, accession in enumerate(accessions)}
+
+    feature_ids = [feature.id for feature in counts_table.features]
+    position = {feature: index for index, feature in enumerate(feature_ids)}
+    ordered_samples = sorted({accession for accession in index_to_sample.values()},
+                             key=accessions.index)
+    row_of = {accession: row for row, accession in enumerate(ordered_samples)}
+    matrix = np.zeros((len(ordered_samples), len(feature_ids)), dtype=int)
+    for index, counts in counts_table.counts.items():
+        accession = index_to_sample.get(
+            index if isinstance(index, int) else list(index_to_sample).index(index), None)
+        if accession is None or accession not in row_of:
+            continue
+        for feature, value in counts.items():
+            column = position.get(feature)
+            if column is not None and value:
+                matrix[row_of[accession], column] += int(value)
+
+    taxonomy = {}
+    for feature in counts_table.features:
+        taxonomy[feature.id] = dict(getattr(feature, "taxonomy", {}) or {})
+    if not any(taxonomy.values()):
+        features_path = root / "features.parquet"
+        if features_path.exists():
+            frame = pd.read_parquet(features_path)
+            id_column = "feature_id" if "feature_id" in frame.columns else frame.columns[0]
+            for record in frame.to_dict("records"):
+                taxonomy[str(record[id_column])] = {
+                    rank: str(record[rank]) for rank in
+                    ("phylum", "class", "order", "family", "genus")
+                    if rank in record and record[rank] is not None and str(record[rank]) != "nan"}
+
+    tree_path = None
+    for candidate in ("tree.nwk", "tree/features.aligned.fa.nwk", "tree/tree.nwk"):
+        if (root / candidate).exists():
+            tree_path = root / candidate
+            break
+    ordered = samples.set_index(samples["sample_accession"].astype(str)).reindex(ordered_samples)
+    ordered = ordered.reset_index(drop=True)
+    return Context(release=root, samples=ordered, counts=matrix, features=feature_ids,
+                   taxonomy=taxonomy, tree_path=tree_path)

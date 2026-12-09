@@ -6,6 +6,17 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `ampflow.downstream.figstyle`: the house figure style as tokens and SVG primitives, a haloed
+  text, a boxed panel, a title centred over the panel and wrapped rather than clipped, and a key
+  that measures its columns before the canvas is cut so it cannot run off the page.
+- `ampflow.downstream.plots`: the alpha violin and jitter panels, the square PCoA panel with equal
+  axis scales and explained variance on both axes, the stacked composition panel whose bars sum to
+  one, and the rarefaction panel, all from the primitives and none needing a plotting stack.
+- `ampflow.downstream.render`: one call renders the panels a release supports from its own counts
+  and metadata, states the depth the alpha panels were rarefied to, prefers a biological grouping
+  column over pipeline bookkeeping, and names the panels it cannot draw with the reason.
+- `ampflow analyse` writes `analysis/figures/*.svg` beside the report; `--no-figures` writes the
+  report alone. A release now describes itself without a second repository.
 - `ampflow.downstream.figures`: the plotting set as plain SVG, a 100 per cent stacked bar, a
   correlation heatmap, a metadata pairplot and a coordinate plot that states it has no basemap,
   replacing the legacy's matplotlib and plotly figures.
