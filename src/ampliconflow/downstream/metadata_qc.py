@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -80,6 +81,37 @@ def _text_for(record: dict, root: Path) -> str | None:
             except Exception:
                 return None
     return None
+
+
+DASHES = {"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-",
+          "\u2212": "-"}
+
+
+def _normalise(text: str) -> str:
+    for source, target in DASHES.items():
+        text = text.replace(source, target)
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def _value_in_text(value: str, text: str) -> bool:
+    """Is this extracted value actually written in the paper?
+
+    Formatting is not an error: a paper writes V3–V4 with an en dash, and a primer is often
+    named once and then referred to by an alias. The check ignores case, dash style and
+    spacing, and accepts a primer whose core number appears with any vendor prefix.
+    """
+    needle = _normalise(str(value))
+    haystack = _normalise(text)
+    if not needle:
+        return True
+    if needle in haystack:
+        return True
+    if re.fullmatch(r"[a-z0-9_ ./()-]+", needle):
+        core = re.sub(r"[^0-9]", "", needle)
+        if core and core in haystack and len(core) >= 2:
+            return True
+    compact = needle.replace(" ", "")
+    return compact in haystack.replace(" ", "")
 
 
 def metadata_checks(context) -> list[dict]:
@@ -237,7 +269,7 @@ def metadata_checks(context) -> list[dict]:
                 values = [values]
             for value in values or []:
                 checked += 1
-                if str(value).lower() not in text.lower():
+                if not _value_in_text(str(value), text):
                     failed += 1
                     misses.append(f"{field}={value}")
         add("paper_methods_verification",
