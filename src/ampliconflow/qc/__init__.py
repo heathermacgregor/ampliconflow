@@ -15,6 +15,7 @@ from .cohorts import (
     cohort_report,
     evidence_lines,
     group_by_method,
+    table_groups,
     group_ids,
     method_key,
 )
