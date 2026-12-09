@@ -122,6 +122,41 @@ def write_html_report(
     return path
 
 
+def _preparation(context) -> dict:
+    """What the release can say about how its reads were prepared.
+
+    This is the block that would have caught 109 untrimmed runs: a release that records trim
+    status can state it, and one that does not says so instead of implying everything was
+    trimmed.
+    """
+    columns = getattr(context, "samples", None)
+    if columns is None:
+        return {}
+    out: dict = {}
+    for column, key in (("qc_read_source", "read_source"), ("qc_trim_status", "trim_status")):
+        if column not in columns.columns:
+            continue
+        values = [str(value) for value in columns[column].tolist()
+                  if str(value) not in ("", "nan", "None")]
+        if not values:
+            continue
+        counts: dict[str, int] = {}
+        for value in values:
+            counts[value] = counts.get(value, 0) + 1
+        out[key] = counts
+    statuses = out.get("trim_status") or {}
+    untrimmed = sum(count for status, count in statuses.items()
+                    if status.startswith("skipped") or status == "not_needed")
+    if untrimmed:
+        out["warning"] = (
+            f"{untrimmed} sample(s) were not primer-trimmed ({', '.join(sorted(statuses))}); "
+            f"a preparation batch that tracks this can dominate the ordination")
+    if not out:
+        out["warning"] = ("the release does not record trim status or read source, so nothing "
+                          "can be said about primer trimming without the run directory")
+    return out
+
+
 def _markdown_value(key, value, indent: str = "") -> list[str]:
     """A result value as markdown a person can read.
 
@@ -187,8 +222,10 @@ def write_analysis_report(results: list[dict], context, out_dir: str | Path, *,
     skipped = [item for item in results if item.get("status") == "skipped"]
     failed = [item for item in results if item.get("status") == "failed"]
 
+    preparation = _preparation(context)
     payload = {
         "dataset": dataset,
+        "preparation": preparation,
         "generated_at": stamp,
         "environment": {"python": platform.python_version(),
                         "platform": platform.platform()},
@@ -230,6 +267,18 @@ def write_analysis_report(results: list[dict], context, out_dir: str | Path, *,
                   "not be read as separate findings:", ""]
         for metric, note in REDUNDANCY.items():
             lines.append(f"- **{metric}**: {note}")
+        lines.append("")
+
+    if preparation:
+        lines += ["## How the reads were prepared", ""]
+        if preparation.get("read_source"):
+            lines.append("- read source: " + ", ".join(
+                f"{name} {count}" for name, count in preparation["read_source"].items()))
+        if preparation.get("trim_status"):
+            lines.append("- trim status: " + ", ".join(
+                f"{name} {count}" for name, count in preparation["trim_status"].items()))
+        if preparation.get("warning"):
+            lines.append(f"- {preparation['warning']}")
         lines.append("")
 
     lines += ["## Caveats that travel with these numbers", "",

@@ -25,10 +25,10 @@ set -euo pipefail
 SECONDS=0
 STUDIES={studies}
 LINE=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$STUDIES")
-ACC=${LINE%% *}
-MARKER=$(printf '%s' "$LINE" | awk '{print $2}')
+ACC=${{LINE%% *}}
+MARKER=$(printf '%s' "$LINE" | awk '{{print $2}}')
 MARKER_FLAG=""
-if [ -n "${MARKER:-}" ]; then MARKER_FLAG="--marker $MARKER"; fi
+if [ -n "${{MARKER:-}}" ]; then MARKER_FLAG="--marker $MARKER"; fi
 # Timestamped, study-prefixed logging, so a 2 a.m. read of logs/ shows the timeline.
 log() {{ printf '%s [%s +%ss] %s\n' "$(date '+%F %T')" "${{ACC:-batch}}" "$SECONDS" "$*"; }}
 if [ -z "$ACC" ]; then log "no study for task $SLURM_ARRAY_TASK_ID"; exit 0; fi

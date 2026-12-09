@@ -262,7 +262,12 @@ def trim_file(
 
 @dataclass(frozen=True)
 class TrimValidation:
-    """Whether a trim did what it claimed."""
+    """Whether a trim did what it claimed, and what the output measures.
+
+    The numbers after trimming are kept, not just the verdict, because the release's QC
+    describes the file that went in. Without these a consumer cannot say what the trimmed
+    reads looked like without re-reading them.
+    """
 
     state_before: str
     state_after: str
@@ -272,6 +277,10 @@ class TrimValidation:
     residual_rate: float
     passed: bool
     evidence: tuple[str, ...]
+    reads_after: int = 0
+    q30_after: float | None = None
+    n_rate_after: float | None = None
+    gc_rate_after: float | None = None
 
 
 def validate_trimming(
@@ -321,6 +330,10 @@ def validate_trimming(
             "alone by design (ambiguous layout)"
         )
     return TrimValidation(
+        reads_after=post_stats.reads_examined,
+        q30_after=post_stats.q30_rate,
+        n_rate_after=post_stats.n_rate,
+        gc_rate_after=post_stats.gc_rate,
         state_before=pre_primers.primer_state,
         state_after=post_primers.primer_state,
         median_before=pre_stats.length_median,
@@ -376,6 +389,9 @@ def trim_decision(
         "leader_trimming": stats.leader_trimming,
         "passed": None if validation is None else validation.passed,
         "residual_primer_rate": None if validation is None else validation.residual_rate,
+        "reads_after": None if validation is None else validation.reads_after,
+        "q30_after": None if validation is None else validation.q30_after,
+        "n_rate_after": None if validation is None else validation.n_rate_after,
     }
     changed = stats.trimmed / stats.reads if stats.reads else 0.0
     decision["share_changed"] = round(changed, 6)

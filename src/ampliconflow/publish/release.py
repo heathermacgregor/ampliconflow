@@ -53,6 +53,26 @@ def _write_parquet(path: Path, columns: dict[str, list[Any]]) -> None:
     formats.write_table(path, columns)
 
 
+ORGANELLE_WORDS = {"mitochondria": "mitochondria", "mitochondrion": "mitochondria",
+                   "chloroplast": "chloroplast", "chloroplasts": "chloroplast"}
+
+
+def organelle_of(record: dict[str, Any]) -> str:
+    """Which organelle a feature belongs to, from any rank that names one.
+
+    SILVA puts chloroplast at class and mitochondria at family; UNITE records them as the
+    assignment text. Matching any rank covers both without hardcoding a rank per reference.
+    """
+    for value in list(record.values()) + [record.get("assignment")]:
+        text = str(value or "").strip().lower()
+        if not text:
+            continue
+        for word, name in ORGANELLE_WORDS.items():
+            if word in text:
+                return name
+    return ""
+
+
 def _read_source_of(path: str) -> str:
     """The kind of file the engine read, from its name."""
     for kind in ("merged", "filtered", "trimmed"):
@@ -570,6 +590,13 @@ def write_release(
                 (feature_table.taxonomy_confidence.get(fid) or {}).get(rank) for fid in feature_ids
             ]
     feature_columns["assignment"] = [_text(feature_table.taxonomy.get(fid)) for fid in feature_ids]
+    # Mitochondria and chloroplast reads are bacterial and eukaryotic organelle DNA, not the
+    # community under study, and on 16S they can dominate a soil or plant-associated library.
+    # They are marked, never removed, for the same reason contaminants are: a release that
+    # silently deletes reads cannot be audited, and organelle abundance is itself a finding.
+    feature_columns["organelle"] = [
+        organelle_of(taxonomy[fid]) for fid in feature_ids
+    ]
     feature_columns["target_gene"] = [gene] * len(feature_ids)
     feature_columns["region"] = [region] * len(feature_ids)
     # Attribute every feature to its method group (its primer set and region), because the
@@ -1312,6 +1339,23 @@ def write_release(
                 )[:20]
             ],
         }
+
+    organelle_counts: dict[str, int] = {}
+    organelle_reads: dict[str, int] = {}
+    for position, name in enumerate(feature_columns["organelle"]):
+        if not name:
+            continue
+        organelle_counts[name] = organelle_counts.get(name, 0) + 1
+        organelle_reads[name] = organelle_reads.get(name, 0) + totals[position]
+    summary["organelles"] = {
+        "rule": "any taxonomic rank naming mitochondria or chloroplast; marked, never removed",
+        "features": organelle_counts,
+        "reads": organelle_reads,
+        "features_share": round(sum(organelle_counts.values()) / len(feature_ids), 4)
+        if feature_ids
+        else 0.0,
+        "reads_share": round(sum(organelle_reads.values()) / reads, 4) if reads else 0.0,
+    }
 
     summary["excluded_samples"] = excluded_samples
     # Runs the identity check called not 16S, dropped before the feature stages, so a reader

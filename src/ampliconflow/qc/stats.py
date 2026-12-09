@@ -36,6 +36,9 @@ QC_STAT_COLUMNS: tuple[str, ...] = (
     "qc_trim_reason",
     "qc_trim_reads_changed",
     "qc_trim_residual_rate",
+    "qc_trim_q30_rate",
+    "qc_trim_n_rate",
+    "qc_trim_reads",
     "qc_disposition",
     "qc_disposition_reason",
 )
@@ -120,6 +123,9 @@ def qc_stats_from(report: dict, verdict: object | None = None) -> dict:
         "qc_trim_reason": decision.get("reason") if decision else None,
         "qc_trim_reads_changed": decision.get("reads_changed") if decision else None,
         "qc_trim_residual_rate": decision.get("residual_primer_rate") if decision else None,
+        "qc_trim_q30_rate": decision.get("q30_after") if decision else None,
+        "qc_trim_n_rate": decision.get("n_rate_after") if decision else None,
+        "qc_trim_reads": decision.get("reads_after") if decision else None,
         "qc_disposition": None,
         "qc_disposition_reason": None,
     }
