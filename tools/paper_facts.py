@@ -201,6 +201,7 @@ def assignment_tables(tables: list[dict], limit: int = 5) -> list[dict]:
 
 def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
           extra_text: str = "", use_llm: bool = True) -> dict:
+    """Rules first, classifier second, model last, each value carrying its evidence."""
     combined = (text + "\n\n" + extra_text).strip()
     programmatic = extract_protocol(combined)
     rules = rule_facts(combined)
@@ -210,13 +211,6 @@ def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
                                       extra_text=extra_text)
     si_tables = tables_in(extra_text)
     main_tables = tables_in(text)
-    findings = rules.get("findings", [])
-    refused = []
-    if use_llm:
-        model_findings, refused = extract_findings(text, backend=backend)
-        seen = {item["claim"] for item in findings}
-        findings.extend(item for item in model_findings if item["claim"] not in seen)
-    rejected.extend(refused)
 
     record: dict[str, dict] = {}
 
@@ -237,12 +231,26 @@ def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
             entry["sources"][single] = source
             entry["evidence"][single] = evidence
 
+    for label, sequence in rules.get("adapters") or []:
+        add("adapters", sequence, "sequence_match", f"{label} adapter sequence")
+    for primer_name, sentence in (rules.get("primers") or {}).items():
+        add("primers", primer_name, "primer_db", sentence)
+    for sequence in (rules.get("primer_sequences") or {}).values():
+        add("primer_sequences", sequence, "primer_db", "")
+    if rules.get("region_from_primers") and not record.get("region"):
+        add("region", rules["region_from_primers"], "primer_db", "")
+    for field, (value, sentence) in (rules.get("rule_fields") or {}).items():
+        add(field, value, "rules", sentence)
+    for label, sentence in (rules.get("design_evidence") or {}).items():
+        if not record.get("study_type"):
+            add("study_type", label, "rules", sentence)
+    for label, sentence in (rules.get("manipulations") or {}).items():
+        add("manipulations", label, "rules", sentence)
+
     for name, field in programmatic.items():
         target = PROGRAMMATIC_ALIASES.get(name, name)
         snippet = getattr(getattr(field, "provenance", None), "snippet", "") or ""
-        value = field.value
-        # A regex can capture a fragment that ran into the next product name; keep the record
-        # readable by cutting at 80 characters and dropping anything that reads as a sentence.
+        value = getattr(field, "value", field)
         if isinstance(value, list):
             value = [str(item)[:80] for item in value if len(str(item)) <= 80]
         elif isinstance(value, str):
@@ -250,43 +258,38 @@ def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
         if value:
             add(target, value, "regex", snippet)
 
-    # The rules settle classification before the model is consulted, and the model only adds
-    # what the rules did not find. A model that contradicts a rule loses, because the rule
-    # can be shown to a reader.
-    for primer_name, sentence in (rules.get("primers") or {}).items():
-        add("primers", primer_name, "primer_db", sentence)
-    for sequence in (rules.get("primer_sequences") or {}).values():
-        add("primer_sequences", sequence, "primer_db", "")
-    if rules.get("region_from_primers") and not record.get("region"):
-        add("region", rules["region_from_primers"], "primer_db",
-            rules.get("primers", {}).get("U341F") or "")
-    for label, sequence in rules.get("adapters") or []:
-        add("adapters", sequence, "sequence_match", f"{label} adapter sequence")
-    for field, (value, sentence) in rules.get("rule_fields", {}).items():
-        add(field, value, "rules", sentence)
-    for label, sentence in rules.get("design_evidence", {}).items():
-        if not record.get("study_type"):
-            add("study_type", label, "rules", sentence)
-    for label, sentence in rules.get("manipulations", {}).items():
-        add("manipulations", label, "rules", sentence)
+    # The classifier proposes sentences the rules skipped; the rules decide what is in them.
+    try:
+        from methods_layout import sections as section_spans
+
+        from ampliconflow.enrich.sentence_clf import load as load_clf
+        from ampliconflow.enrich.sentence_clf import propose as propose_clf
+
+        if load_clf():
+            for field, sentences in propose_clf(combined, section_spans(combined)).items():
+                for sentence in sentences[:40]:
+                    for candidate, item in extract_protocol(sentence).items():
+                        if PROGRAMMATIC_ALIASES.get(candidate, candidate) == field:
+                            add(field, getattr(item, "value", item), "classifier", sentence)
+                            break
+    except Exception:
+        pass
 
     for name, item in llm.items():
-        if name in ("study_type",) and record.get(name):
+        if name == "study_type" and record.get("study_type"):
             continue
-        if name == "manipulations" and record.get(name):
+        if name == "manipulations" and record.get("manipulations"):
             continue
         values = item["value"] if isinstance(item["value"], list) else [item["value"]]
-        if name == "findings":
-            findings = record.setdefault("findings", {"claims": [], "sources": {},
-                                                      "evidence": {}})
-            for value, sentence in zip(values, item["sentences"], strict=False):
-                if value not in findings["claims"]:
-                    findings["claims"].append(value)
-                    findings["sources"][value] = "llm"
-                    findings["evidence"][value] = sentence
-            continue
         for value, sentence in zip(values, item["sentences"], strict=False):
             add(name, value, "llm", sentence)
+
+    findings = list(rules.get("findings") or [])
+    if use_llm:
+        model_findings, refused = extract_findings(text, backend=backend)
+        seen = {item["claim"] for item in findings}
+        findings.extend(item for item in model_findings if item["claim"] not in seen)
+        rejected.extend(refused)
 
     return {
         "fields": record,

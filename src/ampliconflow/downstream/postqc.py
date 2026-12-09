@@ -199,6 +199,26 @@ def release_qc(context) -> ReleaseQC:
             "marker_consistency", "warn" if len(genes) > 1 else "pass",
             f"target gene(s): {', '.join(genes) if genes else 'not recorded'}"))
     qc.checks.extend(extended_checks(context))
+    # Region splits are the ones a reader cannot see and cannot undo: a study appears as
+    # several method groups because a handful of runs were assigned a different subfragment.
+    # This check makes the split visible per release and says whether it was balanced.
+    runs_table = _read_parquet(root / "runs.parquet")
+    if runs_table is not None and {"method_group", "region"} <= set(runs_table.columns):
+        by_group = runs_table.groupby("method_group").size()
+        regions = {str(value) for value in runs_table["region"].dropna().unique()}
+        if len(by_group) > 1 and len(regions) > 1:
+            total = int(by_group.sum())
+            small = {str(label): int(count) for label, count in by_group.items()
+                     if count < 5 or count / total < 0.15}
+            qc.checks.append(Check(
+                "region_split",
+                "warn" if small else "pass",
+                (f"{len(by_group)} method groups over {total} runs, unbalanced: "
+                 + ", ".join(f"{label} {count}" for label, count in small.items())
+                 + "; the split is by an inferred region and needs a rebuild")
+                if small else
+                f"{len(by_group)} method groups, every group large enough to compare"))
+
     try:
         from .batches import batch_scan
 
@@ -567,6 +587,26 @@ def qc_figures(context, qc: ReleaseQC, out_dir: str | Path) -> dict:
             panels["qc_quality"] = histogram_panel(
                 q30, title_text="Share of bases at Q30 or better", x_label="Q30 share",
                 threshold=0.7, threshold_label="0.70 warning line")
+    # Region splits are the ones a reader cannot see and cannot undo: a study appears as
+    # several method groups because a handful of runs were assigned a different subfragment.
+    # This check makes the split visible per release and says whether it was balanced.
+    runs_table = _read_parquet(root / "runs.parquet")
+    if runs_table is not None and {"method_group", "region"} <= set(runs_table.columns):
+        by_group = runs_table.groupby("method_group").size()
+        regions = {str(value) for value in runs_table["region"].dropna().unique()}
+        if len(by_group) > 1 and len(regions) > 1:
+            total = int(by_group.sum())
+            small = {str(label): int(count) for label, count in by_group.items()
+                     if count < 5 or count / total < 0.15}
+            qc.checks.append(Check(
+                "region_split",
+                "warn" if small else "pass",
+                (f"{len(by_group)} method groups over {total} runs, unbalanced: "
+                 + ", ".join(f"{label} {count}" for label, count in small.items())
+                 + "; the split is by an inferred region and needs a rebuild")
+                if small else
+                f"{len(by_group)} method groups, every group large enough to compare"))
+
     try:
         from .batches import batch_scan
 

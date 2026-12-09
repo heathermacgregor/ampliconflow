@@ -86,6 +86,20 @@ def test_an_old_release_says_what_it_cannot_answer(tmp_path) -> None:
     assert qc.verdict in ("warn", "fail")
 
 
+def test_an_unbalanced_region_split_is_flagged(tmp_path) -> None:
+    root = _release(tmp_path, trim_rows=["trimmed"] * 4)
+    import pandas as pd
+
+    runs = pd.read_parquet(root / "runs.parquet")
+    runs["method_group"] = ["16S V4", "16S V4", "16S V3-V4", "16S V3-V4"]
+    runs["region"] = ["V4", "V4", "V3-V4", "V3-V4"]
+    runs.to_parquet(root / "runs.parquet")
+    qc = release_qc(context_for_release(root))
+    check = _checks(qc)["region_split"]
+    assert check.status == "warn"
+    assert "needs a rebuild" in check.detail
+
+
 def test_a_failed_trim_is_a_failure(tmp_path) -> None:
     root = _release(tmp_path, trim_rows=["trimmed", "failed", "trimmed", "trimmed"])
     qc = release_qc(context_for_release(root))
