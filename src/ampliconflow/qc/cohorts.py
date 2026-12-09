@@ -38,9 +38,19 @@ class MethodKey:
     platform: str | None = None
     chemistry: str | None = None
 
+    # Ribosomal markers have an amplicon region; ITS and protein-coding markers do not, and
+    # naming them "region unknown" invents a dimension that does not exist.
+    RIBOSOMAL = ("16S", "18S", "23S")
+
+    @property
+    def has_region(self) -> bool:
+        return (self.target_gene or "") in self.RIBOSOMAL
+
     @property
     def label(self) -> str:
         gene = self.target_gene or "unknown"
+        if not self.has_region:
+            return gene
         region = self.subfragment or "region unknown"
         platform = f" on {self.platform}" if self.platform else ""
         chemistry = f" [{self.chemistry}]" if self.chemistry else ""
@@ -57,6 +67,8 @@ class MethodKey:
         apart only where that is needed.
         """
         gene = self.target_gene or "unknown"
+        if not self.has_region:
+            return gene
         return f"{gene} {self.subfragment or 'region unknown'}"
 
     @property

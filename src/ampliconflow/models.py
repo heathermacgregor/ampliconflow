@@ -134,6 +134,10 @@ class RunManifest(BaseModel):
     exit_status: int = 0
     created_at: datetime | None = None
     per_run: dict[str, str] = Field(default_factory=dict)
+    # The file each run's reads were taken from for the feature stages (accession -> path).
+    # Recorded per run because "mixed" at the study level cannot answer which runs were
+    # trimmed, which is exactly the question a batch column raises later.
+    read_inputs: dict[str, str] = Field(default_factory=dict)
     verdicts: dict[str, QcVerdict] = Field(default_factory=dict)
     counts: dict[str, int] = Field(default_factory=dict)
     thresholds: dict[str, float] = Field(default_factory=dict)

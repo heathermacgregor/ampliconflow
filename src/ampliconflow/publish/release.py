@@ -33,6 +33,7 @@ from ..qc.stats import QC_STAT_COLUMNS, qc_stats_from
 from ..storage import formats
 from ..table import FeatureTable, read_count_table, split_taxonomy
 from .exchange import write_biom, write_ro_crate
+from ..enrich.design import derive as derive_design
 from .validate import quality_gate, require_valid_release
 
 RANKS = ("domain", "phylum", "class", "order", "family", "genus", "species")
@@ -50,6 +51,14 @@ CONTROL_RE = re.compile(r"\b(blank|negative control|kit ?blank|ntc|no[-_ ]?templ
 
 def _write_parquet(path: Path, columns: dict[str, list[Any]]) -> None:
     formats.write_table(path, columns)
+
+
+def _read_source_of(path: str) -> str:
+    """The kind of file the engine read, from its name."""
+    for kind in ("merged", "filtered", "trimmed"):
+        if f".{kind}.fastq" in path:
+            return kind
+    return "raw" if "fastq" in path else path
 
 
 def _text(value: Any) -> str | None:
@@ -649,6 +658,11 @@ def write_release(
         "identity": [],
         "identity_method": [],
         "primer_state": [],
+        "read_source": [],
+        "trim_status": [],
+        "trim_reason": [],
+        "trim_reads_changed": [],
+        "trim_residual_rate": [],
         "qc_passed": [],
         "qc_warned": [],
         "qc_failed": [],
@@ -684,6 +698,16 @@ def write_release(
         run_columns["identity"].append(_text(identity.get("call")))
         run_columns["identity_method"].append(_text(identity.get("method")))
         run_columns["primer_state"].append(_text(report.get("primer_state")))
+        # Which file this run's reads came from, and what the trim stage did with them. Empty
+        # only for runs processed before these fields existed, so a reader can tell old from
+        # skipped instead of guessing.
+        input_path = run_manifest.read_inputs.get(run, "")
+        run_columns["read_source"].append(_read_source_of(input_path) if input_path else None)
+        decision = report.get("trim_decision") or {}
+        run_columns["trim_status"].append(_text(decision.get("status")))
+        run_columns["trim_reason"].append(_text(decision.get("reason")))
+        run_columns["trim_reads_changed"].append(decision.get("reads_changed"))
+        run_columns["trim_residual_rate"].append(decision.get("residual_primer_rate"))
         gate_checks = (report.get("gate") or {}).get("checks") or []
         run_columns["qc_passed"].append((report.get("gate") or {}).get("passed"))
         # Warnings do not fail a run, but a consumer has to be able to see them.
@@ -808,12 +832,37 @@ def write_release(
         if qc_run is None:
             stats = dict.fromkeys(QC_STAT_COLUMNS)
         else:
-            stats = qc_stats_from(qc_reports.get(qc_run, {}), verdicts.get(qc_run))
+            report_for_stats = dict(qc_reports.get(qc_run, {}))
+            if qc_run in run_manifest.read_inputs:
+                report_for_stats["engine_input"] = run_manifest.read_inputs[qc_run]
+            stats = qc_stats_from(report_for_stats, verdicts.get(qc_run))
         for name in QC_STAT_COLUMNS:
             qc_stat_columns[name].append(stats.get(name))
+    # Design variables come from the submitter's own labels, which otherwise survive only as
+    # free text in one column and get re-parsed by every downstream analysis. Derive them once
+    # here so a grouping is a column with evidence, not a regex in three different scripts.
+    label_of = {
+        sample: (
+            _text(sample_rows.get(sample, {}).get("sample_label"))
+            or _text(sample_rows.get(sample, {}).get("title"))
+            or sample
+        )
+        for sample in samples
+    }
+    design = derive_design(label_of)
+    # One value per row of samples.parquet, which is release_sample_rows: the loop above
+    # skips excluded samples, so deriving these over the full `samples` list made the column
+    # longer than the frame and pyarrow refused the table.
+    design_columns = {
+        "design_group": [design["designs"][s]["group"] for s in release_sample_rows],
+        "design_amendment": [design["designs"][s]["amendment"] for s in release_sample_rows],
+        "design_rate": [design["designs"][s]["rate"] for s in release_sample_rows],
+        "design_replicate": [design["designs"][s]["replicate"] for s in release_sample_rows],
+    }
     _write_parquet(
         out / "samples.parquet",
-        {**sample_columns, **extra_values, **sample_metadata_values, **qc_stat_columns},
+        {**sample_columns, **extra_values, **sample_metadata_values, **qc_stat_columns,
+         **design_columns},
     )
 
     # Keep the evidence with the release: the raw ingest tables and the per-run QC reports.
@@ -860,16 +909,23 @@ def write_release(
     )
 
     # tables/<study>.parquet: the count matrix as non-zero (sample_index, feature_index, count).
+    # The row index must be the row in samples.parquet, which is the filtered
+    # `release_sample_rows` list, not the position in the unfiltered `samples` list. Writing
+    # the unfiltered position shifted every row whenever a sample was excluded and made the
+    # table silently disagree with the metadata: on PRJEB21351 the shift was 104 rows,
+    # controls and depth failures, and soil pH correlated with nothing as a result.
+    row_of = {sample: row for row, sample in enumerate(release_sample_rows)}
     rows_index: list[int] = []
     cols_index: list[int] = []
     values: list[int] = []
-    for sample_position, counts in enumerate(per_sample):
-        if samples[sample_position] not in released_set:
+    for sample in release_sample_rows:
+        counts = per_sample[samples.index(sample)]
+        if sample not in released_set:
             continue
         for fid, value in counts.items():
             if not value:
                 continue
-            rows_index.append(sample_position)
+            rows_index.append(row_of[sample])
             cols_index.append(position[fid])
             values.append(int(value))
     table_paths: list[str] = []
@@ -880,13 +936,14 @@ def write_release(
             group_rows: list[int] = []
             group_cols: list[int] = []
             group_values: list[int] = []
-            for sample_position, sample in enumerate(feature_table.samples):
-                if sample_of.get(sample, MATE_SUFFIX.sub("", sample)) not in released_set:
+            for run_position, sample in enumerate(feature_table.samples):
+                resolved = sample_of.get(sample, MATE_SUFFIX.sub("", sample))
+                if resolved not in released_set or resolved not in row_of:
                     continue
                 for fid, value in table.counts.get(sample, {}).items():
                     if not value:
                         continue
-                    group_rows.append(sample_position)
+                    group_rows.append(row_of[resolved])
                     group_cols.append(position[prefix + fid])
                     group_values.append(int(value))
             relative = f"tables/{dataset}.{_slug(label)}.parquet"
@@ -901,6 +958,15 @@ def write_release(
             {"sample_index": rows_index, "feature_index": cols_index, "count": values},
         )
         table_paths.append(f"tables/{dataset}.parquet")
+
+    # A reader should never have to infer which sample a row is. This mapping is written next
+    # to the tables and checked by the validator.
+    (out / "tables").mkdir(parents=True, exist_ok=True)
+    (out / "tables" / "sample_index.tsv").write_text(
+        "sample_index\tsample_accession\n"
+        + "".join(f"{index}\t{sample}\n"
+                  for index, sample in enumerate(release_sample_rows))
+    )
 
     # BIOM v2.1: the same matrices in the exchange format QIIME 2, phyloseq and mothur read.
     # Rows are features with the ranked taxonomy, columns the samples (controls excluded).

@@ -330,3 +330,68 @@ def validate_trimming(
         passed=passed,
         evidence=tuple(evidence),
     )
+
+# How a trim decision reads in a release. The point of these words is that a consumer can tell
+# "we trimmed and the primer is gone" from "nobody looked" without opening the run directory.
+TRIM_DECISIONS = ("trimmed", "trimmed_residual", "trimmed_unvalidated", "not_needed",
+                  "skipped_existing", "skipped_disabled", "failed")
+
+
+def trim_decision(
+    *,
+    enabled: bool,
+    ran: bool,
+    reused: bool,
+    stats: TrimStats | None,
+    validation: TrimValidation | None,
+    before_state: str | None = None,
+    error: str | None = None,
+) -> dict:
+    """What happened at the trim stage, as a record rather than an absence.
+
+    A release that omits the trim block leaves a reader unable to tell a deliberate skip from
+    a crash, which is how 109 untrimmed runs went unnoticed. Every path through the stage now
+    returns a status, a reason, and the numbers when there are any.
+    """
+    if error:
+        return {"status": "failed", "reason": error, "ran": False, "passed": None}
+    if not enabled:
+        return {"status": "skipped_disabled", "ran": False, "passed": None,
+                "reason": "trimming is disabled for this run (--no-trim)"}
+    if reused:
+        return {"status": "skipped_existing", "ran": False, "passed": None,
+                "reason": "a trimmed file already existed for this run and was reused "
+                          "without revalidation"}
+    if not ran or stats is None:
+        return {"status": "not_needed", "ran": False, "passed": None,
+                "reason": "no trim was requested for this run"}
+    decision = {
+        "status": "trimmed",
+        "ran": True,
+        "reads": stats.reads,
+        "reads_changed": stats.trimmed,
+        "reads_unchanged": stats.unchanged,
+        "bases_removed_5": stats.removed_5_total,
+        "bases_removed_3": stats.removed_3_total,
+        "leader_trimming": stats.leader_trimming,
+        "passed": None if validation is None else validation.passed,
+        "residual_primer_rate": None if validation is None else validation.residual_rate,
+    }
+    changed = stats.trimmed / stats.reads if stats.reads else 0.0
+    decision["share_changed"] = round(changed, 6)
+    if validation is None:
+        decision["status"] = "trimmed_unvalidated"
+        decision["reason"] = "the trim ran but nothing checked the output"
+    elif not validation.passed:
+        decision["status"] = "trimmed_residual"
+        decision["reason"] = ("trimming ran but the output did not improve: "
+                              + "; ".join(validation.evidence))
+    elif stats.trimmed == 0:
+        decision["reason"] = ("no read carried an anchored primer at its start, so nothing "
+                              "was removed")
+    else:
+        decision["reason"] = (
+            f"{stats.trimmed:,} of {stats.reads:,} reads changed "
+            f"({changed:.2%}); anchored primer rate before {before_state or 'unknown'}")
+    return decision
+

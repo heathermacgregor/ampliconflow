@@ -31,6 +31,11 @@ QC_STAT_COLUMNS: tuple[str, ...] = (
     "qc_region",
     "qc_region_confidence",
     "qc_method_group",
+    "qc_read_source",
+    "qc_trim_status",
+    "qc_trim_reason",
+    "qc_trim_reads_changed",
+    "qc_trim_residual_rate",
     "qc_disposition",
     "qc_disposition_reason",
 )
@@ -54,12 +59,29 @@ def read_qc_report(path: str | Path) -> dict:
         return {}
 
 
+def _read_source(report) -> str | None:
+    """The kind of file the engine read, from the path or the recorded label."""
+    if not isinstance(report, dict):
+        return None
+    recorded = report.get("engine_input") or report.get("read_source")
+    if recorded:
+        name = str(recorded)
+        for kind in ("merged", "trimmed", "filtered"):
+            if f".{kind}.fastq" in name:
+                return kind
+        if "reads" in name and "fastq" in name:
+            return "raw"
+        return str(recorded)
+    return None
+
+
 def qc_stats_from(report: dict, verdict: object | None = None) -> dict:
     """The QC statistics for one sample, from its run's report and verdict.
 
     Keys are exactly `QC_STAT_COLUMNS`. Anything absent stays None.
     """
     reads = _get(report, "reads") or {}
+    decision = report.get("trim_decision") if isinstance(report, dict) else None
     identity = _get(report, "identity") or {}
     primer = _get(report, "primer") if isinstance(report.get("primer"), dict) else None
     contamination = _get(report, "contamination") or {}
@@ -90,6 +112,14 @@ def qc_stats_from(report: dict, verdict: object | None = None) -> dict:
         "qc_region": vget("subfragment"),
         "qc_region_confidence": vget("subfragment_confidence"),
         "qc_method_group": vget("method_group"),
+        # What happened at the trim stage, and which file the engine went on to read. A
+        # missing trim block used to be indistinguishable from a deliberate skip; these
+        # columns make the difference readable from the release alone.
+        "qc_read_source": _read_source(report),
+        "qc_trim_status": decision.get("status") if decision else None,
+        "qc_trim_reason": decision.get("reason") if decision else None,
+        "qc_trim_reads_changed": decision.get("reads_changed") if decision else None,
+        "qc_trim_residual_rate": decision.get("residual_primer_rate") if decision else None,
         "qc_disposition": None,
         "qc_disposition_reason": None,
     }

@@ -108,6 +108,7 @@ def check_16s(
     sequence: str,
     *,
     run_accession: str = "",
+    marker: "TargetGene" = None,
     min_length: int = DEFAULT_MIN_LENGTH,
     primer_set: Sequence[Primer] | None = None,
     window: int = DEFAULT_WINDOW,
@@ -201,9 +202,12 @@ def check_16s(
             )
 
     passed = length_ok and bool(anchored)
+    # The primer check reports the marker it was asked to test. Hard-coding 16S here is what
+    # let an ITS study be filed as 16S whenever the primer path decided the call.
+    tested = marker or TargetGene.RRNA_16S
     return QcVerdict(
         run_accession=run_accession,
-        target_gene=TargetGene.RRNA_16S if passed else None,
+        target_gene=tested if passed else None,
         primers=names,
         subfragment=sub,
         subfragment_confidence=sub_confidence,
@@ -331,7 +335,8 @@ def check_fastq(
     )
 
 
-def verdict(report: GeneReport, *, run_accession: str | None = None) -> QcVerdict:
+def verdict(report: GeneReport, *, run_accession: str | None = None,
+            marker: "TargetGene" = None) -> QcVerdict:
     """Turn a per-file report into a run-level verdict."""
     accession = run_accession if run_accession is not None else Path(report.path).stem
     evidence = [
@@ -353,9 +358,10 @@ def verdict(report: GeneReport, *, run_accession: str | None = None) -> QcVerdic
             f"{verdict_text}"
         )
     evidence.append(f"merged reads likely: {'yes' if report.likely_merged else 'no'}")
+    tested = marker or TargetGene.RRNA_16S
     return QcVerdict(
         run_accession=accession,
-        target_gene=TargetGene.RRNA_16S if report.passed else None,
+        target_gene=tested if report.passed else None,
         primers=list(report.primers),
         subfragment=report.subfragment,
         subfragment_confidence=report.subfragment_confidence,

@@ -6,6 +6,14 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- QC now records the trim stage on every path, not only when it ran. `trim_decision` carries a
+  status (`trimmed`, `trimmed_residual`, `trimmed_unvalidated`, `not_needed`, `skipped_existing`,
+  `skipped_disabled`, `failed`), a reason, the reads and bases changed and the residual primer
+  rate. Runs carry `read_source` and the trim fields, so a release says which runs were built
+  from raw reads and why, without opening the run directory. The run manifest records
+  `read_inputs`, one path per run, because the study-level `mixed` label could not answer it.
+  This was found on PRJEB73799: 109 runs with primers present had no trim record at all, and
+  nothing in the release distinguished that from a deliberate skip.
 - PERMANOVA is now stratified: where a release records a preparation batch, every factor is
   also permuted within that batch and `p_within_batch` travels beside the plain p, so batch
   structure cannot be read as biology. `qc_`, `run_` and instrument columns are marked as

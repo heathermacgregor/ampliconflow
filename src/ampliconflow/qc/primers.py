@@ -46,6 +46,7 @@ from pathlib import Path
 import dnaio
 
 from .primer_data import Primer
+from .primer_data import get as get_primer
 from .primer_data import primers as snapshot_primers
 
 DEFAULT_WINDOW = 100
@@ -57,6 +58,10 @@ DEFAULT_ANCHOR_MIN = 6
 # Shortest exact run accepted as a fallback anchor. Weaker than DEFAULT_ANCHOR_MIN on
 # purpose, so that primers whose clean blocks are short or degenerate still get anchors.
 FALLBACK_ANCHOR_MIN = 4
+# A read end counts as carrying a primer at this rate. Chosen well above the
+# chance-match floor measured on PRJEB21351 (non-terminal loci sat at 4-5%), so a
+# one-ended library cannot be reported as a two-ended one.
+DEFAULT_END_RATE = 0.2
 
 ENDS = ("5prime", "3prime")
 
@@ -435,6 +440,7 @@ class PrimerStat:
     internal_rate: float  # matched, but away from the read end
     mean_mismatches: float
     variants: tuple[str, ...] = ()
+    ends: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -481,6 +487,66 @@ class PrimerReport:
     def primer_names(self) -> tuple[str, ...]:
         return tuple(stat.name for stat in self.stats)
 
+    @property
+    def primer_ends(self) -> str:
+        """Which read ends carry a primer. 'both', 'one' or 'none'.
+
+        `primer_state` answers whether primers are still on the reads; this answers
+        where. Measured on PRJEB21351: 1,110 of 1,783 runs had the 3' site at 77% and
+        nothing above 5% at the 5' end, and the old report called all of them
+        "present", which reads as a complete pair.
+        """
+        ends: set[str] = set()
+        for stat in self.stats:
+            if stat.rate >= DEFAULT_END_RATE:
+                ends.update(stat.ends)
+        if not ends:
+            return "none"
+        return "both" if {"5prime", "3prime"} <= ends else "one"
+
+    def sites(self, *, min_overlap: float = 0.5) -> tuple[tuple[str, ...], ...]:
+        """Primer names grouped by physical site, from their snapshot positions.
+
+        A forward and a reverse entry whose positions overlap are one oligo seen on
+        both strands, not two primers. On PRJEB21351, 909F (909-926) and 907R
+        (907-926) each reported 69.8%, which a pair vote would read as two anchors
+        when it is one.
+        """
+        groups: list[list[str]] = []
+        spans: list[tuple[int, int] | None] = []
+        for stat in self.stats:
+            primer = get_primer(stat.name)
+            span = _position_bounds(primer.position) if primer is not None else None
+            if span is None and primer is not None:
+                span = _position_bounds(primer.position or "")
+            joined = False
+            if span is not None:
+                for index, existing in enumerate(spans):
+                    if existing is None:
+                        continue
+                    low = max(span[0], existing[0])
+                    high = min(span[1], existing[1])
+                    overlap = high - low + 1
+                    shorter = min(span[1] - span[0] + 1, existing[1] - existing[0] + 1)
+                    if shorter > 0 and overlap >= min_overlap * shorter:
+                        groups[index].append(stat.name)
+                        joined = True
+                        break
+            if not joined:
+                groups.append([stat.name])
+                spans.append(span)
+        return tuple(tuple(dict.fromkeys(group)) for group in groups)
+
+
+def _position_bounds(position: str) -> tuple[int, int] | None:
+    """E. coli bounds from a probeBase position string such as '907-926'."""
+    text = (position or "").replace(" ", "")
+    parts = text.split("-")
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        return None
+    start, end = int(parts[0]), int(parts[1])
+    return (start, end) if start <= end else (end, start)
+
 
 def _contamination_frequencies(sequences: Sequence[str]) -> dict[str, float]:
     if not sequences:
@@ -506,6 +572,7 @@ class _Accumulator:
     exact: int = 0
     internal: int = 0
     mismatches: int = 0
+    ends: set[str] = field(default_factory=set)
 
 
 def check_fastq(
@@ -556,13 +623,20 @@ def check_fastq(
             )
             for hit in hits:
                 current = best.get(hit.name)
-                if current is None or hit.mismatches < current.mismatches:
+                # An anchored site is the evidence; an internal match is a fallback. Prefer
+                # the anchored hit even when the internal one has fewer mismatches, or a
+                # read whose 5' region happens to match better hides its own primer site.
+                if current is None or (hit.anchored, -hit.mismatches) > (
+                    current.anchored,
+                    -current.mismatches,
+                ):
                     best[hit.name] = hit
             for name, hit in best.items():
                 stats = accumulators.setdefault(name, _Accumulator())
                 variants.setdefault(name, hit.variants)
                 if hit.anchored:
                     stats.hits += 1
+                    stats.ends.add(hit.end)
                     stats.mismatches += hit.mismatches
                     if hit.mismatches == 0:
                         stats.exact += 1
@@ -579,6 +653,7 @@ def check_fastq(
             internal_rate=stats.internal / reads if reads else 0.0,
             mean_mismatches=stats.mismatches / stats.hits if stats.hits else 0.0,
             variants=variants.get(name, (name,)),
+            ends=tuple(sorted(stats.ends)),
         )
         for name, stats in sorted(
             accumulators.items(),

@@ -60,6 +60,29 @@ from .qc import (
 from .qc.figures import trimming_svg
 
 
+def resolve_marker(*, identity_call: str | None, identity_marker: str | None,
+                   primer_passed: bool, primer_marker: str | None,
+                   identity_reference_used: bool) -> TargetGene | None:
+    """The marker a run is filed under.
+
+    Identity evidence outranks primer evidence. A positive identity call names the marker.
+    With no identity reference the primer hit is all there is, so it is used. With a
+    reference that ran and failed, the primer hit is discarded: the primer database is
+    16S-only, and an ITS amplicon can match a bacterial primer at low stringency while
+    failing the ITS alignment, which is how five fungal studies were released as 16S.
+    """
+    if identity_call is not None and identity_marker is not None \
+            and identity_call == identity_marker:
+        resolved = _target_gene(identity_call)
+        if resolved is not None:
+            return resolved
+    if identity_reference_used:
+        return None
+    if primer_passed:
+        return _target_gene(primer_marker)
+    return None
+
+
 def _target_gene(label: str | None) -> TargetGene | None:
     """The enum member for a marker label, or None when it is not a registered gene.
 
@@ -240,6 +263,7 @@ def _payload(
     trimmed_path: Path | None,
     trim_stats: trim_module.TrimStats | None,
     trim_validation: trim_module.TrimValidation | None,
+    trim_decision: dict[str, Any] | None = None,
     merged_path: Path | None,
     merge_stats: merge_module.MergeStats | None,
     pre_primers: PrimerReport | None = None,
@@ -345,9 +369,31 @@ def _payload(
             region = span_call.region
             region_confidence = span_call.confidence
             region_evidence.append(f"region from the anchored span: {span_call.note}")
+    # The marker decision, in priority order. A positive identity call names the marker
+    # directly. When no identity reference was supplied the primer hit is the only evidence
+    # available and is used. When a reference did run and the call was negative, the primer
+    # hit must not be promoted to 16S: that is how five ITS studies came to be released as
+    # 16S, because the primer database is 16S-only and an ITS amplicon can match a bacterial
+    # primer at low stringency while failing the ITS alignment that was the real test.
+    resolved_gene = resolve_marker(identity_call=call.call, identity_marker=call.marker,
+                                   primer_passed=bool(gene_report.passed),
+                                   primer_marker=marker,
+                                   identity_reference_used=identity_ref is not None)
+    # Regions belong to ribosomal markers. ITS has none, and running the region classifier on
+    # it produced V3-V4 and V5-V6 labels for fungal amplicons.
+    ribosomal = {TargetGene.RRNA_16S, TargetGene.RRNA_18S, TargetGene.RRNA_23S}
+    if resolved_gene not in ribosomal:
+        if region:
+            region_evidence.append(
+                f"subfragment {region} discarded: "
+                f"{resolved_gene.value if resolved_gene else 'no confirmed marker'} "
+                f"has no rRNA region"
+            )
+        region = None
+        region_confidence = None
     verdict = QcVerdict(
         run_accession=files.accession,
-        target_gene=_target_gene(call.call if call.call == call.marker else None),
+        target_gene=resolved_gene,
         primers=list(gene_report.primers),
         subfragment=region,
         subfragment_confidence=region_confidence,
@@ -387,6 +433,8 @@ def _payload(
             "stats": asdict(trim_stats),
             "validation": None if trim_validation is None else asdict(trim_validation),
         },
+        # Always present: a reader must be able to tell a deliberate skip from a crash.
+        "trim_decision": trim_decision,
         "merge": None
         if merge_stats is None
         else {
@@ -475,6 +523,8 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
 
     trim_stats: trim_module.TrimStats | None = None
     trim_validation: trim_module.TrimValidation | None = None
+    trim_reused = bool(trimmed_path.exists()) and not job.force
+    trim_error: str | None = None
     # The QC stages below read the same file the trim validation would re-read; measure it
     # once here and hand the reports to both (one less full scan of the original per run).
     pre_primers = pre_stats = None
@@ -498,13 +548,16 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
             max_ee=job.max_ee,
             min_quality=job.min_quality,
         )
-        trim_validation = trim_module.validate_trimming(
-            files.files[0],
-            trimmed_path,
-            max_reads=job.max_reads,
-            pre_primers=pre_primers,
-            pre_stats=pre_stats,
-        )
+        try:
+            trim_validation = trim_module.validate_trimming(
+                files.files[0],
+                trimmed_path,
+                max_reads=job.max_reads,
+                pre_primers=pre_primers,
+                pre_stats=pre_stats,
+            )
+        except Exception as error:  # a failed validation is a recorded state, not a lost run
+            trim_error = f"{type(error).__name__}: {error}"
 
     # Merging needs both mates; a single-end run is left alone.
     merge_stats: merge_module.MergeStats | None = None
@@ -544,6 +597,15 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
             trimmed_path=trimmed_path if trim_stats else None,
             trim_stats=trim_stats,
             trim_validation=trim_validation,
+            trim_decision=trim_module.trim_decision(
+                enabled=job.do_trim,
+                ran=trim_stats is not None,
+                reused=trim_reused and trim_stats is None,
+                stats=trim_stats,
+                validation=trim_validation,
+                before_state=None if pre_primers is None else pre_primers.primer_state,
+                error=trim_error,
+            ),
             merged_path=merged_path if merge_stats else None,
             merge_stats=merge_stats,
             pre_primers=pre_primers,
@@ -1182,6 +1244,7 @@ def run_pipeline(
         exit_status=0 if kept_passed and not missing_stages else 1,
         created_at=datetime.now(timezone.utc),
         per_run=per_run,
+        read_inputs={accession: str(path) for accession, path in reads_by_run.items()},
         verdicts=verdicts,
         counts=counts,
         thresholds={
