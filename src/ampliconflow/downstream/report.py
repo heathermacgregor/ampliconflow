@@ -203,7 +203,8 @@ def _markdown_value(key, value, indent: str = "") -> list[str]:
 
 
 def write_analysis_report(results: list[dict], context, out_dir: str | Path, *,
-                          title: str | None = None) -> tuple[Path, Path]:
+                          title: str | None = None,
+                          release_qc: dict | None = None) -> tuple[Path, Path]:
     """Write `analysis_report.md` and `analysis_report.json` for a registry run.
 
     Every analysis gets a line whether it ran, was skipped or failed, because the report is the
@@ -226,6 +227,7 @@ def write_analysis_report(results: list[dict], context, out_dir: str | Path, *,
     payload = {
         "dataset": dataset,
         "preparation": preparation,
+        "release_qc": release_qc,
         "generated_at": stamp,
         "environment": {"python": platform.python_version(),
                         "platform": platform.platform()},
@@ -242,6 +244,14 @@ def write_analysis_report(results: list[dict], context, out_dir: str | Path, *,
              f"Generated {stamp}. Release `{dataset}` with {context.n_samples} samples and "
              f"{context.n_features} features.", "",
              f"{len(ran)} analyses ran, {len(skipped)} were skipped, {len(failed)} failed.", ""]
+    if release_qc:
+        lines += ["## Post-release QC", "",
+                  f"Verdict: **{release_qc.get('verdict')}**. Checks run against the released "
+                  f"files, before any analysis:", ""]
+        for check in release_qc.get("checks") or []:
+            lines.append(f"- **{check.get('check')}** ({check.get('status')}): "
+                         f"{check.get('detail')}")
+        lines.append("")
     if ran:
         lines += ["## Analyses that ran", ""]
         for item in ran:

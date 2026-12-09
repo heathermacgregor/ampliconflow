@@ -1,0 +1,93 @@
+"""Post-release QC reads the release, not the run directory, and says when it cannot tell."""
+
+from __future__ import annotations
+
+import pandas as pd
+
+from ampliconflow.downstream.postqc import release_qc
+from ampliconflow.downstream.runner import context_for_release
+
+
+def _release(tmp_path, *, sample_index: bool = True, trim_rows: list[str] | None = None,
+             organelles: bool = True):
+    root = tmp_path / "REL"
+    (root / "tables").mkdir(parents=True)
+    samples = pd.DataFrame({
+        "sample_accession": ["S1", "S2", "S3", "S4"],
+        "environment_term": ["soil", "soil", "roots", "roots"],
+    })
+    samples.to_parquet(root / "samples.parquet")
+    rows = []
+    for sample in range(4):
+        for feature in range(3):
+            rows.append({"sample_index": sample, "feature_index": feature,
+                         "count": 500 + sample * 10 + feature})
+    pd.DataFrame(rows).to_parquet(root / "tables" / "counts.parquet")
+    if sample_index:
+        mapping = "sample_index\tsample_accession\n" + "".join(
+            f"{i}\tS{i + 1}\n" for i in range(4))
+        (root / "tables" / "sample_index.tsv").write_text(mapping)
+    features = pd.DataFrame({
+        "feature_id": ["f0", "f1", "f2"],
+        "phylum": ["Ascomycota", "Ascomycota", "Ascomycota"],
+        "assignment": ["a", "b", "c"],
+    })
+    if organelles:
+        features["organelle"] = ["", "", "chloroplast"]
+        features["flagged_contaminant"] = [False, False, False]
+    features.to_parquet(root / "features.parquet")
+    runs = pd.DataFrame({
+        "run_accession": ["R1", "R2", "R3", "R4"],
+        "target_gene": ["ITS"] * 4,
+    })
+    if trim_rows is not None:
+        runs["trim_status"] = trim_rows
+        runs["read_source"] = ["reads"] * 4
+    runs.to_parquet(root / "runs.parquet")
+    (root / "checksums.txt").write_text("x\n")
+    return root
+
+
+def _checks(qc) -> dict:
+    return {check.name: check for check in qc.checks}
+
+
+def test_a_complete_release_passes_and_names_its_organelle(tmp_path) -> None:
+    root = _release(tmp_path, trim_rows=["trimmed"] * 4)
+    qc = release_qc(context_for_release(root))
+    assert qc.verdict == "warn", qc.as_dict()  # a marked organelle is a warn, not a pass
+    assert _checks(qc)["organelles"].status == "warn"
+    assert "chloroplast" in _checks(qc)["organelles"].detail
+    assert _checks(qc)["sample_index"].status == "pass"
+    assert _checks(qc)["matrix_present"].status == "pass"
+
+
+def test_a_missing_sample_index_is_a_failure_not_a_warning(tmp_path) -> None:
+    root = _release(tmp_path, sample_index=False, trim_rows=["trimmed"] * 4)
+    qc = release_qc(context_for_release(root))
+    assert qc.verdict == "fail"
+    assert _checks(qc)["sample_index"].status == "fail"
+
+
+def test_untrimmed_runs_warn_and_are_counted(tmp_path) -> None:
+    root = _release(tmp_path, trim_rows=["trimmed", "trimmed", "skipped_existing", "trimmed"])
+    qc = release_qc(context_for_release(root))
+    check = _checks(qc)["primer_trimming"]
+    assert check.status == "warn"
+    assert "skipped_existing 1" in check.detail
+
+
+def test_an_old_release_says_what_it_cannot_answer(tmp_path) -> None:
+    root = _release(tmp_path, trim_rows=None, organelles=False)
+    qc = release_qc(context_for_release(root))
+    checks = _checks(qc)
+    assert checks["primer_trimming"].status == "not_recorded"
+    assert checks["organelles"].status == "not_recorded"
+    assert qc.verdict in ("warn", "fail")
+
+
+def test_a_failed_trim_is_a_failure(tmp_path) -> None:
+    root = _release(tmp_path, trim_rows=["trimmed", "failed", "trimmed", "trimmed"])
+    qc = release_qc(context_for_release(root))
+    assert qc.verdict == "fail"
+    assert "failed 1" in _checks(qc)["primer_trimming"].detail

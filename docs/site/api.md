@@ -17,6 +17,7 @@ ampflow --help
 | `ampflow publish` | Convert a run into the release layout |
 | `ampflow analyze` | Optional downstream diversity and ordination from a count table |
 | `ampflow analyse` | Every applicable analysis for a release, plus the report and the SVG panels |
+| `ampflow qc-release` | Post-release QC from the release files; works on releases built before the check existed |
 | `ampflow batch` | One Slurm array task per study |
 | `ampflow config` | Show resolved settings and presets |
 | `ampflow refs` | Primer and taxonomy references |

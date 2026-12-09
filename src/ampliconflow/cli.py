@@ -861,6 +861,30 @@ def analyze(cfg, table, out, rank, draws, no_figures):
         click.echo(f"  wrote {label}: {path}")
 
 
+@main.command(name="qc-release")
+@click.argument("release", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--json", "as_json", is_flag=True, default=False, help="Machine-readable output")
+@click.pass_obj
+def qc_release(cfg, release, as_json):
+    """Check a release against its own files, including releases built before the check."""
+    from .downstream.postqc import release_qc, write_release_qc
+    from .downstream.runner import context_for_release
+
+    context = context_for_release(release)
+    markdown_path, json_path = write_release_qc(context)
+    if as_json:
+        click.echo(json.dumps(release_qc(context).as_dict(), indent=2))
+        return
+    qc = release_qc(context)
+    click.echo(f"verdict: {qc.verdict} "
+               f"({qc.counts['pass']} pass, {qc.counts['warn']} warn, "
+               f"{qc.counts['fail']} fail, {qc.counts['not_recorded']} not recorded)")
+    for check in qc.checks:
+        click.echo(f"  {check.name:<22} {check.status:<12} {check.detail}")
+    click.echo(f"wrote {markdown_path}")
+    click.echo(f"wrote {json_path}")
+
+
 @main.command()
 @click.argument("release", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--analysis", "analysis_name", default=None,
@@ -900,7 +924,14 @@ def analyse(cfg, release, analysis_name, run_everything, list_only, as_json, out
     from .downstream.report import write_analysis_report
 
     target = out or (context.release / "analysis")
-    markdown_path, json_path = write_analysis_report(results, context, target)
+    # Post-release QC runs before the analyses, from the release files themselves, and is
+    # written beside the release so it travels with it rather than living only in a report.
+    from .downstream.postqc import write_release_qc
+
+    _, qc_json = write_release_qc(context)
+    release_qc = json.loads(Path(qc_json).read_text())
+    markdown_path, json_path = write_analysis_report(results, context, target,
+                                                     release_qc=release_qc)
     if not no_figures:
         from .downstream.render import render_panels
 

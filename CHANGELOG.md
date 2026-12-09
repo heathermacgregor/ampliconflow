@@ -6,6 +6,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- `downstream.postqc`: a post-release QC that reads the release, not the run directory, and
+  runs before every analysis. Checks the matrix, per-sample depth, taxonomy coverage, organelle
+  and contaminant markers, per-run primer trimming and read source, the sample index, checksums,
+  usable grouping columns and marker consistency. `not_recorded` is a warning, never a pass, so a
+  release built before a field existed says what it cannot answer. `ampflow qc-release` applies it
+  retroactively to any release and writes `qc_report.md`/`qc_report.json` beside it; `ampflow
+  analyse` runs it first and prints the section at the top of the analysis report.
 - QC now records the trim stage on every path, not only when it ran. `trim_decision` carries a
   status (`trimmed`, `trimmed_residual`, `trimmed_unvalidated`, `not_needed`, `skipped_existing`,
   `skipped_disabled`, `failed`), a reason, the reads and bases changed and the residual primer
