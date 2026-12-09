@@ -1,0 +1,21 @@
+paper	field	value
+PRJEB73799	study_type	field experiment
+PRJEB73799	manipulations	drought
+PRJEB73799	region	V3-V4
+PRJEB73799	primers	341F
+PRJEB73799	primers	806R
+PRJEB73799	platforms	MiSeq
+PRJEB73799	extraction_kits	DNeasy PowerSoil Pro
+PRJEB73799	read_length	300
+PRJEB73799	replication	3
+PRJNA1288356	study_type	time series
+PRJNA1288356	region	V3-V4
+PRJNA1288356	primers	806R
+PRJNA1288356	platforms	MiSeq
+PRJNA1288356	extraction_kits	DNeasy PowerMax Soil
+PRJNA1288356	polymerases	Q5 High-Fidelity
+PRJNA1288356	controls	no-template control
+PRJNA807934	polymerases	Q5
+PRJNA807934	platforms	MiSeq
+PRJNA807934	extraction_kits	DNeasy PowerSoil
+PRJNA807934	software	QIIME2

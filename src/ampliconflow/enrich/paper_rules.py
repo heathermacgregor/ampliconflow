@@ -162,11 +162,54 @@ def findings(text: str, *, limit: int = 25) -> list[dict]:
     return out
 
 
+READ_LENGTH = re.compile(r"(?i)\b(?:pe\s*(\d{2,3})|2\s*[x\u00d7]\s*(\d{3})|(\d{3})\s*-?\s*bp\b)")
+POLYMERASE = re.compile(r"(?i)\b(q5|phusion|kapa\s*hifi|kapa2g|hotstar|amplitaq|platinum\s*taq|"
+                        r"gotaq|dreamtaq|pfu|accuprime|nebnext|herculase|pfx)\b")
+REPLICATE = re.compile(r"(?i)\b(?:n\s*=\s*(\d{1,3})|(triplicate|quadruplicate|duplicate|"
+                       r"three|four|five|six)\s+(?:biological\s+)?replicates?)")
+NUMBERS = {"duplicate": "2", "triplicate": "3", "quadruplicate": "4", "three": "3",
+           "four": "4", "five": "5", "six": "6"}
+
+
+def rule_fields(text: str) -> dict[str, tuple[str, str]]:
+    """Fields whose form is fixed enough that a pattern is the right reader.
+
+    Each returns the value and the sentence it was read from, so the merge does not need to
+    treat these differently from the model's answers.
+    """
+    cleaned = clean(text)
+    out: dict[str, tuple[str, str]] = {}
+    for sentence in sentences(cleaned):
+        if "read_length" not in out:
+            match = READ_LENGTH.search(sentence.text)
+            if match:
+                value = next(group for group in match.groups() if group)
+                out["read_length"] = (value, sentence.text)
+        if "polymerases" not in out:
+            match = POLYMERASE.search(sentence.text)
+            if match:
+                out["polymerases"] = (match.group(1).title(), sentence.text)
+        if "replication" not in out:
+            match = REPLICATE.search(sentence.text)
+            if match:
+                value = match.group(1) or NUMBERS.get((match.group(2) or "").lower())
+                if value:
+                    out["replication"] = (value, sentence.text)
+    return out
+
+
 def facts(text: str) -> dict:
     """Everything the rules can say, in the record shape the extractor uses."""
     study = classify_study(text)
     changes = manipulations(text)
+    from .primer_text import primer_hits, region_from_positions
+
+    hits = primer_hits(text)
     return {
+        "primers": {hit.name: hit.sentence for hit in hits},
+        "primer_sequences": {hit.name: hit.sequence for hit in hits},
+        "region_from_primers": region_from_positions(hits),
+        "rule_fields": rule_fields(text),
         "study_type": ({list(study)[0]: study[list(study)[0]]} if study else {}),
         "design_evidence": study,
         "manipulations": changes,

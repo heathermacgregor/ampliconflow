@@ -245,6 +245,15 @@ def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
     # The rules settle classification before the model is consulted, and the model only adds
     # what the rules did not find. A model that contradicts a rule loses, because the rule
     # can be shown to a reader.
+    for primer_name, sentence in (rules.get("primers") or {}).items():
+        add("primers", primer_name, "primer_db", sentence)
+    for sequence in (rules.get("primer_sequences") or {}).values():
+        add("primer_sequences", sequence, "primer_db", "")
+    if rules.get("region_from_primers") and not record.get("region"):
+        add("region", rules["region_from_primers"], "primer_db",
+            rules.get("primers", {}).get("U341F") or "")
+    for field, (value, sentence) in rules.get("rule_fields", {}).items():
+        add(field, value, "rules", sentence)
     for label, sentence in rules.get("design_evidence", {}).items():
         if not record.get("study_type"):
             add("study_type", label, "rules", sentence)
