@@ -134,16 +134,63 @@ def web_search_pdfs(study: str, *, doi: str | None = None, limit: int = 6) -> li
     return found
 
 
+PRIVATE_NETS = ("10.", "127.", "169.254.", "172.16.", "172.17.", "172.18.", "172.19.",
+                "172.2", "172.30.", "172.31.", "192.168.", "0.", "100.64.", "fc00:", "fd00:",
+                "fe80:", "::1")
+
+
+def safe_url(url: str) -> tuple[bool, str]:
+    """Whether a URL is safe to fetch: https or http, public host, no credentials, no tricks.
+
+    A web search returns whatever the index holds. Fetching it blindly is how a paper finder
+    becomes a way to reach the machine's own services, so the host is resolved and private
+    ranges are refused, along with credentials in the URL, non-http schemes and odd ports.
+    """
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url)
+    if parsed.scheme not in ("https", "http"):
+        return False, f"scheme {parsed.scheme!r} is not allowed"
+    if parsed.username or parsed.password:
+        return False, "credentials in the URL"
+    if parsed.port not in (None, 80, 443):
+        return False, f"port {parsed.port} is not allowed"
+    host = (parsed.hostname or "").lower()
+    if not host or host == "localhost" or host.endswith(".local") or host.endswith(".internal"):
+        return False, "local host"
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(host, None)}
+    except Exception as error:
+        return False, f"host does not resolve: {type(error).__name__}"
+    for address in addresses:
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError:
+            return False, "unparseable address"
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+            return False, f"private address {address}"
+    return True, "ok"
+
+
 def fetch_web_pdf(study: str, target: Path, url: str) -> dict:
     """Download one candidate PDF and keep it only if it mentions the study or its primers."""
     import hashlib
 
+    allowed, reason = safe_url(url)
+    if not allowed:
+        return {"url": url, "status": "refused", "reason": reason}
     request = urllib.request.Request(url, headers={"User-Agent": "ampliconflow paper finder"})
     try:
         with urllib.request.urlopen(request, timeout=120) as response:
-            payload = response.read(40 * 1024 * 1024)
+            content_type = (response.headers.get("Content-Type") or "").lower()
+            payload = response.read(30 * 1024 * 1024)
     except Exception as error:
         return {"url": url, "status": "failed", "reason": f"{type(error).__name__}: {error}"}
+    if not payload.startswith(b"%PDF"):
+        return {"url": url, "status": "rejected",
+                "reason": f"not a PDF (content-type {content_type or 'unknown'})"}
     web = target / "web"
     web.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(payload).hexdigest()[:12]
@@ -161,7 +208,8 @@ def fetch_web_pdf(study: str, target: Path, url: str) -> dict:
         path.unlink(missing_ok=True)
         return {"url": url, "status": "rejected", "reason": "the text does not name the study"}
     return {"url": url, "status": "kept", "path": str(path), "chars": len(text),
-            "sha256": digest}
+            "sha256": digest, "source": "web search", "trust": "unverified",
+            "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 
 def fetch(study: str, target: Path, *, doi: str | None = None) -> dict:
