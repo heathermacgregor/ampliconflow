@@ -265,6 +265,7 @@ def _payload(
     trim_stats: trim_module.TrimStats | None,
     trim_validation: trim_module.TrimValidation | None,
     trim_decision: dict[str, Any] | None = None,
+    orientation: dict[str, Any] | None = None,
     merged_path: Path | None,
     merge_stats: merge_module.MergeStats | None,
     pre_primers: PrimerReport | None = None,
@@ -458,6 +459,7 @@ def _payload(
         },
         # Always present: a reader must be able to tell a deliberate skip from a crash.
         "trim_decision": trim_decision,
+        "orientation_normalisation": None if orientation is None else orientation.as_dict(),
         "merge": None
         if merge_stats is None
         else {
@@ -562,8 +564,24 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
             anchor_tolerance=job.qc_anchor_tolerance,
         )
         pre_stats = read_stats(files.files[0], max_reads=job.max_reads)
+        # A single file can carry both strands: reads that start at the reverse primer were
+        # concatenated with the forward ones. Orienting them before trimming keeps a read and
+        # its reverse complement from becoming two ASVs.
+        trim_source = files.files[0]
+        orientation = None
+        if pre_primers.primer_ends == "both":
+            from .qc.orient import orient_file, patterns_for
+
+            forward_patterns, reverse_patterns = patterns_for(pre_primers.primer_names)
+            oriented_path = out_dir / "oriented" / f"{files.accession}.oriented.fastq.gz"
+            oriented_path.parent.mkdir(parents=True, exist_ok=True)
+            orientation = orient_file(trim_source, oriented_path,
+                                      forward_patterns=forward_patterns,
+                                      reverse_patterns=reverse_patterns)
+            if orientation.flipped:
+                trim_source = oriented_path
         trim_stats = trim_module.trim_file(
-            files.files[0],
+            trim_source,
             trimmed_path,
             allow_leader=job.lead_trim,
             max_reads=job.max_reads,
@@ -573,7 +591,7 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
         )
         try:
             trim_validation = trim_module.validate_trimming(
-                files.files[0],
+                trim_source,
                 trimmed_path,
                 max_reads=job.max_reads,
                 pre_primers=pre_primers,
@@ -620,6 +638,7 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
             trimmed_path=trimmed_path if trim_stats else None,
             trim_stats=trim_stats,
             trim_validation=trim_validation,
+            orientation=orientation,
             trim_decision=trim_module.trim_decision(
                 enabled=job.do_trim,
                 ran=trim_stats is not None,
