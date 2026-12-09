@@ -14,8 +14,14 @@ import numpy as np
 
 from .depth import alpha_metrics, rarefy
 from .figstyle import Style
-from .plots import (alpha_panel, composition_panel, effect_panel, pcoa_panel,
-                    rarefaction_panel, write_panels)
+from .plots import (
+    alpha_panel,
+    composition_panel,
+    effect_panel,
+    pcoa_panel,
+    rarefaction_panel,
+    write_panels,
+)
 
 METRIC_LABELS = {
     "observed": "Observed features",
@@ -123,7 +129,7 @@ def render_panels(context, out_dir, *, style: Style | None = None,
     effects = permanova_effects(context)
     if effects.get("available"):
         panels["beta_effect"] = effect_panel(
-            effects["rows"], effects["metrics"], style=style,
+            effects["rows"], effects["metrics"], style=style, note=effects.get("note"),
             title_text="PERMANOVA effect size by metric")
     else:
         skipped["beta_effect"] = effects.get("reason", "unavailable")

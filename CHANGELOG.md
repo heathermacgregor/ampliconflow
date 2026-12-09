@@ -6,6 +6,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- PERMANOVA is now stratified: where a release records a preparation batch, every factor is
+  also permuted within that batch and `p_within_batch` travels beside the plain p, so batch
+  structure cannot be read as biology. `qc_`, `run_` and instrument columns are marked as
+  diagnostics in the report and greyed in the effect panel, with a note when one explains more
+  than a study factor.
 - `downstream.registry`: analysis `permanova`, PERMANOVA R2 and permutation p for every usable
   grouping factor against Aitchison, Bray-Curtis and Jaccard, because significance without an
   effect size is the common failure at large n. Equivalent splits under different column names

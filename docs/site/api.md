@@ -55,9 +55,11 @@ print(rendered.written, rendered.skipped)
 ```
 
 `--analysis permanova` reports R2 and permutation p for every usable grouping factor against
-Aitchison, Bray-Curtis and Jaccard, and draws `beta_effect.svg` with one marker per metric. A
-bookkeeping factor that explains more than the biological one is called out in the report rather
-than left for the reader to notice.
+Aitchison, Bray-Curtis and Jaccard, and draws `beta_effect.svg` with one marker per metric. Where
+the release records a preparation batch, each factor is also permuted within that batch and
+`p_within_batch` is reported, because a factor that only separates samples prepared differently is
+a batch effect. `qc_` and `run_` columns are marked as diagnostics in both the report and the
+figure, and a diagnostic that explains more than a study factor is called out explicitly.
 
 The style is plain SVG, so a release needs no plotting stack to render its own figures. Panels
 keep the house rules: black ink on white, a full box around the plotting area, a title centred

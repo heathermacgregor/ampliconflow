@@ -305,7 +305,7 @@ def write_panels(out_dir: str | Path, panels: dict) -> dict:
 
 
 def effect_panel(rows, metrics, *, style: Style | None = None,
-                 title_text: str | None = None) -> str:
+                 title_text: str | None = None, note: str | None = None) -> str:
     """PERMANOVA effect sizes: one row per factor, one marker per metric.
 
     Anderson's thresholds are drawn because an R2 of 0.05 is a small effect however small the
@@ -318,7 +318,10 @@ def effect_panel(rows, metrics, *, style: Style | None = None,
     row_height = 74
     panel_width = 620
     panel_height = max(160, row_height * len(rows))
-    label_width = max((len(str(row["factor"])) for row in rows), default=8) * 0.56 * style.tick
+    def label_text(row) -> str:
+        return f"{row['factor']} (diagnostic)" if row.get("diagnostic") else str(row["factor"])
+
+    label_width = max((len(label_text(row)) for row in rows), default=8) * 0.56 * style.tick
     left = style.margin_left + label_width
     heading = wrap(title_text or "PERMANOVA effect size by metric", panel_width, style.title)
     top = style.margin_top + 18 + (len(heading) - 1) * style.title * 1.25
@@ -354,8 +357,9 @@ def effect_panel(rows, metrics, *, style: Style | None = None,
     offsets = np.linspace(-0.26, 0.26, len(metrics))
     for row_index, row in enumerate(rows):
         centre = top + row_height * (row_index + 0.5)
-        canvas.add(text(left - 12, centre + style.tick * 0.35, str(row["factor"]),
-                        size=style.tick, style=style, anchor="end"))
+        canvas.add(text(left - 12, centre + style.tick * 0.35, label_text(row),
+                        size=style.tick, style=style, anchor="end",
+                        colour="#666666" if row.get("diagnostic") else None))
         for offset, metric in zip(offsets, metrics, strict=True):
             cell = row["metrics"].get(metric) or {}
             value = float(cell.get("r2") or 0.0)
@@ -372,6 +376,6 @@ def effect_panel(rows, metrics, *, style: Style | None = None,
     canvas.add(key(metrics, x=left + panel_width + 26, top=top, style=style, heading="Metric",
                    rows=legend.rows))
     canvas.add(text(left, top + panel_height + style.label * 2.9 + style.note * 2.4,
-                    "hollow markers: p ≥ 0.05 after 199 permutations", size=style.note,
-                    style=style))
+                    note or "hollow markers: p ≥ 0.05 after 199 permutations",
+                    size=style.note, style=style))
     return canvas.document()

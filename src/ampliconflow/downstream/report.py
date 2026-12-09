@@ -129,7 +129,8 @@ def _markdown_value(key, value, indent: str = "") -> list[str]:
     the PERMANOVA table became one 900-character line. Structure is expanded, scalars stay on
     one line, and a flat list joins rather than becoming a Python repr.
     """
-    if isinstance(value, dict) and value and set(value) <= {"r2", "p", "pseudo_f", "q"}:
+    compact = {"r2", "p", "pseudo_f", "q", "p_within_batch"}
+    if isinstance(value, dict) and value and set(value) <= compact:
         parts = []
         if "r2" in value:
             parts.append(f"R2 {value['r2']}")
@@ -137,6 +138,8 @@ def _markdown_value(key, value, indent: str = "") -> list[str]:
             parts.append(f"q {value['q']}")
         if "p" in value:
             parts.append(f"p {value['p']}")
+        if "p_within_batch" in value:
+            parts.append(f"p within batch {value['p_within_batch']}")
         if "pseudo_f" in value:
             parts.append(f"F {value['pseudo_f']}")
         return [f"{indent}- {key}: " + ", ".join(parts)]
@@ -151,9 +154,11 @@ def _markdown_value(key, value, indent: str = "") -> list[str]:
             label = record.get("factor") or record.get("metric") or record.get("pair")
             if label and "levels" in record:
                 label = f"{label} ({record['levels']} levels)"
+            if label and record.get("diagnostic"):
+                label = f"{label} [diagnostic]"
             out.append(f"{indent}  - {label or 'entry'}")
             for name, inner in record.items():
-                if name in ("factor", "levels"):
+                if name in ("factor", "levels", "diagnostic"):
                     continue
                 out.extend(_markdown_value(name, inner, indent + "    "))
         return out

@@ -217,14 +217,37 @@ def grouping_factors(context: Context, *, minimum_per_level: int = 5,
     return factors
 
 
+def _batch_column(factors: list[tuple[str, list[str]]], *, exclude: str) -> tuple[str, list[str]] | None:
+    """The preparation batch, if the release records one.
+
+    A sequencing or preparation batch is not a study factor: permuting labels freely across it
+    lets batch structure be read as biology. When a batch column exists, labels are permuted
+    within it, so the test asks whether the factor separates samples that were prepared alike.
+    """
+    for name in ("qc_identity_method", "qc_primer_state", "qc_sequence_batch", "qc_batch"):
+        if name == exclude:
+            continue
+        for factor_name, values in factors:
+            if factor_name == name:
+                return factor_name, values
+    return None
+
+
+DIAGNOSTIC_PREFIXES = ("qc_", "run_", "instrument_", "center_")
+
+
 def permanova_effects(context: Context, *, permutations: int = 199) -> dict:
     """PERMANOVA R2 for every usable factor against every beta metric.
 
     Significance without an effect size is the common failure at large n, so the effect size is
     the number reported and the p value travels beside it. Metrics disagreeing is the signal
     that the distance choice, not the biology, is carrying the result.
+
+    Where the release records a preparation batch, each factor is also tested with labels
+    permuted within that batch. A factor that survives stratification is a factor that is not
+    just a restatement of how the samples were prepared.
     """
-    from .stats import permanova
+    from .permutation import permanova
 
     counts = context.counts.astype(float)
     distances = {metric: _beta_distances(counts, metric) for metric in BETA_METRICS}
@@ -233,29 +256,40 @@ def permanova_effects(context: Context, *, permutations: int = 199) -> dict:
         return {"available": False, "reason": "no grouping column with five samples per level"}
     rows = []
     for name, values in factors:
-        row = {"factor": name, "levels": len(set(values)), "metrics": {}}
+        batch = _batch_column(factors, exclude=name)
+        row = {"factor": name, "levels": len(set(values)),
+               "diagnostic": str(name).startswith(DIAGNOSTIC_PREFIXES), "metrics": {}}
         for metric in BETA_METRICS:
             result = permanova(distances[metric], values, permutations=permutations)
-            row["metrics"][metric] = {
-                "r2": result.get("r2"),
-                "p": result.get("p"),
-                "pseudo_f": result.get("pseudo_f"),
-            }
+            cell = {"r2": round(float(result.r_squared), 4),
+                    "p": round(float(result.p_value), 4),
+                    "pseudo_f": round(float(result.pseudo_f), 4)}
+            if batch is not None:
+                stratified = permanova(distances[metric], values, strata=batch[1],
+                                      permutations=permutations)
+                cell["p_within_batch"] = round(float(stratified.p_value), 4)
+            row["metrics"][metric] = cell
         rows.append(row)
     result = {"available": True, "metrics": list(BETA_METRICS), "rows": rows,
               "permutations": permutations}
+    batch = _batch_column(factors, exclude="")
+    if batch is not None:
+        result["stratified_by"] = batch[0]
+        result["note"] = (f"p values were also permuted within {batch[0]}: p_within_batch holds "
+                          f"the result after removing the preparation batch")
     def best(row):
         return max(float(cell.get("r2") or 0.0) for cell in row["metrics"].values())
-    bookkeeping = [row for row in rows if str(row["factor"]).startswith(("qc_", "run_"))]
-    biology = [row for row in rows if row not in bookkeeping]
+    bookkeeping = [row for row in rows if row["diagnostic"]]
+    biology = [row for row in rows if not row["diagnostic"]]
     if bookkeeping and biology:
         worst = max(bookkeeping, key=best)
         strongest = max(biology, key=best)
         if best(worst) > best(strongest):
             result["confounding_note"] = (
                 f"{worst['factor']} explains more of the dissimilarity than "
-                f"{strongest['factor']} ({best(worst):.3f} against {best(strongest):.3f} R2); "
-                f"treat the biological factor as confounded with processing until shown otherwise")
+                f"{strongest['factor']} ({best(worst):.3f} against {best(strongest):.3f} R2). "
+                f"{worst['factor']} is a diagnostic, not a study factor: read it as a batch or "
+                f"quality signature, and read the biological factor against p_within_batch")
     return result
 
 
