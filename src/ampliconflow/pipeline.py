@@ -37,6 +37,7 @@ from .qc import (
     check_16s_reads,
     check_primers,
     cohort_report,
+    table_groups,
     evidence_lines,
     group_ids,
     identity,
@@ -1084,8 +1085,9 @@ def run_pipeline(
             )
     if engine is not None and reads_by_run:
         if cohort.mixed:
-            ids = group_ids(list(cohort.groups))
-            for method_key, accessions_in_group in cohort.groups.items():
+            split = table_groups(verdicts.values())
+            ids = group_ids(list(split))
+            for method_key, accessions_in_group in split.items():
                 subset = {
                     accession: reads_by_run[accession]
                     for accession in accessions_in_group

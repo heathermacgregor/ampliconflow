@@ -79,6 +79,10 @@ class QcVerdict(BaseModel):
     primers: list[str] = Field(default_factory=list)
     subfragment: str | None = None
     subfragment_confidence: float | None = None
+    # Where the region came from: "declared" when the metadata or the paper states it,
+    # "inferred" when the span alignment guessed it. Only a declared region may split a study
+    # on its own; an inferred one has to earn the split with a balanced group.
+    subfragment_source: str | None = None
     platform: str | None = None
     chemistry: str | None = None
     # Where `chemistry` came from: `archive_metadata` (the declared instrument model decides)

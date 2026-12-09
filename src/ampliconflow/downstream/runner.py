@@ -62,6 +62,16 @@ def context_for_release(release: str | Path) -> Context:
         # row while dropping its name misaligned 354 rows of counts against 353 labels, which
         # is what broke the depth and differential analyses.
         used = [index for index in used if index_to_sample.get(index) is not None]
+        if not used and len(long_form):
+            # Every row was dropped, so the table cannot be aligned with the metadata at all.
+            # Returning a 0 x n matrix here made a release look as if it had no samples, and
+            # every analysis downstream reported that as a property of the data.
+            lowest = int(long_form["sample_index"].min())
+            highest = int(long_form["sample_index"].max())
+            raise ValueError(
+                f"count table sample indices {lowest}..{highest} do not match the "
+                f"{len(accessions)} samples in samples.parquet, and "
+                f"tables/sample_index.tsv is missing or stale; the release cannot be aligned")
         sample_names = [index_to_sample[index] for index in used]
         matrix = np.zeros((len(used), feature_count), dtype=int)
         rows_of = {index: row for row, index in enumerate(used)}

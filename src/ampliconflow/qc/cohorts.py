@@ -122,14 +122,73 @@ def method_key(verdict: QcVerdict) -> MethodKey:
     )
 
 
+# A region split has to be worth making. Below these, one group is too small to compare and
+# the "split" would manufacture two incompatible tables out of run noise.
+MIN_SPLIT_RUNS = 5
+MIN_SPLIT_SHARE = 0.15
+
+
+def _region_split_justified(
+    verdicts: list[QcVerdict], groups: dict[MethodKey, list[str]]
+) -> tuple[bool, str]:
+    """May the inferred region split this study into separate tables?
+
+    Two ways to earn it: the region is declared in the metadata or the paper, or every
+    resulting group is large enough that a comparison between them is meaningful. An
+    inferred region that fails both is a guess, and a guess must not decide which samples
+    can be analysed together.
+    """
+    total = sum(len(runs) for runs in groups.values())
+    if not total:
+        return False, "no runs"
+    declared = any(
+        (verdict.subfragment_source or "inferred") == "declared" for verdict in verdicts
+    )
+    by_region: dict[str | None, int] = defaultdict(int)
+    for key, runs in groups.items():
+        by_region[key.subfragment] += len(runs)
+    small = [region for region, count in by_region.items()
+             if count < MIN_SPLIT_RUNS or count / total < MIN_SPLIT_SHARE]
+    if declared:
+        return True, "the region is declared in the metadata or the paper"
+    if small:
+        named = ", ".join(f"{region or 'unknown'} {by_region[region]}" for region in small)
+        return False, (f"the region is inferred and the split is unbalanced ({named}); "
+                       f"one table is kept and the run regions stay on the runs")
+    return True, "the region is inferred but every group is large enough to compare"
+
+
 def group_by_method(
     verdicts: Iterable[QcVerdict],
 ) -> dict[MethodKey, tuple[str, ...]]:
-    """Runs grouped by method signature, in first-seen order."""
+    """Runs grouped by method signature, in first-seen order, as recorded."""
     groups: dict[MethodKey, list[str]] = defaultdict(list)
     for verdict in verdicts:
         groups[method_key(verdict)].append(verdict.run_accession)
     return {key: tuple(runs) for key, runs in groups.items()}
+
+
+def table_groups(
+    verdicts: Iterable[QcVerdict],
+) -> dict[MethodKey, tuple[str, ...]]:
+    """The groups that become separate feature tables.
+
+    Regions are the one part of the key that is often inferred rather than recorded, so they
+    are the one part that needs a reason. A study that arrives as one method stays one
+    method unless the split is declared or balanced; the runs' own regions stay on the runs
+    and in the region shares, so no information is lost by keeping one table.
+    """
+    verdict_list = list(verdicts)
+    groups = group_by_method(verdict_list)
+    regions = {key.subfragment for key in groups}
+    if len(regions) > 1:
+        justified, _ = _region_split_justified(verdict_list, groups)
+        if not justified:
+            merged: dict[MethodKey, list[str]] = defaultdict(list)
+            for key, runs in groups.items():
+                merged[MethodKey(key.target_gene, None, key.platform, key.chemistry)].extend(runs)
+            return {key: tuple(runs) for key, runs in merged.items()}
+    return groups
 
 
 @dataclass(frozen=True)
@@ -138,6 +197,9 @@ class CohortReport:
 
     groups: dict[MethodKey, tuple[str, ...]]
     total_runs: int
+    # True when the runs disagree on a region but the split was refused, and why.
+    split_suppressed: bool = False
+    split_reason: str | None = None
     # Chemistry read off the bases (label, runs) when the archive declared none. Annotated,
     # never a group: a fingerprint class is a guess about the instrument, not a fact about
     # the library.
@@ -216,9 +278,17 @@ def cohort_report(verdicts: Iterable[QcVerdict]) -> CohortReport:
         hint = fingerprint_chemistry(verdict)
         if hint:
             hints[hint] = hints.get(hint, 0) + 1
+    suppressed = False
+    reason = None
+    if len({key.subfragment for key in groups}) > 1:
+        verdict_list = list(verdicts)
+        justified, reason = _region_split_justified(verdict_list, groups)
+        suppressed = not justified
     return CohortReport(
         groups=groups,
         total_runs=total,
+        split_suppressed=suppressed,
+        split_reason=reason,
         fingerprint_chemistry=tuple(sorted(hints.items(), key=lambda item: (-item[1], item[0]))),
     )
 

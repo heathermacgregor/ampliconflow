@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-STATUSES = ("pass", "warn", "fail", "not_recorded")
+STATUSES = ("pass", "warn", "fail", "not_recorded", "not_applicable")
 
 
 @dataclass
@@ -198,7 +198,329 @@ def release_qc(context) -> ReleaseQC:
         qc.checks.append(Check(
             "marker_consistency", "warn" if len(genes) > 1 else "pass",
             f"target gene(s): {', '.join(genes) if genes else 'not recorded'}"))
+    qc.checks.extend(extended_checks(context))
+    try:
+        from .batches import batch_scan
+
+        scan = batch_scan(context)
+        if scan.get("available"):
+            flagged = scan.get("unreported") or []
+            qc.checks.append(Check(
+                "batch_scan", "warn" if flagged else "pass",
+                (f"{len(flagged)} unreported technical split(s) explain at least "
+                 f"{scan['threshold_r2']:.0%} of the Aitchison dissimilarity: "
+                 + ", ".join(f"{row['candidate']} R2 {row['r2']:.3f}" for row in flagged[:4]))
+                if flagged else
+                "no technical split explains a material share of the community structure"))
+        else:
+            qc.checks.append(Check("batch_scan", "not_recorded",
+                                   scan.get("reason", "not available")))
+    except Exception as error:  # pragma: no cover - a scan failure must not hide the rest
+        qc.checks.append(Check("batch_scan", "not_recorded",
+                               f"the batch scan could not run: {type(error).__name__}: {error}"))
+
+    # Metadata is not an afterthought: every grouping the analyses use comes from it.
+    try:
+        from .metadata_qc import metadata_checks
+
+        for item in metadata_checks(context):
+            qc.checks.append(Check(item["check"], item["status"], item["detail"]))
+    except Exception as error:  # pragma: no cover - a metadata failure must not hide the rest
+        qc.checks.append(Check("metadata_qc", "not_recorded",
+                               f"metadata checks could not run: {type(error).__name__}: {error}"))
     return qc
+
+
+
+
+def _read_lengths(root: Path) -> list[int]:
+    """ASV lengths from the released FASTA files, one per method group."""
+    import gzip
+
+    lengths: list[int] = []
+    for path in sorted((root / "sequences").glob("*.fasta.gz")):
+        with gzip.open(path, "rt") as handle:
+            for line in handle:
+                if line.startswith(">"):
+                    continue
+                lengths.append(len(line.strip()))
+    for path in sorted((root / "sequences").glob("*.fasta")):
+        for line in path.read_text().splitlines():
+            if not line.startswith(">"):
+                lengths.append(len(line.strip()))
+    return lengths
+
+
+def _good_coverage(counts: np.ndarray) -> np.ndarray:
+    """Good's coverage per sample.
+
+    The estimator is 1 - singletons/total. On DADA2 output singletons are already removed,
+    so this is an upper bound and the check says so rather than reporting a flattering number
+    as if it were measured.
+    """
+    totals = counts.sum(axis=1)
+    singletons = (counts == 1).sum(axis=1)
+    return np.where(totals > 0, 1.0 - singletons / np.maximum(totals, 1), 0.0)
+
+
+def _batch_effect(root: Path, context) -> Check:
+    """How much of the community structure a preparation split explains."""
+    try:
+        from .permutation import permanova
+        from .spieceasi import clr
+    except Exception as error:  # pragma: no cover - numeric stack missing
+        return Check("batch_effect", "not_recorded", f"could not be computed: {error}")
+    runs = _read_parquet(root / "runs.parquet")
+    if runs is None:
+        return Check("batch_effect", "not_recorded", "no runs.parquet to find a split in")
+    candidates = []
+    for column in ("qc_identity_method", "qc_primer_state", "read_source", "instrument_model"):
+        if column in runs.columns:
+            values = [str(value) for value in runs[column].fillna("").tolist()]
+            if len(set(values)) > 1 and "" not in set(values):
+                candidates.append((column, values))
+    if not candidates:
+        return Check("batch_effect", "pass", "no preparation split recorded across runs")
+    column, values = candidates[0]
+    # One value per sample, in the sample order the counts use.
+    per_sample = {}
+    for run, value in zip(runs["run_accession"].astype(str), values, strict=False):
+        sample = str(runs.loc[runs["run_accession"].astype(str) == run, "sample_accession"].iloc[0])
+        per_sample.setdefault(sample, value)
+    labels = [per_sample.get(str(sample)) for sample in context.samples["sample_accession"].astype(str)]
+    if len(set(labels)) < 2 or any(label is None for label in labels):
+        return Check("batch_effect", "not_recorded",
+                     f"{column} could not be mapped onto every sample")
+    try:
+        matrix = clr(np.asarray(context.counts, dtype=float))
+        distances = np.zeros((matrix.shape[0], matrix.shape[0]))
+        for index in range(matrix.shape[0]):
+            distances[index] = np.linalg.norm(matrix - matrix[index], axis=1)
+        result = permanova(distances, labels, permutations=99)
+    except Exception as error:  # pragma: no cover - numeric failure is not a QC verdict
+        return Check("batch_effect", "not_recorded", f"could not be computed: {error}")
+    r2 = float(result.r_squared)
+    status = "warn" if r2 >= 0.10 else "pass"
+    return Check(
+        "batch_effect", status,
+        f"{column} splits the runs and explains R2 {r2:.3f} of the Aitchison dissimilarity "
+        f"(p {result.p_value}); a split this large should be a covariate, not a curiosity")
+
+
+def _replicate_concordance(context) -> Check:
+    """Within-group repeatability, when the release records a replicate grouping."""
+    columns = [name for name in context.samples.columns
+               if any(word in str(name).lower() for word in
+                      ("replicate", "replicate_group", "sample_label"))]
+    if not columns:
+        return Check("inter_replicate_concordance", "not_recorded",
+                     "no replicate column, so repeatability cannot be estimated")
+    column = columns[0]
+    values = [str(value) for value in context.samples[column].tolist()]
+    counts: dict[str, int] = {}
+    for value in values:
+        counts[value] = counts.get(value, 0) + 1
+    groups = [value for value, size in counts.items() if size >= 2 and value not in ("", "nan")]
+    if not groups:
+        return Check("inter_replicate_concordance", "not_recorded",
+                     f"{column} has no repeated level with two or more samples")
+    try:
+        from .spieceasi import clr
+
+        matrix = clr(np.asarray(context.counts, dtype=float))
+        within, between = [], []
+        for left in range(matrix.shape[0]):
+            for right in range(left + 1, matrix.shape[0]):
+                distance = float(np.linalg.norm(matrix[left] - matrix[right]))
+                (within if values[left] == values[right] else between).append(distance)
+    except Exception as error:  # pragma: no cover
+        return Check("inter_replicate_concordance", "not_recorded", f"could not be computed: {error}")
+    if not within:
+        return Check("inter_replicate_concordance", "not_recorded",
+                     f"{column} has no within-replicate pair")
+    ratio = float(np.mean(within)) / float(np.mean(between)) if between else 0.0
+    status = "pass" if ratio <= 0.8 else ("warn" if ratio <= 1.0 else "fail")
+    return Check(
+        "inter_replicate_concordance", status,
+        f"within {column} mean distance {np.mean(within):.3f} against between "
+        f"{np.mean(between):.3f} (ratio {ratio:.2f}); above 1.0 replicates differ more from "
+        f"each other than from other groups")
+
+
+def extended_checks(context) -> list[Check]:
+    """The checks that need the release artefacts, not just the count matrix."""
+    root = Path(context.release)
+    out: list[Check] = []
+    samples = context.samples
+    counts = np.asarray(context.counts, dtype=float)
+    manifest = {}
+    try:
+        manifest = json.loads((root / "manifest.json").read_text())
+    except Exception:
+        manifest = {}
+    processing = (manifest.get("processing") or {}) if isinstance(manifest, dict) else {}
+
+    # Read quality and length: the release records QC statistics per sample, and the ASV
+    # lengths stand in for read length because the reads themselves are not released.
+    if "qc_q30_rate" in samples.columns:
+        q30 = [float(value) for value in samples["qc_q30_rate"].tolist() if value == value]
+        if q30:
+            low = sum(1 for value in q30 if value < 0.7)
+            out.append(Check(
+                "read_quality", "warn" if low else "pass",
+                f"Q30 median {np.median(q30):.3f}, {low} of {len(q30)} sample(s) below 0.70; "
+                f"per-sequence quality scores need the reads, which a release does not carry"))
+    else:
+        out.append(Check("read_quality", "not_recorded",
+                         "no per-sample Q30 in the release"))
+
+    lengths = _read_lengths(root)
+    if lengths:
+        out.append(Check(
+            "read_length", "pass",
+            f"ASV length median {np.median(lengths):.0f} bp, {min(lengths)} to {max(lengths)} "
+            f"bp across {len(lengths)} sequences"))
+    elif "qc_length_median" in samples.columns:
+        values = [float(value) for value in samples["qc_length_median"].tolist() if value == value]
+        out.append(Check("read_length", "pass" if values else "not_recorded",
+                         f"median read length {np.median(values):.0f} bp" if values
+                         else "no length recorded"))
+    else:
+        out.append(Check("read_length", "not_recorded", "no sequences and no length column"))
+
+    depth = counts.sum(axis=1)
+    if depth.size:
+        p10, median, p90 = np.percentile(depth, [10, 50, 90])
+        spread = float(p90 - p10) / float(median) if median else 0.0
+        out.append(Check(
+            "depth_distribution", "warn" if spread > 2.0 else "pass",
+            f"P10 {p10:,.0f}, median {median:,.0f}, P90 {p90:,.0f} reads; spread "
+            f"{spread:.2f} of the median"))
+
+    if "qc_trim_reads" in samples.columns:
+        after = [float(value) for value in samples["qc_trim_reads"].tolist() if value == value]
+        if after:
+            out.append(Check(
+                "post_quality_read_count", "pass",
+                f"{sum(after):,.0f} reads after trimming and quality filtering across "
+                f"{len(after)} sample(s)"))
+    else:
+        out.append(Check(
+            "post_quality_read_count", "not_recorded",
+            "the release predates the post-trim read count"))
+
+    method = processing.get("chimera_method")
+    rate = processing.get("chimera_rate")
+    if method:
+        status = "warn" if isinstance(rate, float) and rate > 0.10 else "pass"
+        out.append(Check(
+            "chimera_removal", status,
+            f"{method}" + (f", {rate:.2%} of features removed as chimeric" if
+                           isinstance(rate, (int, float)) else "")))
+    else:
+        out.append(Check("chimera_removal", "not_recorded",
+                         "the manifest does not record a chimera method, so removal cannot be "
+                         "confirmed"))
+
+    coverage = _good_coverage(counts)
+    if coverage.size:
+        median = float(np.median(coverage))
+        out.append(Check(
+            "goods_coverage", "warn" if median < 0.90 else "pass",
+            f"median {median:.3f}; computed as 1 - singletons/total, and DADA2 removes "
+            f"singletons, so this is an upper bound"))
+
+    confidence_columns = [name for name in
+                          ("domain_confidence", "phylum_confidence", "class_confidence",
+                           "order_confidence", "family_confidence", "genus_confidence",
+                           "species_confidence") if name in samples.columns]
+    features = _read_parquet(root / "features.parquet")
+    if features is not None:
+        confidence_columns = [name for name in confidence_columns if name in features.columns]
+    if confidence_columns and features is not None:
+        parts = []
+        for name in confidence_columns:
+            values = features[name].dropna().astype(float)
+            if values.empty:
+                continue
+            weak = float((values < 0.8).mean())
+            parts.append(f"{name.replace('_confidence', '')} median {values.median():.3f}, "
+                         f"{weak:.0%} below 0.8")
+        out.append(Check("classification_confidence", "pass" if parts else "not_recorded",
+                         "; ".join(parts) if parts else "no confidence values stored"))
+    else:
+        out.append(Check(
+            "classification_confidence", "not_recorded",
+            "no per-rank confidence columns in features.parquet"))
+
+    if features is not None and "phylum" in features.columns:
+        total = len(features)
+        unknown_phylum = features["phylum"].isna().sum()
+        unknown_genus = (features["genus"].isna().sum()
+                         if "genus" in features.columns else 0)
+        share = float(unknown_phylum) / total if total else 0.0
+        out.append(Check(
+            "unclassified_fraction", "warn" if share > 0.2 else "pass",
+            f"{share:.1%} of features have no phylum, "
+            f"{float(unknown_genus) / total:.1%} no genus"))
+
+    if features is not None and "flagged_contaminant" in features.columns:
+        flagged = int(features["flagged_contaminant"].fillna(False).astype(bool).sum())
+        out.append(Check(
+            "decontamination", "pass",
+            f"control-prevalence rule (decontam-style) flagged {flagged} feature(s); SCRuB and "
+            f"MBDecoda are not implemented, so their correction is not available"))
+    else:
+        out.append(Check(
+            "decontamination", "not_recorded",
+            "no contaminant flags; SCRuB and MBDecoda are not implemented"))
+
+    if "is_control" in samples.columns:
+        controls = int(samples["is_control"].fillna(False).astype(bool).sum())
+        out.append(Check(
+            "controls", "pass" if controls else "warn",
+            f"{controls} control sample(s) in the release"
+            if controls else "no sample is labelled a control; contamination cannot be estimated"))
+    else:
+        out.append(Check("controls", "not_recorded", "no control label in the release"))
+
+    out.append(_batch_effect(root, context))
+    out.append(_replicate_concordance(context))
+
+    reference = processing.get("reference") or processing.get("comparability_reference")
+    out.append(Check(
+        "reference_bias", "not_recorded" if not reference else "warn",
+        "no reference-based bias correction model is applied; the taxonomy reference is "
+        f"recorded as {Path(str(reference)).name}" if reference
+        else "no reference recorded, so bias cannot even be attributed"))
+
+    temperature_columns = [name for name in samples.columns
+                           if "anneal" in str(name).lower() or "temperature" in str(name).lower()]
+    out.append(Check(
+        "annealing_temperature",
+        "not_recorded" if not temperature_columns else "pass",
+        "no annealing temperature in the metadata; a mismatch can only be seen through the "
+        "primer state and the region call" if not temperature_columns
+        else f"recorded in {temperature_columns[0]}"))
+
+    out.append(Check(
+        "doppelganger_bias", "not_recorded",
+        "16S copy-number and intragenomic variation are not modelled, so a genus-level "
+        "assignment is not corrected for them"))
+
+    instruments = " ".join(str(value) for value in
+                           (samples.get("instrument_model", []) if hasattr(samples, "get") else []))
+    long_read = any(word in instruments.upper() for word in ("PACBIO", "SEQUEL", "NANOPORE", "MINION"))
+    if long_read:
+        median_length = float(np.median(lengths)) if lengths else 0.0
+        out.append(Check(
+            "long_read", "pass" if median_length > 1000 else "warn",
+            f"long-read platform; median sequence length {median_length:.0f} bp, merging is "
+            f"skipped and taxonomy is full-length"))
+    else:
+        out.append(Check("long_read", "not_applicable",
+                         "short-read platform; long-read checks do not apply"))
+    return out
 
 
 def write_release_qc(context, out_dir: str | Path | None = None) -> tuple[Path, Path]:

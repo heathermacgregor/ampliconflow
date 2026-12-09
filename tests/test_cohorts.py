@@ -199,3 +199,42 @@ def test_region_shares_names_an_unknown_region_rather_than_dropping_it() -> None
     shares = cohorts.cohort_report(verdicts).region_shares()
 
     assert shares == {"region unknown": 0.5, "V4": 0.5}
+
+
+def test_an_unbalanced_inferred_region_does_not_split_the_tables() -> None:
+    """An inferred region with a handful of runs on one side is run noise, not a method."""
+    verdicts = [
+        verdict("R1", "V4", ("806R", "U515F")),
+        verdict("R2", "V4", ("806R", "U515F")),
+        verdict("R3", "V4", ("806R", "U515F")),
+        verdict("R4", "V4", ("806R", "U515F")),
+        verdict("R5", "V4", ("806R", "U515F")),
+        verdict("R6", "V4", ("806R", "U515F")),
+        verdict("R7", "V3-V4", ("341F", "806R")),
+    ]
+
+    groups = cohorts.table_groups(verdicts)
+
+    assert len(groups) == 1
+    report = cohorts.cohort_report(verdicts)
+    assert report.split_suppressed is True
+    assert "unbalanced" in (report.split_reason or "")
+
+
+def test_a_balanced_inferred_region_still_splits() -> None:
+    verdicts = ([verdict(f"A{i}", "V4", ("806R", "U515F")) for i in range(10)]
+                + [verdict(f"B{i}", "V3-V4", ("341F", "806R")) for i in range(10)])
+
+    groups = cohorts.table_groups(verdicts)
+
+    assert len(groups) == 2
+
+
+def test_a_declared_region_splits_even_when_small() -> None:
+    small = verdict("B1", "V3-V4", ("341F", "806R"))
+    small = small.model_copy(update={"subfragment_source": "declared"})
+    verdicts = ([verdict(f"A{i}", "V4", ("806R", "U515F")) for i in range(20)] + [small])
+
+    groups = cohorts.table_groups(verdicts)
+
+    assert len(groups) == 2
