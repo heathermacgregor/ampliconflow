@@ -41,7 +41,7 @@ The thresholds are settings. Each run records the values that it used.
 | `q30_warn` | 0.70 | Below 70% Q30 the quality is too low for the feature stages. |
 | `n_rate_warn` | 0.01 | More than 1% ambiguous bases shows a demultiplex or chemistry problem. |
 
-## Fail a study or exclude a sample
+#### Fail a study or exclude a sample
 
 The gate excludes a sample when two conditions are true:
 
@@ -54,7 +54,7 @@ A review gives the reason. A cohort label was an artifact in 13 of 40 audited st
 
 Adapter read-through is different. It is a correctness signal, not a length guess. At release it still blocks.
 
-## Why the thresholds are settings
+#### Why the thresholds are settings
 
 You cannot argue with a hard-coded threshold. Each marker region also has a different tolerance.
 
@@ -70,7 +70,7 @@ A changed threshold does not become the new normal in silence.
 ````{dropdown} Design decision: DADA2 or vsearch
 Two engines can build the feature table. You cannot use one in place of the other. The run records which engine produced the table.
 
-## DADA2
+#### DADA2
 
 ```bash
 --engine dada2 --dada2-rscript /path/to/Rscript
@@ -88,7 +88,7 @@ If the input is FASTA, DADA2 cannot model the error. There is no quality to mode
 
 The pipeline must refuse this input. It must not make up qualities. A flat Q40 string makes the error model meaningless and the counts false. The release would then say that DADA2 produced those counts.
 
-## vsearch
+#### vsearch
 
 ```bash
 --engine vsearch
@@ -100,7 +100,7 @@ vsearch has no error model. It has no equivalent of the DADA2 quality filter. It
 
 vsearch accepts reads without quality strings. That is why it works on deposited FASTA. The same tolerance is its limit. On a dataset with real qualities, DADA2 is the better choice. The engine is recorded, so the reader can see which engine ran.
 
-## 454 and other non-Illumina amplicons
+#### 454 and other non-Illumina amplicons
 
 DADA2 was designed for Illumina error, which is mostly substitutions.
 
@@ -115,7 +115,7 @@ DADA2 with invented qualities is not an option.
 
 The `ampflow platform` stage helps here. It flags a study that is labelled Illumina but has reads of 300 to 600 bp with a wide spread and 454 headers. The flag comes before the engine choice.
 
-## Why both engines remain
+#### Why both engines remain
 
 The archive contains mixed data.
 
@@ -127,7 +127,7 @@ The engine is a recorded parameter. It is not a hidden global setting.
 ```{dropdown} Design decision: infer the platform from the reads
 The platform field in the archive is often missing or wrong. Platform inference reads the files themselves. It reports a call with a confidence value and the reasons.
 
-## Signals
+#### Signals
 
 | Signal | What it shows |
 | --- | --- |
@@ -139,7 +139,7 @@ The platform field in the archive is often missing or wrong. Platform inference 
 | Homopolymer indel rate | 454 and Ion Torrent against platforms with mostly substitution errors |
 | Header convention | the instrument family, when the header was not renamed |
 
-## Why rules, not a trained classifier
+#### Why rules, not a trained classifier
 
 A trained classifier needs a labelled corpus of the exact data types that it will meet. The archive does not provide such a corpus.
 
@@ -147,7 +147,7 @@ A rule has a stated threshold. A reviewer can check the rule against one file. I
 
 A classifier returns "NovaSeq, 0.87". You cannot argue with that answer.
 
-## Confidence and conflict
+#### Confidence and conflict
 
 Each family of signals gives its own call. If the calls agree, the confidence is high.
 
@@ -157,15 +157,21 @@ Renamed headers are common. A 454-style flowgram name on a fixed-length 150 bp f
 
 A FASTA file has no quality string. The quality signal families then give no call. The output records this as a limitation. It does not count the missing signal as a vote.
 
-## Known weakness
+#### Known weakness
 
 The two-colour call from the number of quality symbols is a heuristic with low confidence. The output reports it with low confidence for that reason. It never names an instrument alone.
 
-## What the stage does not do
+#### What the stage does not do
 
 The stage does not change the engine choice of the pipeline. It reports. The engine stays a recorded parameter of the run.
 
 Automatic engine selection needs evidence that the inference is more often correct than the archive label. The project has not run that comparison.
+```
+
+```{dropdown} Design decision: one truncation length per table
+DADA2 compares exact sequences across samples, so the runs in one table must be truncated at the same base. When the runs agree within 20 percent of their median length, the pipeline takes the shortest length they ask for. When they disagree by more, it truncates nothing and lets truncQ and maxEE filter each read's own tail, because a shared minimum would then cut the table far below what most runs can support.
+
+The decision, the per-run lengths, the median, the spread and the alternatives that lost are recorded in the manifest under `processing.truncation`.
 ```
 
 ### 3. `ampflow status`
@@ -181,7 +187,7 @@ A tree is an annex to a run. It is not a condition for the run.
 
 The table and the counts are complete without a tree. For that reason, a missing aligner or a failed tree does not fail a study.
 
-## Method
+#### Method
 
 `mafft --auto` aligns the feature FASTA. Then `FastTree -nt -quiet` builds a nucleotide tree.
 
@@ -194,7 +200,7 @@ The run records these items in `processing.tree` in its manifest:
 
 The stage reads the versions from the tools.
 
-## Why these tools
+#### Why these tools
 
 `mafft --auto` selects an alignment strategy from the input size. One command thus serves a study with 30 features and a study with 5,000 features. You do not set a flag for each study.
 
@@ -202,7 +208,7 @@ The stage reads the versions from the tools.
 
 The cost is accuracy. A slower program with maximum likelihood would give a better-supported tree. The manifest records the method string, so the reader sees which method ran. The reader does not have to assume the strongest method.
 
-## Why the stage checks the product, not only the exit code
+#### Why the stage checks the product, not only the exit code
 
 MAFFT can exit with code zero and write no file. A killed task can also leave a zero-byte file.
 
@@ -210,7 +216,7 @@ The stage therefore needs a non-empty product before it reports success. If the 
 
 Without this check, an empty alignment went to FastTree. The error then blamed FastTree for a problem that started upstream.
 
-## Add a tree to a finished run
+#### Add a tree to a finished run
 
 ```bash
 ampflow tree /path/to/runs/STUDY

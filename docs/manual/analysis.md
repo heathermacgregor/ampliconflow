@@ -61,7 +61,7 @@ The list of useful methods is longer than the list of methods worth writing agai
 
 The rule has three parts. A method is implemented in the package when it is short and exactly specifiable. A method is implemented in the package when a case with a known answer can test it. A method is sent to R when it has a curated reference implementation, when the fit has many internal choices, or when the citation expects the original software.
 
-## Normalisation and compositional transforms
+#### Normalisation and compositional transforms
 
 | Method | Where | Notes |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ The rule has three parts. A method is implemented in the package when it is shor
 
 RLE, TMM and CSS disagree by design. A pipeline that offers all three and reports which one gave each number is honest. A pipeline that adds 1 to every cell and calls it normalisation is not.
 
-## Alpha diversity
+#### Alpha diversity
 
 | Category | Metrics | Status |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ For a group comparison, the package uses Welch's t-test and the Wilcoxon rank-su
 
 ACE is absent. It is a richness estimator with a long record of instability. Chao1 covers the same ground with a clearer assumption.
 
-## Beta diversity
+#### Beta diversity
 
 | Distance | Where |
 | --- | --- |
@@ -105,7 +105,7 @@ ACE is absent. It is a richness estimator with a long record of instability. Cha
 
 To write a second `vegdist` would gain nothing. It would also invite a silent disagreement with every published table.
 
-## Ordination
+#### Ordination
 
 | Method | Where |
 | --- | --- |
@@ -116,7 +116,7 @@ To write a second `vegdist` would gain nothing. It would also invite a silent di
 | DPCoA | R (`ade4`); needs the tree |
 | DEICODE | a separate Python package; optional, not part of the default run |
 
-## Community tests
+#### Community tests
 
 | Test | Where |
 | --- | --- |
@@ -137,7 +137,7 @@ The test compares the CLR values of each feature between the levels of one facto
 When one feature changes strongly, every CLR coordinate moves and unrelated features appear to differ. In the self-test, 5 of 41 features passed q < 0.05 with |delta| between 0.3 and 0.4, when only one feature was planted. The module now flags this case by the percent of features that change. For a publishable claim, use a compositional model (ANCOM-BC2, LinDA, MaAsLin2) and not CLR with a rank test.
 :::
 
-## Differential abundance
+#### Differential abundance
 
 | Method | Where | Caveat |
 | --- | --- | --- |
@@ -145,13 +145,13 @@ When one feature changes strongly, every CLR coordinate moves and unrelated feat
 
 These methods are called through a runner. They are not written again here. The runner records the package version, the formula, the reference level and the multiple-testing family. A differential abundance result without its design formula cannot be reproduced.
 
-## Networks
+#### Networks
 
 SparCC, SPIEC-EASI, CCLasso, SPRING, COZINE, HARMONIES, FlashWeave, SECOM, gCoda, the centrality and modularity measures, and NetCoMi for differential networks all have R or Julia implementations.
 
 The blocker is not code. It is sample size. A correlation network from 20 samples is a picture of noise. The gate must be a minimum sample count for each group and a stated sparsity assumption.
 
-## Assembly, dynamics and phylogeny
+#### Assembly, dynamics and phylogeny
 
 | Method | Where | Note |
 | --- | --- | --- |
@@ -162,11 +162,11 @@ The blocker is not code. It is sample size. A correlation network from 20 sample
 | IndVal | R (`indicspecies`) | can be implemented here later; the permutation scheme is the subtle part |
 | Levins' niche breadth | here | short and exact; belongs with alpha |
 
-## Source tracking
+#### Source tracking
 
 SourceTracker, FEAST and SourceID-NMF have R implementations or dedicated implementations. All of them need a declared set of source environments. That set is a question of study design, not a pipeline default.
 
-## Oligotyping and sub-ASV analysis
+#### Oligotyping and sub-ASV analysis
 
 This work needs a separate tool and a decision about entropy thresholds. It is not a default stage.
 
@@ -180,7 +180,7 @@ PID divides the information that two taxa carry about an outcome into three part
 Three or more predictors need I_min or BROJA, and the answer depends on which one you use. A negative component means that the plug-in estimates are inconsistent for that table. The module then sets a caveat string, and it does not clip the value. Measured on RMQS with nuclear contamination status as the outcome, the largest genus MI was 0.001 bits with p = 0.31, and redundancy came out at -1e-5. That is a null result, not a decomposition.
 :::
 
-## The R bridge
+#### The R bridge
 
 R-backed methods are called through `rbridge.py`. The package does not write them again. The contract is plain:
 
@@ -194,7 +194,7 @@ Every result carries the `vegan` and `r` versions, the seed and the permutation 
 
 The bridge prefers a dedicated `rstats` conda environment and falls back to the `dada2` environment. Current state on LRC: `rstats` with vegan 2.7.5, verified by a run of `metaMDS` and `dbrda` on data with two separated blocks. NMDS stress 0.0 and db-RDA R² 0.9998, with the group term at p 0.01 and a residual row. That is what a working call looks like.
 
-## What this means in practice
+#### What this means in practice
 
 Every release carries the methods that are implemented here, because they are cheap and deterministic.
 
@@ -204,7 +204,7 @@ Each result records its tool, version, parameters, seed and reference. A reader 
 ```
 
 ```{dropdown} Design decision: how alpha, beta, PCoA, PERMANOVA and PERMDISP are computed
-## Decision
+#### Decision
 
 The pipeline runs the ordination and the community tests. It runs them on every release. The web builder does not run them.
 
@@ -214,7 +214,7 @@ The release contains PCoA, PERMANOVA and PERMDISP. The code is pure Python on nu
 
 The release does not contain NMDS or SEM. This is a decision, and the reason is below.
 
-## Alpha diversity
+#### Alpha diversity
 
 The pipeline calculates these values for each sample:
 
@@ -251,7 +251,7 @@ Alpha diversity summarises one sample. Beta diversity compares samples through a
 A permutation p-value on fewer than 12 samples is a random number. Below the gate, the result is "not run" with the reason. It is not a number. A significant PERMANOVA without PERMDISP cannot separate shifted centroids from unequal dispersion.
 :::
 
-## PCoA
+#### PCoA
 
 The method is Gower double centring of the squared distance matrix, then an eigen-decomposition.
 
@@ -259,7 +259,7 @@ The eigenvalues give the explained variance of each axis. The pipeline counts an
 
 A PCoA that hides its negative eigenvalues misleads the reader about the structure in the first two axes.
 
-## PERMANOVA
+#### PERMANOVA
 
 The pseudo-F compares the between-group and within-group sums of squared distances.
 
@@ -269,7 +269,7 @@ With 999 permutations, the smallest p-value is 0.001. A p-value of 0 would claim
 
 The report gives R² with F. A significant F with a small R² means the factor is real and explains little. This is a different finding from a strong effect. Do not put both under "significant".
 
-## PERMDISP with every PERMANOVA
+#### PERMDISP with every PERMANOVA
 
 A significant PERMANOVA can mean shifted centroids. It can also mean unequal spread. PERMDISP tests the second case.
 
@@ -277,7 +277,7 @@ The method is distance from each sample to its group centroid in PCoA space, the
 
 The report gives both numbers together. The reader then sees when location and dispersion cannot be separated. To report one without the other is the most common error in this analysis.
 
-## Aitchison as a second distance
+#### Aitchison as a second distance
 
 The pipeline tests each factor twice: Bray-Curtis on counts and Euclidean on CLR coordinates.
 
@@ -285,7 +285,7 @@ The two distances answer different questions. A disagreement between them gives 
 
 CLR needs the zero handling that `transforms.py` describes.
 
-## Gates
+#### Gates
 
 The pipeline returns `not_run` with the reason in three cases:
 
@@ -295,7 +295,7 @@ The pipeline returns `not_run` with the reason in three cases:
 
 A permutation test on five samples gives a random number with a p-value. To report it invites a claim that the data cannot support.
 
-## NMDS and SEM are not here
+#### NMDS and SEM are not here
 
 A hand-written SMACOF implementation gave stress values near 4e5 on data with two clear clusters. That shows a broken optimiser, not a difficult dataset.
 
@@ -305,7 +305,7 @@ NMDS will use `vegan::metaMDS` in R. There, the stress value has a meaning and t
 
 The lesson is simple. A statistical routine is not complete when it runs. It is complete when a case with a known answer gives that answer.
 
-## In the release
+#### In the release
 
 `ampflow publish` runs the analyses and writes `analysis/` into the release. The directory contains one JSON file for each analysis, `summary.json` and `provenance.jsonl`. The entries in `provenance.jsonl` are linked by `step_id` and `parent`. The manifest carries the summary and the hash of the chain.
 
@@ -324,7 +324,7 @@ Measured on PRJEB30319:
 - nine alpha metrics compared for each factor;
 - a chain of 36 steps whose parent links all verify.
 
-## What is verified
+#### What is verified
 
 - PCoA on three collinear points explains 100 percent on the first axis and puts the ends in symmetric positions.
 - PERMANOVA on two separated blocks gives pseudo-F 1169, R² 0.99 and p 0.005 at 199 permutations.
@@ -343,7 +343,7 @@ This page gives four things for each family:
 - the checks that found an error;
 - the caveat that travels with the number.
 
-## Random matrix theory
+#### Random matrix theory
 
 `ampliconflow.rmt` tests if a correlation matrix has more structure than noise.
 
@@ -373,7 +373,7 @@ Quote the permutation null. Do not permute CLR columns instead of raw counts. On
 
 Runtime: 199 permutations with p = 2,000 takes about 40 s. The module uses power iteration on the top eigenvalue, not one eigendecomposition for each permutation.
 
-## Co-occurrence networks and modularity
+#### Co-occurrence networks and modularity
 
 `ampliconflow.network_rmt` builds a graph. It also describes the structure of the graph.
 
@@ -398,7 +398,7 @@ Modularity below 0.3 is reported as "not modular". The record carries `communiti
 
 Measured example: a 16S genus network with 133 nodes and 1,837 edges. 42 nodes are isolated and 91 are connected. Leiden gives 7 communities and Q = 0.04. The correct description is core-periphery, not modular.
 
-## Spatial statistics
+#### Spatial statistics
 
 `ampliconflow.spatial` calculates a variogram, fits a model and cross-validates kriging.
 
@@ -437,7 +437,7 @@ Measured on RMQS Shannon diversity: 1,679 samples on a 16 km grid.
 
 The conclusion: diversity has almost no structure at the grid spacing. A kriged map of it would be a map of noise with a slight smooth.
 
-## What is deliberately absent
+#### What is deliberately absent
 
 **A scatter of complex eigenvalues with the circular law.** The circular law describes non-symmetric random matrices. A correlation matrix is symmetric. Its eigenvalues are real. A circle around them is decoration.
 

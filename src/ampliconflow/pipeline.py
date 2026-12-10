@@ -98,7 +98,7 @@ def _target_gene(label: str | None) -> TargetGene | None:
         if member.value == label:
             return member
     return None
-from .qc.filters import FilterChoice, choose_filter, uniform_truncation
+from .qc.filters import FilterChoice, choose_filter, table_truncation
 from .qc.primers import PrimerReport
 from .qc.reads import ReadStats
 from .qc.span import read_uc as read_uc_placements
@@ -1068,24 +1068,33 @@ def run_pipeline(
                     reason=f"reads could not be profiled ({type(error).__name__}), no truncation",
                 )
 
-    # A feature table compares exact sequences across its samples, so every run in one table
-    # must be truncated to the same length (qc/filters.py:uniform_truncation). One study-wide
-    # length would cut a short-amplicon group to fit a long one, so the length is shared inside
-    # each method group, which is the unit that shares a table.
-    shared_trunc: dict[str, int] = {}
+    # A feature table compares exact sequences across its samples, so its runs must agree on
+    # one truncation length (qc/filters.py:table_truncation). The length is chosen per method
+    # group, because that is the unit that shares a table, and the decision travels with the
+    # manifest so a reader can see which method produced the table and what the others cost.
+    effective_filters: dict[str, FilterChoice] = {}
+    truncation_record: dict[str, Any] = {}
     if feature_filters:
         if cohort.mixed:
-            for accessions_in_group in table_groups(verdicts.values()).values():
+            groups: dict[str, Any] = {}
+            split = table_groups(verdicts.values())
+            ids = group_ids(list(split))
+            for method_key, accessions_in_group in split.items():
                 subset_filters = {
                     accession: feature_filters[accession]
                     for accession in accessions_in_group
                     if accession in feature_filters
                 }
-                for accession, choice in uniform_truncation(subset_filters).items():
-                    shared_trunc[accession] = choice.trunc_len
+                chosen, decision = table_truncation(subset_filters)
+                effective_filters.update(chosen)
+                groups[ids[method_key]] = decision
+            truncation_record = {"scope": "method group", "groups": groups}
         else:
-            for accession, choice in uniform_truncation(feature_filters).items():
-                shared_trunc[accession] = choice.trunc_len
+            effective_filters, decision = table_truncation(feature_filters)
+            truncation_record = {"scope": "study", "groups": {"study": decision}}
+    shared_trunc = {
+        accession: choice.trunc_len for accession, choice in effective_filters.items()
+    }
 
     # A figure a person can read at a glance: the read-length distribution before and after
     # trimming, with the truncation length this run will be denoised at marked on it. Written
@@ -1123,14 +1132,12 @@ def run_pipeline(
         engine_name: str, subset: dict[str, Path], target: Path
     ) -> features.FeatureRun:
         group_filters = (
-            uniform_truncation(
-                {
-                    accession: feature_filters[accession]
-                    for accession in subset
-                    if accession in feature_filters
-                }
-            )
-            if feature_filters
+            {
+                accession: effective_filters[accession]
+                for accession in subset
+                if accession in effective_filters
+            }
+            if effective_filters
             else None
         )
         return features.run_feature_stages(
@@ -1297,10 +1304,13 @@ def run_pipeline(
         "chimera_rate": source_run.chimera_rate if source_run else None,
         "chimera_method": source_run.chimera_method if source_run else None,
         "sintax_randseed": 42,
-        # What each run's reads were filtered with before denoising, and why. Recorded per
-        # run because it differs per run (qc/filters.py reads each run's quality profile),
-        # and a reader cannot otherwise tell a truncated tail from an untruncated one.
-        "filters": {accession: choice.as_dict() for accession, choice in feature_filters.items()},
+        # What each run's reads were filtered with before denoising, and why. The truncation
+        # length is shared by the tables the run belongs to, and `truncation` records the
+        # choice, the per-run lengths and the alternatives that lost.
+        "filters": {
+            accession: choice.as_dict() for accession, choice in effective_filters.items()
+        },
+        "truncation": truncation_record or None,
         "region_unknown": region_missing or None,
         "read_filter": read_filter_summary,
         "tree": None

@@ -9,8 +9,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 - DADA2 truncation is now chosen per feature table, not per run. DADA2 compares exact
   sequences across samples, so six runs truncated at 163, 142, 199, 100, 280 and 116 bases
   produced 38,234 ASVs whose lengths were exactly those six values and nothing else: six ASV
-  sets stacked, with nothing shared between samples. Every run in a table now takes the shortest
-  length the runs' own quality profiles asked for, recorded with the run that set it.
+  sets stacked, with nothing shared between samples. The table now takes the shortest length the
+  runs ask for when they agree within 20 percent of their median, and no truncation when they
+  disagree by more, because a shared minimum would then cut every sample to fit the worst one.
+  The method, the per-run lengths, the median, the spread and the alternatives that lost are
+  recorded in `processing.truncation`, and the release states which method produced the table.
 
 ### Added
 - The manual is four sections: Install, User Guide, API, Examples, plus a More section with

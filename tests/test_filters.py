@@ -147,3 +147,39 @@ def test_one_run_alone_keeps_its_own_length():
     shared = filters.uniform_truncation({"only": _choice(199)})
 
     assert shared["only"].trunc_len == 199
+
+
+def test_agreeing_runs_take_the_shortest_length():
+    choices = {name: _choice(value) for name, value in
+               {"a": 163, "b": 160, "c": 170}.items()}
+
+    shared, decision = filters.table_truncation(choices)
+
+    assert {choice.trunc_len for choice in shared.values()} == {160}
+    assert decision["method"] == "shared_minimum"
+    assert decision["chosen_trunc_len"] == 160
+    assert decision["alternatives"]["shared_median"] == 163
+
+
+def test_a_wide_spread_leaves_the_table_untruncated():
+    """The real case: six runs at 100 to 280 bases must not be cut to 100 for every sample."""
+    lengths = {"a": 163, "b": 142, "c": 280, "d": 100}
+    choices = {name: _choice(value) for name, value in lengths.items()}
+
+    shared, decision = filters.table_truncation(choices)
+
+    assert {choice.trunc_len for choice in shared.values()} == {0}
+    assert decision["method"] == "no_truncation_variable_quality"
+    assert decision["alternatives"]["shared_minimum"] == 100
+    assert "would cost" in decision["alternatives"]["rejected"]
+    assert shared["a"].evidence["per_run_trunc_len"] == 163
+
+
+def test_the_threshold_is_recorded_with_the_decision():
+    choices = {name: _choice(value) for name, value in {"a": 100, "b": 130}.items()}
+
+    _, decision = filters.table_truncation(choices)
+
+    assert decision["spread_share"] == 0.261
+    assert decision["spread_threshold"] == filters.SPREAD_THRESHOLD
+    assert decision["method"] == "no_truncation_variable_quality"

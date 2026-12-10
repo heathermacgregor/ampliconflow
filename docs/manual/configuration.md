@@ -66,13 +66,13 @@ The shipped defaults are the `balanced` preset. A preset names only the values t
 | `threads` | 2 | The default for the shared cluster. The presets and Slurm can raise it. |
 | `jobs` | 1 | One run at a time unless the machine says otherwise. A default run cannot overload a login node. |
 
-## Sampling is not table depth
+#### Sampling is not table depth
 
 `max_reads` limits the QC sample only. `table_max_reads` limits the table. By default `table_max_reads` is unset, which means all reads.
 
 The two settings are separate. A shorter table uses a head slice, not a subsample. A silent table cap would change the counts while the documentation still said that the counts use all reads.
 
-## Presets that trade quality for speed
+#### Presets that trade quality for speed
 
 `fast` lowers the sample to 500 reads and raises the feature floor to 20. Its definition includes `quality: reduced`. Use it for a first look at many studies. Do not use it for a release.
 

@@ -33,6 +33,9 @@ This page records the changes that alter what a release contains or what a numbe
 - The landing page answers the three questions that bring most readers: where to start, how to get a table, and how to analyse a release.
 - The guide is grouped as tutorials, how-to guides, reference and explanation. [Why the pipeline works this way](explanation.md) gives the ideas without a command.
 
+- DADA2 truncation is chosen per table, not per run. Runs that agree within 20 percent of their median length take the shortest; runs that disagree by more are left untruncated and each read's own tail is filtered. The decision and the rejected alternatives are recorded in the manifest.
+- The manual shows that decision in an expandable block on the pipeline page, and headings inside expandable blocks no longer appear in the page outline.
+
 ## 0.1.0
 
 The first tagged release.

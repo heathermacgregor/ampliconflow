@@ -1000,3 +1000,39 @@ def test_the_release_states_its_methods_from_its_own_record(tmp_path):
     assert "990 of 1000 reads" in text
     assert "excluded as not 16S" in text
     assert "no model wrote this" in methods["source"]
+
+
+def test_the_methods_sentence_states_the_truncation_method():
+    """The table can be shared-minimum or untruncated, and the release must say which."""
+    from ampliconflow.publish.release import truncation_sentence
+
+    filters = {"R1": {"trunc_len": 0, "max_ee": 2.0, "trunc_q": 2, "min_len": 20}}
+    varied = truncation_sentence(
+        {
+            "filters": filters,
+            "truncation": {
+                "groups": {
+                    "study": {
+                        "method": "no_truncation_variable_quality",
+                        "spread_share": 0.6,
+                        "chosen_trunc_len": 0,
+                        "alternatives": {"shared_minimum": 100},
+                    }
+                }
+            },
+        }
+    )
+    assert "not truncated" in varied
+    assert "100 bases" in varied
+
+    shared = truncation_sentence(
+        {
+            "filters": {"R1": {**filters["R1"], "trunc_len": 163}},
+            "truncation": {
+                "groups": {
+                    "study": {"method": "shared_minimum", "chosen_trunc_len": 163}
+                }
+            },
+        }
+    )
+    assert "truncLen 163 bases" in shared

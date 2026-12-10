@@ -1792,25 +1792,9 @@ def _methods_text(manifest, summary: Mapping[str, Any], cohort) -> dict[str, Any
         + "."
     )
 
-    filters = processing.get("filters") or {}
-    truncations = [
-        int(entry.get("trunc_len") or 0) for entry in filters.values() if isinstance(entry, dict)
-    ]
-    if truncations:
-        nonzero = [value for value in truncations if value]
-        example = next((entry for entry in filters.values() if isinstance(entry, dict)), {})
-        detail = (
-            "Each table's reads were truncated to one length, the shortest that the runs' own "
-            "per-base quality profiles allowed (truncLen "
-            + (
-                f"{min(nonzero)}-{max(nonzero)} bases where truncation applied, "
-                if nonzero
-                else "no truncation where quality held to the end, "
-            )
-            + f"truncQ {example.get('trunc_q')}, minLen {example.get('min_len')}), and reads with "
-            f"more than {example.get('max_ee')} expected errors were discarded."
-        )
-        sentences.append(detail)
+    sentence = truncation_sentence(processing)
+    if sentence:
+        sentences.append(sentence)
 
     read_filter = processing.get("read_filter") or None
     if isinstance(read_filter, dict) and read_filter.get("reads"):
@@ -1863,3 +1847,71 @@ def _methods_text(manifest, summary: Mapping[str, Any], cohort) -> dict[str, Any
         "text": " ".join(sentences),
         "source": "recorded values only (processing, summary, cohort); no model wrote this",
     }
+
+
+def truncation_sentence(processing: dict) -> str | None:
+    """What the reads were filtered with, and which truncation method produced the table.
+
+    Three outcomes are possible, and the release states which one happened: one shared
+    length, no truncation because the runs' quality-limited lengths disagreed, or an older
+    record that carries per-run lengths and no decision.
+    """
+    filters = processing.get("filters") or {}
+    example = next((entry for entry in filters.values() if isinstance(entry, dict)), {})
+    if not example:
+        return None
+    tail = (
+        f"truncQ {example.get('trunc_q')}, minLen {example.get('min_len')}, and reads with "
+        f"more than {example.get('max_ee')} expected errors were discarded."
+    )
+    decisions = [
+        decision
+        for decision in ((processing.get("truncation") or {}).get("groups") or {}).values()
+        if isinstance(decision, dict)
+    ]
+    methods = {decision.get("method") for decision in decisions}
+    if methods and methods <= {"no_truncation", "no_truncation_variable_quality"}:
+        spreads = [
+            f"{decision['alternatives']['shared_minimum']} bases would have cost "
+            f"{float(decision.get('spread_share') or 0):.0%} of the median length"
+            for decision in decisions
+            if decision.get("method") == "no_truncation_variable_quality"
+            and decision.get("alternatives")
+        ]
+        return (
+            "Reads were not truncated, because the runs' quality-limited lengths disagreed"
+            + (f" ({spreads[0]})" if spreads else "")
+            + f", so each read's own tail was filtered instead: {tail}"
+        )
+    if methods:
+        lengths = sorted(
+            {
+                int(decision.get("chosen_trunc_len") or 0)
+                for decision in decisions
+                if decision.get("chosen_trunc_len")
+            }
+        )
+        shown = f"{lengths[0]}" if len(lengths) == 1 else (
+            f"{lengths[0]}-{lengths[-1]}" if lengths else "no"
+        )
+        return (
+            "Each table's reads were truncated to one length, the shortest that its runs' "
+            f"per-base quality profiles allowed (truncLen {shown} bases), and each read was "
+            f"filtered with {tail}"
+        )
+    truncations = [
+        int(entry.get("trunc_len") or 0)
+        for entry in filters.values()
+        if isinstance(entry, dict)
+    ]
+    nonzero = [value for value in truncations if value]
+    return (
+        "Each table's reads were truncated to one length (truncLen "
+        + (
+            f"{min(nonzero)}-{max(nonzero)} bases where truncation applied, "
+            if nonzero
+            else "no truncation where quality held to the end, "
+        )
+        + f"truncQ {example.get('trunc_q')}, minLen {example.get('min_len')}), and reads "
+        f"with more than {example.get('max_ee')} expected errors were discarded."
+    )

@@ -53,13 +53,13 @@ Per-step entries exist for platform inference. Denoise, chimera removal, taxonom
 The remaining work is to connect each of these stages to `provenance.jsonl`. Until then, the record is partial. It has fewer steps than stages, and that difference shows the gap.
 
 ```{dropdown} Design decision: why provenance is a separate file
-## Decision
+#### Decision
 
 Each stage appends one JSON object to `provenance.jsonl` in the run directory.
 
 Publishing copies the file into the release, hashes it and names it in `manifest.json`.
 
-## Alternatives considered
+#### Alternatives considered
 
 **All records in `manifest.json`.** This is simple. The publisher rewrites the manifest. A step that ran before the publish must then be described again by code that did not run it. A killed run leaves no manifest at all, so the record of the attempt is lost.
 
@@ -67,13 +67,13 @@ Publishing copies the file into the release, hashes it and names it in `manifest
 
 **Text logs only.** Text logs are easy to read and useless for verification. They have no hashes, no parameters in a fixed shape and no way to compare two runs.
 
-## Why the file is append-only
+#### Why the file is append-only
 
 A step writes its own line when the step finishes.
 
 The next step does not parse or rewrite the earlier lines. A run that stops midway still shows the steps that completed. The publisher does not sort or reorder the lines. It copies them.
 
-## Why the record gives the hash method
+#### Why the record gives the hash method
 
 A whole-file sha256 of a 20 GB read file costs more than most steps that it documents.
 
@@ -81,7 +81,7 @@ Large inputs are hashed over the head, the tail and the size. The entry says `sh
 
 A verifier then knows what the value can show. It shows truncation and replacement. It does not show one changed base in the middle.
 
-## What would make this decision wrong
+#### What would make this decision wrong
 
 If a release had to match a remote store byte for byte, sampled hashes would not be sufficient. Every input would then need a full digest.
 

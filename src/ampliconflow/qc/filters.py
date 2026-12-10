@@ -18,6 +18,7 @@ A run with no quality scores is not guessed at; it is left untruncated and says 
 
 from __future__ import annotations
 
+import statistics
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -33,6 +34,9 @@ DEFAULT_QUALITY_FLOOR = 25.0  # a position below this is not worth keeping
 DEFAULT_MARGIN = 5  # bases trimmed past the crossing, to sit clear of the tail
 DEFAULT_MIN_TRUNC_LEN = 100  # never truncate a read below this
 SMOOTH_WINDOW = 3
+# When the runs disagree by more than this share of their median length, no single length is
+# both safe for every run and worth having: one run forces the table far below the rest.
+SPREAD_THRESHOLD = 0.20
 
 
 @dataclass(frozen=True)
@@ -217,3 +221,105 @@ def uniform_truncation(choices: Mapping[str, FilterChoice]) -> dict[str, FilterC
             evidence=evidence,
         )
     return out
+
+
+def table_truncation(
+    choices: Mapping[str, FilterChoice],
+    *,
+    spread_threshold: float = SPREAD_THRESHOLD,
+) -> tuple[dict[str, FilterChoice], dict[str, Any]]:
+    """Choose one truncation length for a table, and record why the alternatives lost.
+
+    Three cases:
+
+    - every run wanted no truncation: the table keeps no truncation;
+    - the runs agree within `spread_threshold` of their median length: the shared minimum,
+      which is the strictest comparable length and costs little;
+    - the runs disagree by more: no truncation, because a shared minimum would cut the
+      table far below what most of the runs can support, and dada2 filters each read's own
+      tail with `truncQ` and `maxEE` instead.
+
+    The decision, the per-run lengths and the rejected alternatives return with the choices,
+    so the release can state which method produced the table and what it would have cost.
+    """
+    if not choices:
+        return {}, {"method": "no_runs", "chosen_trunc_len": 0, "alternatives": {}}
+    per_run = {name: choice.trunc_len for name, choice in choices.items()}
+    nonzero = [value for value in per_run.values() if value > 0]
+    if not nonzero:
+        return dict(choices), {
+            "method": "no_truncation",
+            "chosen_trunc_len": 0,
+            "per_run_trunc_len": per_run,
+            "reason": "no run asked for truncation: quality held to the end of every read",
+            "alternatives": {"shared_minimum": 0},
+        }
+    median = statistics.median(nonzero)
+    shortest = min(nonzero)
+    spread_share = (max(nonzero) - shortest) / median if median else 0.0
+    decision: dict[str, Any] = {
+        "per_run_trunc_len": per_run,
+        "median_trunc_len": median,
+        "spread_share": round(spread_share, 3),
+        "spread_threshold": spread_threshold,
+    }
+    if spread_share <= spread_threshold:
+        shared = uniform_truncation(choices)
+        decision.update(
+            {
+                "method": "shared_minimum",
+                "chosen_trunc_len": shortest,
+                "reason": (
+                    f"the runs agree within {spread_threshold:.0%} of their median length, so the "
+                    f"shortest length ({shortest}) keeps the table comparable at little cost"
+                ),
+                "alternatives": {
+                    "no_truncation": 0,
+                    "shared_median": int(median),
+                },
+            }
+        )
+        return shared, decision
+    out: dict[str, FilterChoice] = {}
+    for name, choice in choices.items():
+        evidence = dict(choice.evidence)
+        evidence.update(
+            {
+                "per_run_trunc_len": choice.trunc_len,
+                "shared_trunc_len": 0,
+                "table_method": "no_truncation_variable_quality",
+            }
+        )
+        out[name] = FilterChoice(
+            trunc_len=0,
+            max_ee=choice.max_ee,
+            trunc_q=choice.trunc_q,
+            min_len=choice.min_len,
+            reason=(
+                f"{choice.reason}; not truncated for the table: the runs disagree on length "
+                f"({shortest}-{max(nonzero)} bases, spread {spread_share:.0%} of the median), so "
+                "truncQ and maxEE filter each read's own tail instead"
+            ),
+            evidence=evidence,
+        )
+    decision.update(
+        {
+            "method": "no_truncation_variable_quality",
+            "chosen_trunc_len": 0,
+            "reason": (
+                f"the per-run lengths span {shortest}-{max(nonzero)} bases, a spread of "
+                f"{spread_share:.0%} of the median {median:g}; a shared minimum would cut the "
+                f"table to {shortest} bases for every sample, so the table is untruncated and "
+                "each read is filtered on its own tail"
+            ),
+            "alternatives": {
+                "shared_minimum": shortest,
+                "shared_median": int(median),
+                "rejected": (
+                    f"shared_minimum would cost "
+                    f"{(1 - shortest / median):.0%} of the median read length"
+                ),
+            },
+        }
+    )
+    return out, decision
