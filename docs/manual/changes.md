@@ -25,6 +25,12 @@ This page records the changes that alter what a release contains or what a numbe
 - The release marks method groups whose features have no phylum. It leaves those groups out of the downloads and the analyses, and keeps them in the release as evidence.
 - The release carries `tables/sample_index.tsv`, so a count row can be tied to a sample.
 
+**Documentation**
+
+- The manual is four sections: Install, User Guide, API, Examples, and a More section with Getting Started, Glossary, FAQ, About and Version history.
+- The theme is pydata-sphinx-theme. The top navbar, the page outline and the More dropdown follow the scikit-learn manual.
+- The design notes moved into expandable dropdowns inside the page that they explain.
+
 ## 0.1.0
 
 The first tagged release.

@@ -55,8 +55,23 @@ mathjax_path = "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"
 
 html_static_path = ["_static"]
 html_css_files = ["custom.css"]
-html_theme = "alabaster"
+html_theme = "pydata_sphinx_theme"
 html_title = "ampliconflow"
+html_short_title = "ampliconflow"
+
+# The navbar keeps the first four entries as links and puts the rest in a More dropdown,
+# the way the scikit-learn manual is organised.
+html_theme_options = {
+    "logo": {"text": "ampliconflow"},
+    "github_url": "https://github.com/heathermacgregor/ampliconflow",
+    "header_links_before_dropdown": 4,
+    "navigation_depth": 3,
+    "show_toc_level": 3,
+    "show_prev_next": True,
+    "use_edit_page_button": False,
+    "footer_start": ["copyright"],
+    "footer_end": ["sphinx-version", "theme-version"],
+}
 
 intersphinx_mapping = {"python": ("https://docs.python.org/3", None)}
 

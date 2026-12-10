@@ -13,44 +13,23 @@ Each step records what it did.
 
 ```{toctree}
 :maxdepth: 2
-:caption: Install
+:hidden:
 
 install
-```
-
-```{toctree}
-:maxdepth: 2
-:caption: User Guide
-
-quickstart
-pipeline
-configuration
-cli
-provenance
-analysis
-```
-
-```{toctree}
-:maxdepth: 2
-:caption: API
-
+user_guide
 api
-```
-
-```{toctree}
-:maxdepth: 2
-:caption: Examples
-
 examples
-```
-
-```{toctree}
-:maxdepth: 2
-:caption: More
-
 getting-started
+changes
 glossary
 faq
 about
-changes
 ```
+
+## Start here
+
+New to the pipeline? Read [Install](install.md), then [Quickstart](quickstart.md). The [User Guide](user_guide.md) gives the detail for each stage.
+
+Looking for a command? See [Examples](examples.md) for complete sequences, and [Command line](cli.md) for the map of the commands.
+
+Do you need a definition? The [Glossary](glossary.md) gives the terms, and the [FAQ](faq.md) answers the questions that come up first.
