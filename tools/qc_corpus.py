@@ -65,8 +65,6 @@ def main() -> int:
     root = args.directory or Path("/home/macgregor/.openclaw/workspace/metal16s_releases")
     releases = sorted(path for path in root.iterdir()
                       if path.is_dir() and (path / "samples.parquet").exists())
-    if args.limit:
-        releases = releases[: args.limit]
 
     if args.fast:
         os.environ["AMPFLOW_QC_FAST"] = "1"
@@ -79,6 +77,10 @@ def main() -> int:
             if line.split("\t"):
                 done.add(line.split("\t")[0])
     releases = [release for release in releases if release.name not in done]
+    if args.limit:
+        # Limit means new work, not the first N names: otherwise a resumed run with --limit
+        # selects releases that are already in the file and does nothing.
+        releases = releases[: args.limit]
     print(f"{len(done)} already in {args.out.name}, {len(releases)} to go", file=sys.stderr)
 
     rows = []
