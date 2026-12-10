@@ -110,6 +110,11 @@ def ingest_study(
     # The experiment XML carries the library construction protocol, the design description
     # and the targeted loci. Each run names its experiment, so the columns merge into the
     # run row; the portal value wins where both carry a column (setdefault).
+    experiments_report = bundle.get("experiments")
+    experiment_table: dict[str, dict[str, Any]] = {}
+    if experiments_report is not None:
+        rows = experiments_report.payload if isinstance(experiments_report.payload, list) else []
+        experiment_table = _table(rows, "experiment_accession")
     experiments = _experiment_columns(source, run_table)
     for row in run_table.values():
         experiment_columns = experiments.get(str(row.get("experiment_accession")))
@@ -133,14 +138,18 @@ def ingest_study(
     out_dir.mkdir(parents=True, exist_ok=True)
     runs_path = out_dir / f"{study_accession}.runs.json"
     samples_path = out_dir / f"{study_accession}.samples.json"
+    experiments_path = out_dir / f"{study_accession}.experiments.json"
     runs_path.write_text(json.dumps(run_table, indent=2, sort_keys=True))
     samples_path.write_text(json.dumps(sample_table, indent=2, sort_keys=True))
+    experiments_path.write_text(json.dumps(experiment_table or experiments, indent=2, sort_keys=True))
 
     return {
         "study_accession": study_accession,
         "runs": len(run_table),
         "samples": len(sample_table),
+        "experiments": len(experiment_table or experiments),
         "bundles": len(bundle["bundles"]),
         "runs_path": str(runs_path),
         "samples_path": str(samples_path),
+        "experiments_path": str(experiments_path),
     }

@@ -107,3 +107,43 @@ def test_reads_that_vary_below_the_floor_are_not_truncated():
     assert choice.trunc_len == 0
     assert "not truncated" in choice.reason
     assert choice.evidence["capped_by"].startswith("read lengths vary below")
+
+
+def _choice(length: int) -> filters.FilterChoice:
+    return filters.FilterChoice(length, 2.0, 2, 20, "chosen", {})
+
+
+def test_one_table_gets_one_truncation_length():
+    """Six per-run lengths must become one, or no ASV can be shared between samples."""
+    lengths = {"a": 163, "b": 142, "c": 280, "d": 100}
+    choices = {name: _choice(value) for name, value in lengths.items()}
+
+    shared = filters.uniform_truncation(choices)
+
+    assert {choice.trunc_len for choice in shared.values()} == {100}
+    assert shared["a"].evidence["per_run_trunc_len"] == 163
+    assert shared["a"].evidence["shared_set_by"] == "d"
+    assert "shortest length the runs asked for" in shared["a"].reason
+
+
+def test_a_run_with_no_truncation_takes_the_shared_length():
+    choices = {"a": _choice(0), "b": _choice(180)}
+
+    shared = filters.uniform_truncation(choices)
+
+    assert shared["a"].trunc_len == 180
+    assert shared["b"].trunc_len == 180
+
+
+def test_a_table_where_nobody_truncates_keeps_no_truncation():
+    choices = {"a": _choice(0), "b": _choice(0)}
+
+    shared = filters.uniform_truncation(choices)
+
+    assert {choice.trunc_len for choice in shared.values()} == {0}
+
+
+def test_one_run_alone_keeps_its_own_length():
+    shared = filters.uniform_truncation({"only": _choice(199)})
+
+    assert shared["only"].trunc_len == 199

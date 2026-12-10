@@ -96,7 +96,20 @@ MEASUREMENT_METHODS: dict[str,str] = {
 # six-month mesocosm, which changes what the amplicon data can mean.
 EXPERIMENT: dict[str, str] = {
     "mesocosm_count": r"\b\d{1,3}\s+(?:mesocosms?|microcosms?|plots?)\b",
-    "replicates": r"(?:two|three|four|five|six|\d)\s+replicates?",
+    "replicates": r"(?:two|three|four|five|six|\d)\s+replicates?|replicated\s+(?:two|three|four|five|six|\d)\s+times",
+    "treatments": r"\b(?:two|three|four|five|six|seven|eight|nine|ten|\d{1,2})\s+treatments?\b",
+    "storage": r"(?:air[- ]dried[^.]{0,60}|oven[- ]dried[^.]{0,40}|freeze[- ]dried[^.]{0,30}|frozen in liquid nitrogen[^.]{0,80}|kept at\s*(?:[-−]\s*80|[-−]\s*20)\s*°?C[^.]{0,40}|stored at\s*[-−]?\s*\d{1,2}\s*°?C[^.]{0,30}|preserved in\s*(?:2%\s*)?(?:formalin|ethanol|RNAlater)[^.]{0,30})",
+    "library_kit": r"\b(?:Nextera XT|Nextera|TruSeq|KAPA HiFi|AccuPrime|Q5|Phusion)\b[^.]{0,40}",
+    "reference_db": r"\b(?:SILVA|Greengenes|GTDB|UNITE|RDP)\s*(?:v|version)?\s*\d{2,3}(?:\.\d+)?",
+    "classifier": r"\b(?:UCLUST|BLAST|RDP classifier|dada2 assignTaxonomy|QIIME2?\s*nb|naive Bayes|vsearch)\b",
+    "confidence": r"confidence (?:threshold|level)?\s*of\s*\d{2}\s*%|minimum confidence threshold of\s*\d{2}\s*%",
+    "target_gene": r"(?-i:\b(?:16S(?: rRNA)?(?: gene)?(?: V\d)?|18S(?: rRNA)?|ITS[12]?|rpoB|nifH|amoA|nosZ|pmoA)\b)",
+    "pcr_conditions": r"(?:PCR|amplification)[^.]{0,120}(?:°C|cycles?)[^.]{0,80}",
+    "platform_model": r"\b(?:Illumina\s+)?(?:MiSeq|HiSeq\s*\d*|NextSeq\s*\d*|NovaSeq\s*\d*|iSeq\s*\d*|PacBio\s+\w+|Sequel\s*\w*|MinION|Ion Torrent\s*\w*)\b",
+    "sequencing_facility": r"(?:sequenced|sequencing was performed|library preparation and sequencing)[^.]{0,40}(?:at|by)\s+(?:the\s+)?(?:[A-Z][\w&.-]*\s){1,4}(?:University|Institute|Center|Centre|Laboratory|Lab|Hospital|Company|GmbH|Inc)",
+    "read_config": r"(?:paired[- ]end|single[- ]end)[^.]{0,50}|\b2\s*[×x]\s*\d{2,3}\s*bp\b",
+    "basecaller": r"\b(?:MiSeq Reporter|RTA\s*\d?\.?\d*|bcl2fastq\s*\d?\.?\d*|BaseSpace|Dorado|Guppy\s*\d?\.?\d*)\b",
+    "replication": r"(?:three|four|five|six|seven|eight|nine|ten|\d{1,2})\s+(?:replicate|independent)\s+(?:plots?|samples?|mesocosms?|replicates?)",
     "incubation_duration": r"incubated\s+for\s+(?:a\s+total\s+)?(?:\d+|one|two|three|four|five|six)\s+months?"
                            r"|\b\d{1,2}\s+months?\s+of\s+incubation",
     "incubation_temperature": r"(?:room\s+temperature|kept\s+at|maintained\s+at)\s*\(?(\d{1,2})\s*°?C",
@@ -588,6 +601,37 @@ def measurement_details(text: str) -> list[dict]:
                 label = "soil pH" if re.search(r"soil\s+pH", sentence, re.IGNORECASE) else "pH"
             out.append({"variable": label, "method": method, "sentence": sentence[:400]})
     return out
+
+
+WORD_START = re.compile(r"^[A-Za-z0-9]")
+WORD_END = re.compile(r"[A-Za-z0-9]$")
+
+
+def trim_snippet(snippet: str, text: str) -> str:
+    """Cut a snippet back to whole words and mark the cut with an ellipsis.
+
+    A snippet taken from a fixed window starts and ends mid-word ("osm collected", "in-ho"), which
+    reads as a typo rather than a quote. The section is located in the source, then trimmed to whole
+    words with an explicit ellipsis where text continues.
+    """
+    clean = _clean(snippet or "")
+    if not clean:
+        return ""
+    haystack = _clean(text)
+    index = haystack.lower().find(clean.lower())
+    if index < 0:
+        return clean
+    prefix = "…" if index > 0 and haystack[index - 1].isalnum() else ""
+    suffix = ""
+    end_index = index + len(clean)
+    if end_index < len(haystack) and haystack[end_index].isalnum():
+        suffix = "…"
+    body = clean
+    if prefix:
+        body = body.split(" ", 1)[1] if " " in body else body
+    if suffix:
+        body = body.rsplit(" ", 1)[0] if " " in body else body
+    return f"{prefix}{body}{suffix}"
 
 
 def verify(fields: dict, text: str) -> tuple[dict, list[str]]:

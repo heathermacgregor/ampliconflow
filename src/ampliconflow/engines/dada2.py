@@ -44,10 +44,14 @@ if (is.na(threads)) stop("threads must be an integer")
 if (!file.exists(manifest)) stop(paste("manifest not found:", manifest))
 m <- read.delim(manifest, header=FALSE, stringsAsFactors=FALSE)
 samples <- m[[1]]; fq <- m[[2]]
-# The filter parameters come per sample from the pipeline (qc/filters.py), which reads each
-# run's own quality profile. Left at the defaults, every read keeps its low-quality tail and
-# learnErrors learns that tail instead of the amplicon. An older two-column manifest still
-# works: the values then fall back to the same constants the pipeline would have chosen.
+# The filter parameters come from the pipeline (qc/filters.py), which reads each run's own
+# quality profile and then gives every run in one table the shortest length those profiles
+# allow: dada2 compares exact sequences across samples, so a per-run length would split one
+# study into one ASV set for each length. Left at the defaults, every read keeps its
+# low-quality tail and learnErrors learns that tail instead of the amplicon. An older
+# two-column manifest still works: the values then fall back to the constants below.
+# truncLen is still repeated per row because dada2 takes one argument per call in single-end
+# mode, and the rows are equal by construction.
 trunc_len <- if (ncol(m) >= 3) as.integer(m[[3]]) else rep(0L, length(fq))
 max_ee <- if (ncol(m) >= 4) as.numeric(m[[4]]) else rep(2, length(fq))
 # truncQ and minLen are policy, not per-sample measurements, so they stay scalar: the fewer

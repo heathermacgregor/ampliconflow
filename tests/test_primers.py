@@ -164,3 +164,34 @@ def test_anchored_exact_and_internal_rates_are_separate(tmp_path: Path) -> None:
     assert stat.internal_rate == 0.5
     assert report.anchored_rate == 0.5
     assert report.primer_state == "present"
+
+
+def test_primer_ends_reports_one_ended_libraries(tmp_path: Path) -> None:
+    # Only the 3' site is present, which is the PRJEB21351 shape: a 17-mer at the
+    # 5' end would not be called, and the old report still said "present".
+    reads = [CORE + REV_SITE for _ in range(40)]
+    path = write_fastq(tmp_path / "three_prime.fastq", reads)
+    report = primer_qc.check_fastq(path, max_reads=100)
+    assert report.primer_state == "present"
+    assert report.primer_ends == "one"
+
+
+def test_primer_ends_reports_both_ends_when_both_are_present(tmp_path: Path) -> None:
+    reads = [AMPLICON for _ in range(40)]
+    path = write_fastq(tmp_path / "both.fastq", reads)
+    report = primer_qc.check_fastq(path, max_reads=100)
+    assert report.primer_ends == "both"
+
+
+def test_sites_collapses_a_reverse_complement_alias() -> None:
+    stats = (
+        primer_qc.PrimerStat("909F", "forward", 70, 0.7, 0.34, 0.0, 0.0, ends=("5prime",)),
+        primer_qc.PrimerStat("907R", "reverse", 70, 0.7, 0.13, 0.0, 0.0, ends=("5prime",)),
+        primer_qc.PrimerStat("27F", "forward", 40, 0.4, 0.3, 0.0, 0.0, ends=("5prime",)),
+    )
+    report = primer_qc.PrimerReport(
+        path="x", reads_examined=100, window=100, max_mismatches=2, anchor_tolerance=5, stats=stats
+    )
+    sites = report.sites()
+    assert len(sites) == 2
+    assert any(set(group) == {"909F", "907R"} for group in sites)

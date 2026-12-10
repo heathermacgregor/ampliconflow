@@ -1800,8 +1800,8 @@ def _methods_text(manifest, summary: Mapping[str, Any], cohort) -> dict[str, Any
         nonzero = [value for value in truncations if value]
         example = next((entry for entry in filters.values() if isinstance(entry, dict)), {})
         detail = (
-            "Each run's reads were truncated to the length its own per-base quality profile "
-            "allowed (truncLen per run, "
+            "Each table's reads were truncated to one length, the shortest that the runs' own "
+            "per-base quality profiles allowed (truncLen "
             + (
                 f"{min(nonzero)}-{max(nonzero)} bases where truncation applied, "
                 if nonzero

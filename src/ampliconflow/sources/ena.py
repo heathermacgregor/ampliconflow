@@ -688,6 +688,21 @@ class ENASource:
             bundle["project"] = self.fetch_xml("project", project)
         return bundle
 
+    def _report_rows(self, result: str, study_accession: str) -> RawRecord:
+        """All columns for a study level, via `filereport` with fields=all."""
+        params = {
+            "accession": study_accession,
+            "result": result,
+            "fields": "all",
+            "format": "json",
+        }
+        text, url = self._get(f"{self.portal_url}/filereport", params)
+        payload = json.loads(text) if text.strip() else []
+        if self.store is None:
+            return RawRecord(accession=f"{study_accession}-{result}-all", level=result,
+                             url=url, fetched_at="", sha256="", payload=payload)
+        return self.store.put(f"{study_accession}-{result}-all", result, payload, url)
+
     def _study_rows(
         self, result: str, study_accession: str, fields: tuple[str, ...] | None
     ) -> RawRecord:
@@ -720,7 +735,21 @@ class ENASource:
         parse step never loses the original fields.
         """
         study = self.fetch_portal("study", study_accession)
-        runs = self._study_rows("read_run", study_accession, RUN_FIELDS)
+        # Every portal column, not a curated subset: the release must carry the archive
+        # record in full. `search` returns only a default column set, so the report
+        # endpoint is used with fields=all for runs and experiments.
+        try:
+            runs = self._report_rows("read_run", study_accession)
+            experiments_report = self._report_rows("read_experiment", study_accession)
+        except Exception:
+            runs = self._study_rows("read_run", study_accession, None)
+            experiments_report = None
+        if not (isinstance(runs.payload, list) and runs.payload):
+            runs = self._study_rows("read_run", study_accession, None)
+        if experiments_report is not None and not (
+            isinstance(experiments_report.payload, list) and experiments_report.payload
+        ):
+            experiments_report = None
         samples = self._study_rows("sample", study_accession, SAMPLE_FIELDS)
 
         rows = runs.payload if isinstance(runs.payload, list) else []
@@ -730,7 +759,8 @@ class ENASource:
             accession = row.get("run_accession") if isinstance(row, dict) else None
             if accession:
                 bundles[accession] = self.fetch_bundle(accession)
-        return {"study": study, "runs": runs, "samples": samples, "bundles": bundles}
+        return {"study": study, "runs": runs, "samples": samples,
+                "experiments": experiments_report, "bundles": bundles}
 
     # -- parsing (thin, from the raw records) -----------------------------------
 

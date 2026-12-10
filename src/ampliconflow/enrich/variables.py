@@ -334,7 +334,12 @@ def variable_columns(columns: list[str], rows: list[list[str]]) -> list[Variable
                 variable = f"formula {formula}"
                 kind = "formula"
         if not variable:
-            variable = " ".join(str(header).lower().replace("_", " ").split()) or f"column {index + 1}"
+            clean_header = " ".join(str(header).lower().replace("_", " ").split())
+            # Spreadsheet artefacts and unnamed columns are not data; they would otherwise arrive as
+            # "column 1" and be presented as if someone had measured it.
+            if not clean_header or re.fullmatch(r"(column|col|unnamed|field|variable)\s*\d*", clean_header):
+                continue
+            variable = clean_header
             kind = "unclassified"
         values = tuple(row[index] for row in rows if index < len(row))
         parsed = [v for v in values if parse_measurement(v) is not None]

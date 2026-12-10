@@ -91,3 +91,23 @@ def test_a_corrupt_index_does_not_break_every_later_fetch(tmp_path):
     assert store.index().get("X1")  # the first complete object is still read
     store.put("X2", "study", {"b": 2}, "http://example/2")
     assert store.index()["X2"][0]["level"] == "study"
+
+
+def test_run_files_orders_mate_one_before_two(tmp_path):
+    """A run with an unlabelled file plus a _1/_2 pair must not open two mate-1 files."""
+    from ampliconflow.sources.local import RunFiles, _mate_sort_key
+    from pathlib import Path
+
+    names = ["ERR1.fastq.gz", "ERR1_1.fastq.gz", "ERR1_2.fastq.gz"]
+    ordered = [p.name for p in sorted((tmp_path / n for n in names), key=_mate_sort_key)]
+    assert ordered == ["ERR1_1.fastq.gz", "ERR1_2.fastq.gz", "ERR1.fastq.gz"]
+
+    files = RunFiles(
+        accession="ERR1",
+        files=tuple(sorted((tmp_path / n for n in names), key=_mate_sort_key)),
+        layout="PAIRED",
+        read_count=None,
+        read_count_capped=False,
+    )
+    assert files.files[0].name.endswith("_1.fastq.gz")
+    assert files.files[1].name.endswith("_2.fastq.gz")

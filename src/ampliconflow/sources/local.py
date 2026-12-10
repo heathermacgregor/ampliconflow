@@ -60,6 +60,17 @@ _MATE_SUFFIXES = (
 )
 
 
+def _mate_sort_key(path: Path) -> tuple[int, str]:
+    """Order a run's files as mate 1, mate 2, then unlabelled.
+
+    Lexicographic order puts "SRR1.fastq.gz" before "SRR1_1.fastq.gz", so a run
+    carrying an unlabelled file plus a _1/_2 pair was read as two mate-1 files
+    and failed with "mates are out of sync".
+    """
+    _, mate = _split_mate(_run_stem(path))
+    return (0 if mate == 1 else 1 if mate == 2 else 2, path.name)
+
+
 @dataclass(frozen=True)
 class RunFiles:
     """One run's files, as found on disk."""
@@ -90,7 +101,7 @@ class LocalBundle:
         return tuple(
             RunFiles(
                 accession=accession,
-                files=tuple(sorted(paths)),
+                files=tuple(sorted(paths, key=_mate_sort_key)),
                 layout=runs[accession].layout,
                 read_count=runs[accession].read_count,
                 read_count_capped=accession in self.capped,

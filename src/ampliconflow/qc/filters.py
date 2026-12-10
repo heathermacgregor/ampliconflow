@@ -18,6 +18,7 @@ A run with no quality scores is not guessed at; it is left untruncated and says 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -169,3 +170,50 @@ def choose_filter(
     if note:
         reason = f"{reason} ({note})"
     return FilterChoice(trunc_len, max_ee, trunc_q, min_len, reason, evidence)
+
+
+def uniform_truncation(choices: Mapping[str, FilterChoice]) -> dict[str, FilterChoice]:
+    """Give every run in one feature table the same truncation length.
+
+    DADA2 compares exact sequences across samples, so an ASV cut at 163 bases can never
+    match the same amplicon cut at 100. A per-run length therefore does not shorten a read:
+    it splits one study into as many ASV sets as there are lengths. Measured on PRJNA1288356:
+    six runs, six lengths (100, 116, 142, 163, 199, 280), and 38,234 ASVs whose lengths are
+    exactly those six values and nothing else. The table looked large and held nothing shared.
+
+    The rule: the shortest truncation the runs asked for, applied to all of them. A run that
+    wanted no truncation (0) takes the shared length, because cutting it is harmless and
+    leaving it long is what breaks the comparison. When every run wanted 0, the table keeps
+    0. The per-run value and the run that set the minimum stay in the evidence.
+    """
+    if not choices:
+        return {}
+    positive = {name: choice.trunc_len for name, choice in choices.items() if choice.trunc_len > 0}
+    if not positive:
+        return dict(choices)
+    source, shared = min(positive.items(), key=lambda item: (item[1], item[0]))
+    out: dict[str, FilterChoice] = {}
+    for name, choice in choices.items():
+        evidence = dict(choice.evidence)
+        evidence.update(
+            {
+                "per_run_trunc_len": choice.trunc_len,
+                "shared_trunc_len": shared,
+                "shared_set_by": source,
+            }
+        )
+        reason = (
+            f"truncated to {shared} bases, the shortest length the runs asked for "
+            f"(this run: {choice.trunc_len}, minimum set by {source})"
+            if choice.trunc_len != shared
+            else f"truncated to {shared} bases, the shortest length the runs asked for"
+        )
+        out[name] = FilterChoice(
+            trunc_len=shared,
+            max_ee=choice.max_ee,
+            trunc_q=choice.trunc_q,
+            min_len=choice.min_len,
+            reason=f"{choice.reason}; {reason}",
+            evidence=evidence,
+        )
+    return out

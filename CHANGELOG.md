@@ -5,6 +5,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
 
 ## [Unreleased]
 
+### Fixed
+- DADA2 truncation is now chosen per feature table, not per run. DADA2 compares exact
+  sequences across samples, so six runs truncated at 163, 142, 199, 100, 280 and 116 bases
+  produced 38,234 ASVs whose lengths were exactly those six values and nothing else: six ASV
+  sets stacked, with nothing shared between samples. Every run in a table now takes the shortest
+  length the runs' own quality profiles asked for, recorded with the run that set it.
+
 ### Added
 - The manual is four sections: Install, User Guide, API, Examples, plus a More section with
   Getting Started, Glossary, FAQ, About and Version history. The theme is pydata-sphinx-theme,

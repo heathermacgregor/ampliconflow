@@ -339,6 +339,28 @@ def validate_release(release_dir: str | Path) -> list[str]:
                 if column not in count_columns:
                     problems.append(f"tables/{candidate.name}: no {column} column")
 
+    # Row alignment: a table row index must point into samples.parquet. The writer once used
+    # the position in the unfiltered sample list, so any excluded sample shifted every row and
+    # the counts silently disagreed with the metadata.
+    mapping_path = root / "tables" / "sample_index.tsv"
+    samples_present = (root / "samples.parquet").exists()
+    if not samples_present or not count_tables:
+        pass  # other checks report the missing pieces; nothing to align
+    elif not mapping_path.exists():
+        problems.append("tables/sample_index.tsv is missing: row alignment cannot be verified")
+    else:
+        rows = [line.split("\t") for line in mapping_path.read_text().splitlines()[1:]]
+        indices = [int(part[0]) for part in rows if part and part[0].isdigit()]
+        sample_rows = len(formats.read_table(root / "samples.parquet").get("sample_accession", []))
+        if indices and max(indices) >= sample_rows:
+            problems.append(f"tables/sample_index.tsv points past the {sample_rows} sample rows")
+        for candidate in count_tables:
+            values = formats.read_table(candidate).get("sample_index", [])
+            highest = max(values) if values else -1
+            if highest >= sample_rows:
+                problems.append(f"{candidate.name}: sample_index {highest} is outside the "
+                                f"{sample_rows} rows of samples.parquet")
+
     if (root / "samples.parquet").exists():
         samples = formats.read_table(root / "samples.parquet")
         for value in set(samples.get("geo_source", [])):

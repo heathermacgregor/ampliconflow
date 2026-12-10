@@ -98,7 +98,7 @@ def _target_gene(label: str | None) -> TargetGene | None:
         if member.value == label:
             return member
     return None
-from .qc.filters import FilterChoice, choose_filter
+from .qc.filters import FilterChoice, choose_filter, uniform_truncation
 from .qc.primers import PrimerReport
 from .qc.reads import ReadStats
 from .qc.span import read_uc as read_uc_placements
@@ -1068,6 +1068,25 @@ def run_pipeline(
                     reason=f"reads could not be profiled ({type(error).__name__}), no truncation",
                 )
 
+    # A feature table compares exact sequences across its samples, so every run in one table
+    # must be truncated to the same length (qc/filters.py:uniform_truncation). One study-wide
+    # length would cut a short-amplicon group to fit a long one, so the length is shared inside
+    # each method group, which is the unit that shares a table.
+    shared_trunc: dict[str, int] = {}
+    if feature_filters:
+        if cohort.mixed:
+            for accessions_in_group in table_groups(verdicts.values()).values():
+                subset_filters = {
+                    accession: feature_filters[accession]
+                    for accession in accessions_in_group
+                    if accession in feature_filters
+                }
+                for accession, choice in uniform_truncation(subset_filters).items():
+                    shared_trunc[accession] = choice.trunc_len
+        else:
+            for accession, choice in uniform_truncation(feature_filters).items():
+                shared_trunc[accession] = choice.trunc_len
+
     # A figure a person can read at a glance: the read-length distribution before and after
     # trimming, with the truncation length this run will be denoised at marked on it. Written
     # as SVG (qc/figures.py) because neither machine has a plotting library installed.
@@ -1092,7 +1111,7 @@ def run_pipeline(
                 ReadStats(**before_payload),
                 after,
                 title=f"{accession}: read length before and after trimming",
-                trunc_len=getattr(choice, "trunc_len", None) or None,
+                trunc_len=shared_trunc.get(accession) or None,
                 footer=(getattr(choice, "reason", "") or "")[:120],
             ),
         )
@@ -1103,6 +1122,17 @@ def run_pipeline(
     def _feature_stages(
         engine_name: str, subset: dict[str, Path], target: Path
     ) -> features.FeatureRun:
+        group_filters = (
+            uniform_truncation(
+                {
+                    accession: feature_filters[accession]
+                    for accession in subset
+                    if accession in feature_filters
+                }
+            )
+            if feature_filters
+            else None
+        )
         return features.run_feature_stages(
             subset,
             target,
@@ -1118,7 +1148,7 @@ def run_pipeline(
             runner=engine_runner,
             finder=engine_finder,
             threads=threads,
-            filters=feature_filters,
+            filters=group_filters,
             with_tree=True,
         )
 
