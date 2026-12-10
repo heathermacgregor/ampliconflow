@@ -3,10 +3,10 @@
 import math
 import random
 
-from analysis import (ALPHA_CATEGORIES, alpha_diversity, analyse, beta_rarefaction,
+from ampliconflow.analysis import (ALPHA_CATEGORIES, alpha_diversity, analyse, beta_rarefaction,
                       fisher_alpha, group_tests, jaccard, levins_niche_breadth,
                       niche_overlap, pca, pcoa, permanova, permdisp, rarefaction_curve)
-from transforms import bray_curtis
+from ampliconflow.transforms import bray_curtis
 
 
 def test_pcoa_line():

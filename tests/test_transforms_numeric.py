@@ -2,7 +2,7 @@
 
 import math
 
-from transforms import (alr, clr, css, ilr, relative, rle, tmm, tss, bray_curtis,
+from ampliconflow.transforms import (alr, clr, css, ilr, relative, rle, tmm, tss, bray_curtis,
                         prevalence_filter)
 
 

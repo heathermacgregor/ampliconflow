@@ -993,7 +993,7 @@ def test_the_release_states_its_methods_from_its_own_record(tmp_path):
     methods = summary["methods"]
     text = methods["text"]
     assert "dada2 1.38.0" in text
-    assert "truncLen per run" in text and "253" in text
+    assert "truncated to one length" in text and "253" in text
     assert "expected errors" in text
     assert str(reference) in text and "0.8" in text
     assert "mafft --auto + fasttree -nt" in text

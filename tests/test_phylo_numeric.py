@@ -2,8 +2,8 @@
 
 import math
 
-from analysis import faith_pd_table, permanova_model, unifrac
-from transforms import bray_curtis
+from ampliconflow.analysis import faith_pd_table, permanova_model, unifrac
+from ampliconflow.transforms import bray_curtis
 
 # ((A:1,B:1):1,(C:2,D:2):1) has total length 1+1+1+2+2+1 = 8.
 TREE = "((A:1,B:1):1,(C:2,D:2):1);"
@@ -77,7 +77,7 @@ def test_permanova_model_matches_single_factor():
         table[f"s{i}"] = {"f1": 80 + (i % 4), "f2": 20 if group == "A" else 90}
         meta[f"s{i}"] = {"group": group}
     distances, _ = bray_curtis(table)
-    from analysis import permanova
+    from ampliconflow.analysis import permanova
     single = permanova(distances, [meta[s]["group"] for s in table], permutations=99, seed=2)
     model = permanova_model(distances, {"group": [meta[s]["group"] for s in table]},
                             permutations=99, seed=2)
