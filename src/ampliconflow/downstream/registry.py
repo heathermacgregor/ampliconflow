@@ -55,7 +55,7 @@ def derive_group_columns(samples: Any, *, min_distinct: int = GROUP_MIN_DISTINCT
                 values <= lower, labels[0], np.where(values <= upper, labels[1], labels[2])
             )
             edges = {"tertile_low": lower, "tertile_high": upper}
-        banded = [None if pd.isna(value) else str(band) for value, band in zip(values, banded)]
+        banded = [None if pd.isna(value) else str(band) for value, band in zip(values, banded, strict=True)]
         column = f"{name}{GROUP_SUFFIX}"
         samples[column] = banded
         added[column] = {"source": name, "bands": list(labels), "edges": edges}
