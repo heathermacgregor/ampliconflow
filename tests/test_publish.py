@@ -1052,3 +1052,10 @@ def test_qc_reports_are_keyed_by_run_not_by_file_stem(tmp_path):
     assert reports["SRR1"]["gate"]["passed"] is True
     assert "SRR1.trimmed" not in reports
     assert reports["SRR2"]["gate"]["passed"] is False
+
+
+def test_a_stage_suffix_is_not_part_of_the_release_identity() -> None:
+    """A reads directory named PRJNA1288356_trimmed published a dataset of that name."""
+    from ampliconflow.sources.local import study_accession_from
+
+    assert study_accession_from("PRJNA1288356_trimmed") == "PRJNA1288356"

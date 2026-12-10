@@ -115,6 +115,16 @@ class LocalBundle:
 # count table and would have become a sample ID in a release.
 STAGE_SUFFIXES = (".trimmed", ".merged", ".filt", ".filtered", ".merge", ".trim")
 
+# A directory named for the study plus a stage, `PRJNA1288356_trimmed`, is still that study.
+# Without this the release was published as dataset `PRJNA1288356_trimmed`.
+_ACCESSION_PREFIX = re.compile(r"^(PRJ[A-Z]{2}\d+|SAM[A-Z]?\d+|SR[RP]\d+|ERR\d+|DRR\d+)")
+
+
+def study_accession_from(text: str) -> str:
+    """The accession at the start of a directory or file name, when there is one."""
+    match = _ACCESSION_PREFIX.match(text)
+    return match.group(1) if match else text
+
 
 def _run_stem(path: Path) -> str:
     """File name with the sequence suffix removed, leaving any mate suffix in place."""
@@ -204,7 +214,7 @@ def read_samplesheet(path: str | Path, *, read_cap: int = DEFAULT_READ_CAP) -> L
     runs: list[Run] = []
     files: dict[str, tuple[Path, ...]] = {}
     capped: set[str] = set()
-    study_accession = sheet.stem
+    study_accession = study_accession_from(sheet.stem)
 
     for line, row in rows:
         accession = _cell(row, columns, "sample")
@@ -277,7 +287,7 @@ def discover(
         accession, _ = _split_mate(_run_stem(candidate))
         grouped.setdefault(accession, []).append(candidate)
 
-    study_accession = study_accession or directory.name
+    study_accession = study_accession or study_accession_from(directory.name)
     samples: list[Sample] = []
     runs: list[Run] = []
     files: dict[str, tuple[Path, ...]] = {}
