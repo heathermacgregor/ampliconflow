@@ -91,6 +91,31 @@ def taxonomy_by_group(features: pd.DataFrame | None) -> dict[str, dict]:
     return out
 
 
+def _floats(values) -> list[float]:
+    """Numbers from a table column, skipping the holes a release legitimately carries.
+
+    `value == value` was the only guard, which filters NaN and lets None through; a release
+    built from a stage-suffixed run had None in `qc_trim_reads` and the whole post-release QC
+    died on `float(None)`.
+    """
+    out: list[float] = []
+    for value in values:
+        if value is None or isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)):
+            if value == value:
+                out.append(float(value))
+            continue
+        text = str(value).strip()
+        if not text:
+            continue
+        try:
+            out.append(float(text))
+        except ValueError:
+            continue
+    return out
+
+
 def release_qc(context) -> ReleaseQC:
     """Run every post-release check against the release the context was built from."""
     qc = ReleaseQC()
@@ -435,7 +460,7 @@ def extended_checks(context) -> list[Check]:
     # Read quality and length: the release records QC statistics per sample, and the ASV
     # lengths stand in for read length because the reads themselves are not released.
     if "qc_q30_rate" in samples.columns:
-        q30 = [float(value) for value in samples["qc_q30_rate"].tolist() if value == value]
+        q30 = _floats(samples["qc_q30_rate"].tolist())
         if q30:
             low = sum(1 for value in q30 if value < 0.7)
             out.append(Check(
@@ -453,7 +478,7 @@ def extended_checks(context) -> list[Check]:
             f"ASV length median {np.median(lengths):.0f} bp, {min(lengths)} to {max(lengths)} "
             f"bp across {len(lengths)} sequences"))
     elif "qc_length_median" in samples.columns:
-        values = [float(value) for value in samples["qc_length_median"].tolist() if value == value]
+        values = _floats(samples["qc_length_median"].tolist())
         out.append(Check("read_length", "pass" if values else "not_recorded",
                          f"median read length {np.median(values):.0f} bp" if values
                          else "no length recorded"))
@@ -470,7 +495,7 @@ def extended_checks(context) -> list[Check]:
             f"{spread:.2f} of the median"))
 
     if "qc_trim_reads" in samples.columns:
-        after = [float(value) for value in samples["qc_trim_reads"].tolist() if value == value]
+        after = _floats(samples["qc_trim_reads"].tolist())
         if after:
             out.append(Check(
                 "post_quality_read_count", "pass",
@@ -634,7 +659,7 @@ def qc_figures(context, qc: ReleaseQC, out_dir: str | Path) -> dict:
         threshold_label="1,000 read floor")
     samples = context.samples
     if "qc_q30_rate" in samples.columns:
-        q30 = [float(value) for value in samples["qc_q30_rate"].tolist() if value == value]
+        q30 = _floats(samples["qc_q30_rate"].tolist())
         if q30:
             panels["qc_quality"] = histogram_panel(
                 q30, title_text="Share of bases at Q30 or better", x_label="Q30 share",
@@ -722,7 +747,7 @@ def release_qc_light(root: str | Path) -> ReleaseQC:
         f"{n_samples} samples, {n_features:,} count rows ({source})"))
 
     depths = summary.get("reads_per_sample") or {}
-    values = [float(value) for value in depths.values()] if isinstance(depths, dict) else []
+    values = _floats(depths.values()) if isinstance(depths, dict) else []
     if values:
         empty = sum(1 for value in values if value <= 0)
         qc.checks.append(Check(

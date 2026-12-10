@@ -6,6 +6,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Fixed
+- `publish` keys each run's QC payload by the run accession from the manifest, not by the
+  report file stem. A run built from `SRR1.trimmed.fastq.gz` has `SRR1.trimmed.json` on disk and
+  `SRR1` in the table, so every lookup missed and a study whose six runs all passed QC was
+  refused with "qc_pass_rate (0/6 passed, floor=0.9)".
+- The post-release QC no longer converts a hole to a number. `float(None)` in
+  `qc_trim_reads` stopped the whole check set on a release with no trim record; the numeric
+  columns now share one converter that skips None, NaN, blanks and booleans.
 - A primer may name a region only when it is anchored in at least 10 percent of the reads
   examined. On PRJNA1288356, U341F and Bakt_341F hit 0.9 percent of reads with one mismatch and
   no exact match, and that labelled two runs V3 while the alignment span could anchor nothing:

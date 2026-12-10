@@ -114,3 +114,10 @@ def test_a_failed_trim_is_a_failure(tmp_path) -> None:
     qc = release_qc(context_for_release(root))
     assert qc.verdict == "fail"
     assert "failed 1" in _checks(qc)["primer_trimming"].detail
+
+
+def test_none_in_a_column_is_not_a_number() -> None:
+    """A release with no trim record carried None in qc_trim_reads and crashed the QC."""
+    from ampliconflow.downstream.postqc import _floats
+
+    assert _floats([None, 5, "7.5", float("nan"), "", True]) == [5.0, 7.5]

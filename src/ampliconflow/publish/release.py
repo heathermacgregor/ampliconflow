@@ -397,6 +397,30 @@ def _tree_newick(run_dir: Path) -> str | None:
     return None
 
 
+def _qc_reports_by_run(
+    run_dir: str | Path, per_run: dict[str, str]
+) -> dict[str, dict[str, Any]]:
+    """QC payloads keyed by run accession, falling back to the file stem for old runs.
+
+    A run whose reads came from a stage-suffixed file is `SRR1.trimmed.json` on disk and `SRR1`
+    in the table. Keyed by stem, every lookup missed and a whole study reported 0 of 6 runs
+    passed, which refuses the release.
+    """
+    reports: dict[str, dict[str, Any]] = {}
+    known = set()
+    for run, path in per_run.items():
+        report_path = Path(path)
+        if report_path.is_file():
+            reports[run] = formats.read_json(report_path)
+            known.add(report_path.stem)
+    qc_dir = Path(run_dir) / "qc"
+    if qc_dir.is_dir():
+        for report_path in sorted(qc_dir.glob("*.json")):
+            if report_path.stem not in known:
+                reports.setdefault(report_path.stem, formats.read_json(report_path))
+    return reports
+
+
 def write_release(
     run_dir: Path,
     out_dir: Path,
@@ -514,11 +538,7 @@ def write_release(
     # but every run carries its method group and the summary states the mixture.
     cohort = cohorts.cohort_report(verdicts.values())
     method_group_of = {run: key.label for key, runs_ in cohort.groups.items() for run in runs_}
-    qc_reports: dict[str, dict[str, Any]] = {}
-    qc_dir = run_dir / "qc"
-    if qc_dir.is_dir():
-        for report_path in sorted(qc_dir.glob("*.json")):
-            qc_reports[report_path.stem] = formats.read_json(report_path)
+    qc_reports = _qc_reports_by_run(run_dir, run_manifest.per_run or {})
 
     # Which samples this release carries, and which it drops. A sample below the publication
     # depth floor, or one whose every run failed its own quality gate, is excluded and named

@@ -1036,3 +1036,19 @@ def test_the_methods_sentence_states_the_truncation_method():
         }
     )
     assert "truncLen 163 bases" in shared
+
+
+def test_qc_reports_are_keyed_by_run_not_by_file_stem(tmp_path):
+    """`SRR1.trimmed.json` on disk must answer for run `SRR1`, or every run looks failed."""
+    from ampliconflow.publish.release import _qc_reports_by_run
+
+    qc = tmp_path / "qc"
+    qc.mkdir()
+    formats.write_json(qc / "SRR1.trimmed.json", {"gate": {"passed": True}})
+    formats.write_json(qc / "SRR2.json", {"gate": {"passed": False}})
+
+    reports = _qc_reports_by_run(tmp_path, {"SRR1": str(qc / "SRR1.trimmed.json")})
+
+    assert reports["SRR1"]["gate"]["passed"] is True
+    assert "SRR1.trimmed" not in reports
+    assert reports["SRR2"]["gate"]["passed"] is False
