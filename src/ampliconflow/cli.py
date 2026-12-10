@@ -762,11 +762,20 @@ def run(
                 fg="yellow",
                 err=True,
             )
+    else:
+        # A run that produced no table is not a successful run, however clean the QC was.
+        click.secho(
+            "no feature table was produced: the denoise stage did not finish or found no "
+            "features; the manifest notes and the stage log say which",
+            fg="yellow", err=True)
     click.echo(f"manifest -> {result.out / 'manifest.json'}")
     if not result.passed:
         click.echo("gate failed for at least one run")
         if not ignore_gate:
             raise SystemExit(1)
+    if (result.manifest.feature_table is None and result.manifest.exit_status != 0
+            and not ignore_gate):
+        raise SystemExit(1)
 
 
 @main.command()
