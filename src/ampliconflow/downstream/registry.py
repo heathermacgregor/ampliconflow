@@ -337,6 +337,28 @@ def _reduced(context: Context, limit: int = 400):
     keep.sort()
     return context.counts[:, keep], [context.features[index] for index in keep]
 
+def _network_note(result: dict) -> str | None:
+    """The estimator's note, plus the fact that decides how to read Q.
+
+    A graph in 47 pieces has a high modularity for the obvious reason: each piece can be its
+    own community. PRJEB52689 reported Q 0.958 on 100 nodes and 47 components, which is a
+    statement about fragmentation, not about modules.
+    """
+    note = result.get("note")
+    components = result.get("components")
+    modules = result.get("community_count")
+    if not components or components < 2 or not modules:
+        return note
+    if modules >= components:
+        extra = (
+            f"{components} disconnected components and {modules} communities: Q is computed "
+            "over the components, so read it beside the component count and not as evidence "
+            "of modular structure"
+        )
+        return f"{note}; {extra}" if note else extra
+    return note
+
+
 def _network(context: Context) -> dict:
     from .network import cooccurrence_network
 
@@ -352,7 +374,7 @@ def _network(context: Context) -> dict:
             "modules": result.get("community_count"),
             "modularity": result.get("modularity"),
             "min_abs_r": result.get("min_abs_r"), "fdr": result.get("fdr"),
-            "note": result.get("note")}
+            "note": _network_note(result)}
 
 
 def _spieceasi(context: Context) -> dict:

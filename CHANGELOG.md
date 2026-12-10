@@ -6,6 +6,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Fixed
+- The network analysis reported the module count under the key `modularity`, so a 100 node
+  graph with 10 communities printed "modularity: 10". It now reports `modules` as the count and
+  `modularity` as Q, computed with networkx over the communities. Caught on PRJEB52689, where
+  the corrected Q is 0.958 over 47 disconnected components: the note now says that a graph in
+  47 pieces has a high Q because each piece is its own community, not because it is modular.
 - The DADA2 denoise now writes `denoise.log` beside the run as it works. Before this, the
   engine's output went into a pipe and appeared only if the stage failed, so a ninety minute
   denoise and a hung one looked the same from outside. `engines.run_streamed` writes each line

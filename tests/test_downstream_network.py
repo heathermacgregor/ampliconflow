@@ -88,3 +88,13 @@ def test_modularity_is_q_and_modules_is_a_count() -> None:
     assert -1.0 <= out["modularity"] <= 1.0
     # a single community has no modular structure, so Q is zero, not the number of nodes
     assert out["modularity"] == 0.0
+
+
+def test_a_fragmented_graph_says_why_its_modularity_is_high() -> None:
+    from ampliconflow.downstream.registry import _network_note
+
+    note = _network_note({"note": "spearman", "components": 47, "community_count": 47})
+
+    assert "47 disconnected components" in note
+    assert "not as evidence of modular structure" in note
+    assert _network_note({"note": "spearman", "components": 2, "community_count": 1}) == "spearman"
