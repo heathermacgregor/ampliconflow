@@ -187,7 +187,9 @@ def _markdown_value(key, value, indent: str = "") -> list[str]:
         out = [f"{indent}- {key}:"]
         for record in value:
             label = record.get("factor") or record.get("metric") or record.get("pair")
-            if label and "levels" in record:
+            if label and record.get("type") == "continuous":
+                label = f"{label} (continuous)"
+            elif label and "levels" in record:
                 label = f"{label} ({record['levels']} levels)"
             if label and record.get("diagnostic"):
                 label = f"{label} [diagnostic]"
