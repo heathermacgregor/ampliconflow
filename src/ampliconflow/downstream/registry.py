@@ -346,7 +346,11 @@ def _network(context: Context) -> dict:
         return {"skipped": result.get("reason", "network not estimable")}
     return {"edges": result.get("edges", 0), "nodes": result.get("nodes", 0),
             "density": result.get("density"), "components": result.get("components"),
-            "modularity": None if not result.get("communities") else len(result["communities"]),
+            # `modules` is a count; `modularity` is Q. The old key reported the count under
+            # the name modularity, so a release could show "modularity: 10" for a graph whose
+            # Q was 0.3. Caught on PRJEB52689, 10 December 2026.
+            "modules": result.get("community_count"),
+            "modularity": result.get("modularity"),
             "min_abs_r": result.get("min_abs_r"), "fdr": result.get("fdr"),
             "note": result.get("note")}
 

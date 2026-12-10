@@ -111,6 +111,18 @@ def cooccurrence_network(
         if graph.number_of_edges()
         else []
     )
+    modularity = (
+        round(
+            float(
+                nx.community.modularity(
+                    graph, [set(community) for community in communities], weight="weight"
+                )
+            ),
+            4,
+        )
+        if len(communities) > 1
+        else 0.0
+    )
     degrees = dict(graph.degree())
     hubs = sorted(degrees.items(), key=lambda item: (-item[1], item[0]))[:10]
     return {
@@ -128,6 +140,7 @@ def cooccurrence_network(
         "mean_degree": round(float(np.mean(list(degrees.values()))), 3) if degrees else 0.0,
         "communities": communities[:10],
         "community_count": len(communities),
+        "modularity": modularity,
         "hubs": [{"feature": name, "degree": degree} for name, degree in hubs],
         "edges_table": edges,
         "graph_gml": "\n".join(nx.generate_gml(graph)) if graph.number_of_nodes() else "",

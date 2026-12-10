@@ -77,3 +77,14 @@ def test_graph_and_edges_are_written(tmp_path) -> None:
 
 def test_write_network_is_quiet_when_there_is_nothing_to_write(tmp_path) -> None:
     assert write_network({"available": False}, tmp_path) == {}
+
+
+def test_modularity_is_q_and_modules_is_a_count() -> None:
+    """PRJEB52689 reported "modularity: 10" for a 100 node graph, which was the module count."""
+    out = cooccurrence_network(community(), ["a", "b", "c", "noise"])
+
+    assert isinstance(out["community_count"], int)
+    assert isinstance(out["modularity"], float)
+    assert -1.0 <= out["modularity"] <= 1.0
+    # a single community has no modular structure, so Q is zero, not the number of nodes
+    assert out["modularity"] == 0.0
