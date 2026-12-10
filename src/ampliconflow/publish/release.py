@@ -64,7 +64,7 @@ MANUAL_METADATA_KEYS = (
 
 
 def merge_manual_metadata(
-    columns: dict[str, list[Any]], sheet_path: str | Path
+    columns: dict[str, list[Any]], sheet_path: str | Path, *, key: str | None = None
 ) -> tuple[dict[str, list[Any]], dict[str, Any]]:
     """Merge a hand-collected table into the sample rows, keyed on the accession it carries.
 
@@ -85,8 +85,17 @@ def merge_manual_metadata(
     if not rows:
         raise ConfigError(f"metadata sheet has no rows: {path}")
     frame = {name: list(values) for name, values in columns.items()}
-    key = next((candidate for candidate in MANUAL_METADATA_KEYS if candidate in frame
-                and candidate in rows[0]), None)
+    if key is not None:
+        if key not in rows[0]:
+            raise ConfigError(f"metadata sheet has no column {key!r}: {path}")
+        if key not in frame:
+            raise ConfigError(
+                f"the release has no column {key!r} to match on; choose one of "
+                + ", ".join(name for name in MANUAL_METADATA_KEYS if name in frame)
+            )
+    else:
+        key = next((candidate for candidate in MANUAL_METADATA_KEYS if candidate in frame
+                    and candidate in rows[0]), None)
     if key is None:
         raise ConfigError(
             "metadata sheet needs one of these key columns present in the release: "
@@ -516,6 +525,7 @@ def write_release(
     max_unclassified: float = 1.0,
     fail_on_warnings: tuple[str, ...] = (),
     metadata_path: str | Path | None = None,
+    metadata_key: str | None = None,
 ) -> dict[str, Any]:
     """Convert one pipeline run directory into the contract layout. Returns the manifest."""
     run_dir = Path(run_dir)
@@ -1019,7 +1029,9 @@ def write_release(
     }
     manual_record: dict[str, Any] | None = None
     if metadata_path is not None:
-        sample_frame, manual_record = merge_manual_metadata(sample_frame, metadata_path)
+        sample_frame, manual_record = merge_manual_metadata(
+            sample_frame, metadata_path, key=metadata_key
+        )
         kept = out / "metadata" / "manual" / Path(metadata_path).name
         kept.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(metadata_path, kept)

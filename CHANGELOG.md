@@ -52,6 +52,9 @@ Format follows Keep a Changelog; versioning follows SemVer.
   recorded in `processing.truncation`, and the release states which method produced the table.
 
 ### Added
+- `--metadata-key` names the column the sheet is matched on. Without it the first accession
+  column the sheet and the release share is used; with it, any column that both sides carry
+  works, and a column the release does not have is refused with the list of usable ones.
 - `ampflow publish --metadata sheet.tsv` merges a hand-collected metadata table into the
   release samples, matched on `sample_accession`, `biosample_accession`, `run_accession` or
   `sample_alias`. Columns that do not exist are added, empty cells are filled, and the merge is

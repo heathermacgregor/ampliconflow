@@ -1086,3 +1086,17 @@ def test_manual_metadata_is_merged_by_accession(tmp_path):
     assert report["columns_added"] == ["metal_ppm"]
     assert report["key"] == "sample_accession"
     assert len(report["sha256"]) == 64
+
+
+def test_the_metadata_key_can_be_named_explicitly(tmp_path):
+    """A sheet keyed on a lab column must be usable without renaming it to an accession."""
+    from ampliconflow.publish.release import merge_manual_metadata
+
+    columns = {"sample_accession": ["S1", "S2"], "lab_code": ["JC1", "JC2"], "depth_cm": [None, None]}
+    sheet = tmp_path / "meta.tsv"
+    sheet.write_text("lab_code\tdepth_cm\nJC2\t30\n")
+
+    frame, report = merge_manual_metadata(columns, sheet, key="lab_code")
+
+    assert report["key"] == "lab_code"
+    assert frame["depth_cm"] == [None, "30"]

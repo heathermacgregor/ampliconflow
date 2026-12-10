@@ -1434,6 +1434,12 @@ def merge(cfg, r1, r2, destination, min_overlap, mismatches, error_rate, max_rea
     type=click.Path(exists=True, path_type=str),
     help="TSV/CSV of hand-collected sample metadata, keyed on an accession column",
 )
+@click.option(
+    "--metadata-key",
+    "metadata_key",
+    default=None,
+    help="Column to match the metadata sheet on (default: the first accession column)",
+)
 @click.pass_obj
 def publish(
     cfg,
@@ -1450,6 +1456,7 @@ def publish(
     publication,
     site_dir,
     metadata_path,
+    metadata_key,
 ):
     """Convert a pipeline run directory into the web release layout (contract v0.1)."""
     from .pipeline import read_manifest
@@ -1494,6 +1501,7 @@ def publish(
         # stays blocking: it is a correctness signal, not a length guess.
         fail_on_warnings=("adapter read-through",) if strict_release else (),
         metadata_path=metadata_path,
+        metadata_key=metadata_key,
     )
     counts = manifest["counts"]
     click.echo(
