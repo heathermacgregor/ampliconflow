@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..models import QcVerdict
 
@@ -141,16 +141,23 @@ def _region_split_justified(
     total = sum(len(runs) for runs in groups.values())
     if not total:
         return False, "no runs"
-    declared = any(
-        (verdict.subfragment_source or "inferred") == "declared" for verdict in verdicts
-    )
+    # A declared region was once enough, on its own, to justify any split: one run with a
+    # declared V4 and forty inferred V5 runs produced two tables. On PRJEB45286 that left 843
+    # of 2090 releases carrying more than one region group and 749 carrying a group of three
+    # runs or fewer. A declaration now has to be contradicted by another declaration to
+    # outvote the counts.
+    declared_regions = {
+        verdict.subfragment
+        for verdict in verdicts
+        if (verdict.subfragment_source or "inferred") == "declared"
+    }
     by_region: dict[str | None, int] = defaultdict(int)
     for key, runs in groups.items():
         by_region[key.subfragment] += len(runs)
     small = [region for region, count in by_region.items()
              if count < MIN_SPLIT_RUNS or count / total < MIN_SPLIT_SHARE]
-    if declared:
-        return True, "the region is declared in the metadata or the paper"
+    if len(declared_regions) > 1:
+        return True, "two or more regions are declared, so the split is part of the design"
     if small:
         named = ", ".join(f"{region or 'unknown'} {by_region[region]}" for region in small)
         return False, (f"the region is inferred and the split is unbalanced ({named}); "
@@ -195,8 +202,13 @@ def table_groups(
 class CohortReport:
     """The method composition of a study or selection."""
 
+    # The runs' own method signatures, for reporting: region shares and the uncomparable runs
+    # come from these.
     groups: dict[MethodKey, tuple[str, ...]]
     total_runs: int
+    # The groups that become tables. A region split can be refused, in which case one table
+    # holds runs whose reported regions differ.
+    tables: dict[MethodKey, tuple[str, ...]] = field(default_factory=dict)
     # True when the runs disagree on a region but the split was refused, and why.
     split_suppressed: bool = False
     split_reason: str | None = None
@@ -207,7 +219,8 @@ class CohortReport:
 
     @property
     def mixed(self) -> bool:
-        return len(self.groups) > 1
+        """Whether this study becomes more than one feature table."""
+        return len(self.tables or self.groups) > 1
 
     @property
     def region_coverage(self) -> float:
@@ -270,22 +283,32 @@ class CohortReport:
 
 
 def cohort_report(verdicts: Iterable[QcVerdict]) -> CohortReport:
-    """Summarise the method composition of a set of run verdicts."""
-    groups = group_by_method(verdicts)
+    """Summarise the method composition of a set of run verdicts.
+
+    The groups here are the ones that become tables, not the raw method keys. Reporting the raw
+    keys let a release say "one table is kept" while listing two groups, so a reader could see
+    a split that the pipeline had already refused to make.
+    """
+    verdict_list = list(verdicts)
+    groups = group_by_method(verdict_list)
+    tables = table_groups(verdict_list)
     total = sum(len(runs) for runs in groups.values())
     hints: dict[str, int] = {}
-    for verdict in verdicts:
+    for verdict in verdict_list:
         hint = fingerprint_chemistry(verdict)
         if hint:
             hints[hint] = hints.get(hint, 0) + 1
-    suppressed = False
+    suppressed = len(tables) < len(groups)
     reason = None
     if len({key.subfragment for key in groups}) > 1:
-        verdict_list = list(verdicts)
         justified, reason = _region_split_justified(verdict_list, groups)
-        suppressed = not justified
+        if justified:
+            reason = None
+        else:
+            suppressed = True
     return CohortReport(
         groups=groups,
+        tables=tables,
         total_runs=total,
         split_suppressed=suppressed,
         split_reason=reason,

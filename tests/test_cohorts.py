@@ -29,7 +29,7 @@ def test_single_method_is_not_mixed() -> None:
 
 def test_two_methods_are_reported_separately() -> None:
     verdicts = [verdict(f"V4_{i}", "V4", ("806R", "U515F")) for i in range(6)]
-    verdicts += [verdict("V34_1", "V3-V4", ("341F", "806R"))]
+    verdicts += [verdict(f"V34_{i}", "V3-V4", ("341F", "806R")) for i in range(6)]
     report = cohorts.cohort_report(verdicts)
 
     assert report.mixed is True
@@ -40,14 +40,17 @@ def test_two_methods_are_reported_separately() -> None:
     assert "do not aggregate" in lines[0]
 
 
-def test_tiny_groups_are_named_not_dropped() -> None:
+def test_a_tiny_region_group_is_merged_and_says_so() -> None:
+    """One odd run used to become its own table; it now stays in the table, and the report
+    states that the split was refused."""
     verdicts = [verdict(f"V4_{i}", "V4", ("806R", "U515F")) for i in range(20)]
     verdicts += [verdict("ODD_1", "V3-V4", ("341F", "806R"))]
     report = cohorts.cohort_report(verdicts)
 
-    uncomparable = report.uncomparable_runs()
-    assert uncomparable == ("ODD_1",)
-    assert any("cannot be compared directly" in line for line in cohorts.evidence_lines(report))
+    assert report.mixed is False
+    assert report.split_suppressed is True
+    assert len(next(iter(report.tables.values()))) == 21
+    assert report.uncomparable_runs() == ()
 
 
 def test_verdicts_without_a_call_group_together() -> None:
@@ -230,11 +233,44 @@ def test_a_balanced_inferred_region_still_splits() -> None:
     assert len(groups) == 2
 
 
-def test_a_declared_region_splits_even_when_small() -> None:
+def test_one_declared_region_no_longer_splits_off_a_small_group() -> None:
+    """One declaration outvoted twenty inferred runs; the counts now win unless two regions
+    are declared."""
     small = verdict("B1", "V3-V4", ("341F", "806R"))
     small = small.model_copy(update={"subfragment_source": "declared"})
     verdicts = ([verdict(f"A{i}", "V4", ("806R", "U515F")) for i in range(20)] + [small])
 
     groups = cohorts.table_groups(verdicts)
 
-    assert len(groups) == 2
+    assert len(groups) == 1
+
+
+def test_one_declared_region_does_not_split_off_a_few_inferred_runs() -> None:
+    """The pattern behind 843 split releases: one declaration outvoted the counts."""
+    verdicts = []
+    for i in range(8):
+        v = verdict(f"A{i}", "V4", ("806R", "U515F"))
+        verdicts.append(v.model_copy(update={"subfragment_source": "declared"}))
+    verdicts += [verdict(f"B{i}", "V5", ("907R", "U515F")) for i in range(3)]
+
+    report = cohorts.cohort_report(verdicts)
+
+    assert report.mixed is False
+    assert len(report.tables) == 1
+    assert len(report.groups) == 2  # the runs still report their own regions
+    assert report.split_suppressed is True
+
+
+def test_two_declared_regions_still_split_even_when_one_is_small() -> None:
+    verdicts = []
+    for i in range(8):
+        v = verdict(f"A{i}", "V4", ("806R", "U515F"))
+        verdicts.append(v.model_copy(update={"subfragment_source": "declared"}))
+    for i in range(2):
+        v = verdict(f"B{i}", "V3-V4", ("341F", "806R"))
+        verdicts.append(v.model_copy(update={"subfragment_source": "declared"}))
+
+    report = cohorts.cohort_report(verdicts)
+
+    assert report.mixed is True
+    assert len(report.groups) == 2

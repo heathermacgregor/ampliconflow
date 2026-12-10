@@ -6,6 +6,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Fixed
+- Region-based table splitting no longer lets one declared region outvote the counts. Any run
+  with a declared subfragment used to justify a split, so a study with eight declared V4 runs and
+  three inferred V5 runs became two tables. Across the 2090 releases on Lawrencium, 843 carried
+  more than one region group for one marker and 749 carried a group of three runs or fewer. A
+  split now needs two declared regions, or every group large enough to compare. The cohort
+  report also lists the tables the pipeline will build, not the raw method keys, so a report can
+  no longer say "one table is kept" while showing two groups.
 - The network analysis reported the module count under the key `modularity`, so a 100 node
   graph with 10 communities printed "modularity: 10". It now reports `modules` as the count and
   `modularity` as Q, computed with networkx over the communities. Caught on PRJEB52689, where
