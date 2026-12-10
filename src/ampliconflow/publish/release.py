@@ -453,7 +453,9 @@ def write_release(
     # One ENA study can be processed as several independent sets (different regions or
     # batches), each its own file and release. The dataset id names the release; the study
     # accession stays a separate field so the site can group the variants later.
-    dataset = dataset_id or run_manifest.dataset_id or run_manifest.study_accession
+    dataset = study_accession_from(
+        dataset_id or run_manifest.dataset_id or run_manifest.study_accession
+    )
     study_accession = study_accession_from(run_manifest.study_accession or dataset)
     release_title = title or dataset
 
