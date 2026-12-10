@@ -148,3 +148,14 @@ def test_tags_carry_their_stratum_and_rule() -> None:
     assert by_metric["post_qc_depth"]["verdict"] == "fail"  # 19 reads against a 10k floor
     assert by_metric["genus_assignment"]["verdict"] == "warn"
     assert all(tag["rule"] and tag["reason"] for tag in tags)
+
+
+def test_poly_g_is_a_chemistry_warning_not_a_failure() -> None:
+    import pandas as pd
+
+    from ampliconflow.downstream.tagging import _poly_g_tag
+
+    assert _poly_g_tag(pd.DataFrame({"qc_poly_g_rate": [0.25, 0.35]}), "x")["verdict"] == "warn"
+    assert _poly_g_tag(pd.DataFrame({"qc_poly_g_rate": [0.01]}), "x")["verdict"] == "pass"
+    missing = _poly_g_tag(pd.DataFrame({"other": [1]}), "x")
+    assert missing["verdict"] == "not_recorded"

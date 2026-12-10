@@ -59,6 +59,47 @@ def _tag(metric: str, value: Any, anchor: str, verdict: str, rule: str, stratum:
             "rule": rule, "stratum": stratum, "reason": reason}
 
 
+def _poly_g_tag(samples, stratum: str) -> dict[str, Any]:
+    """Poly-G is a two-colour artefact: expected there, suspicious elsewhere.
+
+    A cycle with no signal is called G on NextSeq, NovaSeq and MiniSeq, so a library that ends
+    in long G runs is normal for that chemistry. On four-colour instruments the same pattern is
+    not an artefact and must not be trimmed away.
+    """
+    rate = None
+    for column in ("qc_poly_g_rate", "poly_g_rate"):
+        if column in samples.columns:
+            values = _numbers(samples[column].tolist())
+            if values:
+                rate = float(np.median(values))
+                break
+    if rate is None:
+        return _tag("poly_g_signature", None, "expected on two-channel chemistry; warn above 10%",
+                    "not_recorded", "chemistry-bound: never a failure",
+                    stratum, "the release carries no per-sample poly-G rate")
+    high = rate > 0.10
+    return _tag("poly_g_signature", round(rate, 4),
+                "expected on two-channel chemistry; warn above 10%",
+                "warn" if high else "pass",
+                "chemistry-bound: never a failure, and never trimmed on four-colour data",
+                stratum,
+                "share of reads ending in a G-run; trim only when the chemistry is two-channel")
+
+
+def _numbers(values) -> list[float]:
+    out: list[float] = []
+    for value in values:
+        if value is None:
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if number == number:
+            out.append(number)
+    return out
+
+
 def quality_tags(context) -> dict[str, Any]:
     """Tags for one release, computed from its own table and metadata."""
     counts = np.asarray(context.counts, dtype=float)
@@ -137,6 +178,7 @@ def quality_tags(context) -> dict[str, Any]:
              "within region stratum: V4 resolves less than full-length",
              region or "region unknown",
              f"share of features assigned at least to genus; phylum coverage {phylum / n_features:.1%}"),
+        _poly_g_tag(samples, stratum),
         _tag("sparsity", round(float(sparsity), 4), "within environment and depth stratum",
              "not_compared", "corpus-relative; no baseline loaded",
              stratum,
