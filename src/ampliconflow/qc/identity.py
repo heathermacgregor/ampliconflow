@@ -369,6 +369,10 @@ class IdentityCall:
     rate: float
     evidence: tuple[str, ...]
     marker: str = "16S"
+    # Set when the call rested on primer evidence alone: the marker is asserted by the
+    # primer sites and not confirmed by an alignment against a reference. A reader (and
+    # the release) should treat a primer-only call as weaker than an alignment-backed one.
+    warning: str | None = None
 
 
 def identity_call(
@@ -448,7 +452,17 @@ def identity_call(
                 "primers are absent from the read ends, so primer evidence cannot "
                 "confirm 16S here; use --16s-method signature for trimmed libraries",
             )
-        return IdentityCall(method="primer", call=call, rate=rate, evidence=evidence, marker=marker)
+        warning = None
+        if call in (positive, negative):
+            warning = (
+                f"{marker} identity rests on primer evidence only; it is not confirmed "
+                "by an alignment against a reference"
+            )
+            evidence += (warning,)
+        return IdentityCall(
+            method="primer", call=call, rate=rate, evidence=evidence, marker=marker,
+            warning=warning,
+        )
 
     if signature is None:
         raise ValueError("signature method needs a signature report")

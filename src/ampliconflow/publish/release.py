@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import json
 import math
 import re
 import shutil
@@ -377,6 +378,23 @@ def install_release(
             raise ConfigError(f"no {filename} in {release_dir}")
         (dest / filename).write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
     return dest
+
+
+def _tree_newick(run_dir: Path) -> str | None:
+    """The run's tree as text, when one exists, so phylogenetic metrics can be computed."""
+    for candidate in (run_dir / "tree" / "tree.nwk", run_dir / "tree" / "tree.nwk.gz"):
+        if not candidate.is_file():
+            continue
+        try:
+            if candidate.suffix == ".gz":
+                import gzip
+
+                with gzip.open(candidate, "rt", encoding="utf-8") as handle:
+                    return handle.read()
+            return candidate.read_text(encoding="utf-8")
+        except OSError:
+            return None
+    return None
 
 
 def write_release(
@@ -1609,9 +1627,46 @@ def write_release(
                 + "; ".join(f"{item['check']} ({item['detail']})" for item in failed)
             )
 
+    # Downstream statistics are part of the release, not something the web builder adds.
+    # The stage writes analysis/ and records its own chain; a missing numpy or R produces a
+    # summary that says "skipped" and the release still builds.
+    analysis_summary: dict[str, Any] | None = None
+    try:
+        from ..analysis_stage import write_analysis
+
+        # The count table is keyed by run accession; the analyses need samples, so the
+        # aggregated per-sample vectors are rebuilt here and controls are left out.
+        # `_aggregate` returns per-sample dicts, but the type is not part of its contract, so
+        # both a mapping and a vector are accepted rather than assuming one.
+        analysis_counts: dict[str, dict[str, int]] = {}
+        for sample, vector in zip(samples, per_sample):
+            if sample in control_set:
+                continue
+            if isinstance(vector, dict):
+                analysis_counts[sample] = {fid: int(value) for fid, value in vector.items()
+                                           if value}
+            else:
+                analysis_counts[sample] = {fid: int(value)
+                                           for fid, value in zip(feature_ids, vector) if value}
+        analysis_summary = write_analysis(
+            out,
+            analysis_counts,
+            sample_rows,
+            tree_newick=_tree_newick(run_dir),
+        )
+    except Exception as error:  # noqa: BLE001 - an annex must not lose the release
+        analysis_summary = {"status": "failed", "reason": f"{type(error).__name__}: {error}"}
+
     # The alignment and the tree travel with the table. UniFrac and Faith's PD need a tree,
     # and a consumer should not have to rebuild an alignment this pipeline already made with
     # tools it recorded. Absent when the tools were not installed; the note says so.
+    # Republishing into a directory that already holds a release must not hash the
+    # previous run's generated files: they are rewritten below, so their recorded hash
+    # would describe bytes that no longer exist. Deleting them before the scan is the
+    # deterministic fix; the name filter on the scan alone was not enough.
+    for stale in ("checksums.txt", "ro-crate-metadata.json", "provenance.jsonl"):
+        (out / stale).unlink(missing_ok=True)
+
     files = [
         {
             "path": str(item.relative_to(out)),
@@ -1619,7 +1674,17 @@ def write_release(
             "sha256": formats.sha256_file(item),
         }
         for item in sorted(out.rglob("*"))
-        if item.is_file() and item.name != "manifest.json"
+        # Files this function writes after the list is built must not be hashed here:
+        # republishing into an existing release directory picked up the previous
+        # checksums.txt and ro-crate-metadata.json, hashed the stale versions, then rewrote
+        # them, and validation failed with a size and sha mismatch against its own manifest.
+        if item.is_file()
+        and item.name not in {
+            "manifest.json",
+            "checksums.txt",
+            "ro-crate-metadata.json",
+            "provenance.jsonl",
+        }
     ]
 
     # RO-Crate 1.1: the release wrapped as a citable research object (every file hashed, the
@@ -1648,6 +1713,27 @@ def write_release(
     ampliconflow_version = (
         pipeline_version or run_manifest.tool_versions.get("ampliconflow") or __version__
     )
+    # Provenance: every step the run recorded, carried into the release as its own file and
+    # named in the manifest. A reader can then trace a number to the tool, its version, the
+    # parameters, the input hashes and the time it ran, without trusting the release.
+    from ..provenance import RECORD_NAME as _PROVENANCE_NAME
+    from ..provenance import load as _load_provenance
+
+    provenance_steps = _load_provenance(run_dir)
+    provenance_entry = None
+    if provenance_steps:
+        provenance_path = out / _PROVENANCE_NAME
+        provenance_path.write_text(
+            "\n".join(json.dumps(step) for step in provenance_steps) + "\n", encoding="utf-8"
+        )
+        provenance_entry = {
+            "path": _PROVENANCE_NAME,
+            "bytes": provenance_path.stat().st_size,
+            "sha256": formats.sha256_file(provenance_path),
+            "steps": len(provenance_steps),
+        }
+        files.append(provenance_entry)
+
     manifest = {
         "dataset_id": dataset,
         "study_accession": study_accession,
@@ -1666,6 +1752,14 @@ def write_release(
         "citation": citation,
         "files": files,
     }
+    if analysis_summary is not None:
+        manifest["analysis"] = analysis_summary
+    if provenance_entry is not None:
+        manifest["provenance"] = {
+            "path": provenance_entry["path"],
+            "sha256": provenance_entry["sha256"],
+            "steps": provenance_entry["steps"],
+        }
     if quality is not None:
         manifest["quality"] = quality
     formats.write_json(out / MANIFEST_NAME, manifest, pretty_under_bytes=None)

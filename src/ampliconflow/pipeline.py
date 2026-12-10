@@ -773,6 +773,23 @@ def run_pipeline(
     limits = thresholds or gate_module.Thresholds()
     out_dir = Path(out)
     (out_dir / QC_DIR).mkdir(parents=True, exist_ok=True)
+    # RF-1: when the caller gives no identity reference, use the registered reference for
+    # the marker, so a 16S run is checked against gsr-full and an ITS run against UNITE
+    # without the caller naming it. A marker with no registered reference (COI, the
+    # functional genes without one) keeps None, and the release then records no
+    # comparability reference (the gate skips an unclaimed one).
+    if identity_ref is None:
+        from . import config as _config
+        from .errors import ConfigError as _ConfigError
+        from .qc import marker as _marker
+        from .refs import taxonomy as _taxonomy
+
+        _rules = _marker.rules_for(marker)
+        if _rules is not None and _rules.reference:
+            try:
+                identity_ref = _taxonomy.resolve(_rules.reference, _config.DEFAULT_ROOT)
+            except _ConfigError:
+                identity_ref = None
     bundle = discover(source, study_accession=study_accession)
 
     outcomes: list[RunOutcome] = []

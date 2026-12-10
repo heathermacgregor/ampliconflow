@@ -133,7 +133,7 @@ def quality_checks(
     # RF-1: a release that claims comparability names a full-length comparability reference
     # separately from the region/taxonomy reference, each with a hash. Checked only when the
     # processing block carries the field (a pipeline run always does).
-    if "comparability_reference" in processing:
+    if processing.get("comparability_reference"):
         comparability = processing.get("comparability_reference")
         comparability_hash = processing.get("comparability_reference_sha256")
         add(

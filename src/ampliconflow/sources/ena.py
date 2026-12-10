@@ -25,6 +25,7 @@ import csv
 import io
 import json
 import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import date, timedelta
 from pathlib import Path
@@ -416,7 +417,7 @@ class ENASource:
 
     def _sra_rows(self, study_accession: str) -> tuple[list[dict[str, Any]], str]:
         """A study's runs from NCBI SRA, in the portal `read_run` row shape."""
-        search, _ = self._get(
+        search, _ = self._get_json(
             f"{NCBI_EUTILS}/esearch.fcgi",
             {
                 "db": "sra",
@@ -426,7 +427,7 @@ class ENASource:
                 "sort": "accession",
             },
         )
-        ids = json.loads(search).get("esearchresult", {}).get("idlist", [])
+        ids = search.get("esearchresult", {}).get("idlist", [])
         rows: list[dict[str, Any]] = []
         url = f"{NCBI_EUTILS}/esearch.fcgi"
         for start in range(0, len(ids), 200):
@@ -462,8 +463,7 @@ class ENASource:
 
     def _browser_study_row(self, accession: str) -> tuple[list[dict[str, Any]], str]:
         """A study record from the ENA browser summary API."""
-        text, url = self._get(f"{SUMMARY_URL}/{accession}")
-        data = json.loads(text)
+        data, url = self._get_json(f"{SUMMARY_URL}/{accession}")
         summaries = data.get("summaries") or [{}]
         summary = summaries[0]
         return (
@@ -499,6 +499,43 @@ class ENASource:
             self.cache.put(key, text, url=str(response.request.url))
         return text, str(response.request.url)
 
+    def _get_json(
+        self, url: str, params: dict | None = None, *, attempts: int = 5
+    ) -> tuple[Any, str]:
+        """Fetch a JSON body, retrying a malformed one.
+
+        The ENA portal API intermittently truncates a response under load: a JSON
+        array that never closes, so `json.loads` fails on the missing bracket. Retry
+        the live fetch on a decode error, and never store a body that will not parse,
+        since a fragment in the cache would fail every later read of the same URL. A
+        cached entry that is itself malformed is treated as a miss.
+        """
+        key = cache_key(url, params)
+        canonical = url if not params else f"{url}?{urlencode(sorted(params.items()))}"
+        last: Exception | None = None
+        for attempt in range(1, attempts + 1):
+            if attempt == 1 and self.cache is not None:
+                cached = self.cache.get(key)
+                if cached is not None:
+                    try:
+                        return json.loads(cached), canonical
+                    except json.JSONDecodeError:
+                        pass  # a poisoned entry: ignore it and fetch afresh
+            response = http_get(self.client, url, params)
+            text = response.text
+            try:
+                parsed = json.loads(text)
+            except json.JSONDecodeError as error:
+                last = error
+                if attempt < attempts:
+                    time.sleep(0.5 * (2 ** (attempt - 1)))
+                continue
+            if self.cache is not None:
+                self.cache.put(key, text, url=str(response.request.url))
+            return parsed, str(response.request.url)
+        assert last is not None
+        raise last
+
     # -- fetching ---------------------------------------------------------------
 
     def fetch_portal(
@@ -513,13 +550,13 @@ class ENASource:
         if fields:
             params["fields"] = ",".join(fields)
         try:
-            text, url = self._get(f"{self.portal_url}/filereport", params)
+            payload, url = self._get_json(f"{self.portal_url}/filereport", params)
         except httpx.HTTPStatusError as error:
             if error.response.status_code not in RETRY_STATUS:
                 raise
             rows, url = self._fallback_rows(PORTAL_RESULT.get(level, level), accession, fields)
             return self._keep(accession, level, rows, url)
-        return self._keep(accession, level, json.loads(text), url)
+        return self._keep(accession, level, payload, url)
 
     def fetch_xml(self, level: str, accession: str) -> RawRecord:
         """Fetch one browser-XML record (project, submission), keeping the raw text."""
@@ -541,6 +578,27 @@ class ENASource:
             attributes=dict(record["attributes"]),
         )
 
+    def _xml_records(self, accessions: list[str], parse) -> list[dict[str, Any]]:
+        """Parse the XML for a comma-joined accession request, isolating an unknown one.
+
+        The ENA XML API answers 404 for the whole request when any single accession is
+        unknown, so one stale accession used to fail the study. On a 404 bisect the
+        chunk: a request that parses yields its records, and a lone accession that
+        still 404s is skipped, because it does not exist.
+        """
+        try:
+            text, _ = self._get(f"{self.xml_url}/{','.join(accessions)}")
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code != 404:
+                raise
+            if len(accessions) == 1:
+                return []
+            mid = len(accessions) // 2
+            return self._xml_records(accessions[:mid], parse) + self._xml_records(
+                accessions[mid:], parse
+            )
+        return list(parse(text))
+
     def fetch_samples_xml(
         self,
         accessions: list[str],
@@ -557,8 +615,8 @@ class ENASource:
         samples: list[Sample] = []
         for start in range(0, len(accessions), batch):
             chunk = accessions[start : start + batch]
-            text, url = self._get(f"{self.xml_url}/{','.join(chunk)}")
-            for record in parse_sample_xml(text):
+            url = f"{self.xml_url}/{','.join(chunk)}"
+            for record in self._xml_records(chunk, parse_sample_xml):
                 if not record["accession"]:
                     continue
                 self._keep(record["accession"], "sample", record["xml"], url)
@@ -586,8 +644,8 @@ class ENASource:
         records: list[dict[str, Any]] = []
         for start in range(0, len(accessions), batch):
             chunk = accessions[start : start + batch]
-            text, url = self._get(f"{self.xml_url}/{','.join(chunk)}")
-            for record in parse_experiment_xml(text):
+            url = f"{self.xml_url}/{','.join(chunk)}"
+            for record in self._xml_records(chunk, parse_experiment_xml):
                 if not record["accession"]:
                     continue
                 self._keep(record["accession"], "experiment", record["xml"], url)
@@ -644,13 +702,13 @@ class ENASource:
         if fields:
             params["fields"] = ",".join(fields)
         try:
-            text, url = self._get(f"{self.portal_url}/search", params)
+            payload, url = self._get_json(f"{self.portal_url}/search", params)
         except httpx.HTTPStatusError as error:
             if error.response.status_code not in RETRY_STATUS:
                 raise
             rows, url = self._fallback_rows(result, study_accession, fields)
             return self._keep(study_accession, result, rows, url)
-        return self._keep(study_accession, result, json.loads(text), url)
+        return self._keep(study_accession, result, payload, url)
 
     def fetch_study_bundle(
         self, study_accession: str, *, max_runs: int | None = None
@@ -752,10 +810,10 @@ class ENASource:
             "query": " AND ".join(conditions),
             "limit": str(limit),
         }
-        text, url = self._get(f"{self.portal_url}/search", params)
         if fmt == "json":
-            rows = json.loads(text)
+            rows, url = self._get_json(f"{self.portal_url}/search", params)
         else:
+            text, url = self._get(f"{self.portal_url}/search", params)
             rows = list(csv.DictReader(io.StringIO(text), delimiter="\t"))
         if keep:
             self._keep("search", "read_run", rows, url)

@@ -79,8 +79,17 @@ def test_a_low_chimera_rate_passes() -> None:
     assert any(c["check"] == "chimera_rate" and c["passed"] for c in verdict["checks"])
 
 
-def test_a_missing_comparability_reference_fails_when_recorded() -> None:
+def test_a_null_comparability_reference_is_not_a_claim() -> None:
+    # A marker with no registered reference (ITS, nifH, COI, the functional genes) records
+    # null, which is not a claim of comparability, so the gate does not raise the check.
     processing = {**_calls()["processing"], "comparability_reference": None}
+    verdict = quality_checks(**_calls(processing=processing))
+    assert verdict["passed"] is True
+    assert not any(c["check"] == "comparability_reference" for c in verdict["checks"])
+
+
+def test_a_claimed_comparability_reference_without_a_hash_fails() -> None:
+    processing = {**_calls()["processing"], "comparability_reference": "silva.udb"}
     verdict = quality_checks(**_calls(processing=processing))
     assert verdict["passed"] is False
     assert any(

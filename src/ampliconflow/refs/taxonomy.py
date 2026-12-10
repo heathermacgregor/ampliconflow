@@ -173,6 +173,66 @@ KNOWN: dict[str, Reference] = {
         needs="taxonomy",
         manual=True,
     ),
+    "nifh": Reference(
+        name="nifh",
+        description=(
+            "DiazoTIME nifH/D/K nucleotide reference (GTDB r214 taxonomy), converted to "
+            "SINTAX (identity and taxonomy use)."
+        ),
+        region="nifH",
+        url="https://zenodo.org/records/15311397",
+        filename="nifh.sintax.fasta",
+        udb_filename="nifh.sintax.udb",
+        layout="inline",
+        ranked="prefixed",
+        marker="nifH",
+        needs="taxonomy",
+        manual=True,
+    ),
+    "nosz": Reference(
+        name="nosz",
+        description="nosZ clade I/II reference (zhengxf88 nitrogen-sulfur gene database), already SINTAX",
+        region="nosZ",
+        url="https://raw.githubusercontent.com/zhengxf88/nitrogen-sulfur-gene-database/main/K00376_nosZ.sintax.gz",
+        filename="nosz.sintax.fasta",
+        udb_filename="nosz.sintax.udb",
+        layout="inline",
+        ranked="prefixed",
+        marker="nosZ",
+        needs="taxonomy",
+    ),
+    "mcra": Reference(
+        name="mcra",
+        description=(
+            "mcrA reference (Vasileiadis update_mcrA_db, NCBI nt curated). Download the "
+            "archive by hand and convert the dada2 variant with tools/dada2_to_sintax.py."
+        ),
+        region="mcrA",
+        url="https://github.com/SotiriosVasileiadis/update_mcrA_db",
+        filename="mcra.sintax.fasta",
+        udb_filename="mcra.sintax.udb",
+        layout="inline",
+        ranked="prefixed",
+        marker="mcrA",
+        needs="taxonomy",
+        manual=True,
+    ),
+    "amoa": Reference(
+        name="amoa",
+        description=(
+            "Custom amoA reference built from NCBI Nucleotide (amoA[Gene], 600-1200 bp "
+            "records) with each sequence lineage; built by tools/build_amoa_reference.py."
+        ),
+        region="amoA",
+        url="https://www.ncbi.nlm.nih.gov/nuccore/?term=amoA%5BGene%5D+AND+600:1200%5BSLEN%5D",
+        filename="amoa.sintax.fasta",
+        udb_filename="amoa.sintax.udb",
+        layout="inline",
+        ranked="prefixed",
+        marker="amoA",
+        needs="taxonomy",
+        manual=True,
+    ),
 }
 
 

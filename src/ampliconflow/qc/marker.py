@@ -40,6 +40,7 @@ _COMPILED: dict[str, tuple[re.Pattern[str], ...]] = {
 }
 
 _SIXTEEN_S = re.compile(r"\b16\s?s\b|small subunit|ssu rrna|\brrna gene\b", re.IGNORECASE)
+_SIXTEEN_STRICT = re.compile(r"\b16\s?s\b", re.IGNORECASE)
 
 
 def markers_from_text(text: str | None) -> list[str]:
@@ -53,18 +54,31 @@ def markers_from_text(text: str | None) -> list[str]:
     ]
 
 
-def non_16s_marker(text: str | None) -> str | None:
-    """The first non-16S marker the text names, or None.
+def foreign_marker(text: str | None, expected: str = "16S") -> str | None:
+    """A marker the text names that is not `expected`, or None.
 
-    Returns None when the text also says "16S": the run declares 16S, so the marker word is
-    describing the community, not the amplicon.
+    So `--marker` decides which runs to drop before the download: a run whose own text names
+    a different marker (18S beside a 16S study, chitinase beside 16S) is dropped. Text that
+    also names the expected marker is left alone, because the marker word describes the
+    community, not the amplicon.
     """
-    named = markers_from_text(text)
-    if not named:
+    if not text:
         return None
-    if text and _SIXTEEN_S.search(text):
+    named = list(markers_from_text(text))
+    if expected == "16S":
+        if _SIXTEEN_S.search(text):
+            return None
+        return named[0] if named else None
+    if _SIXTEEN_STRICT.search(text) and "16S" not in named:
+        named.append("16S")
+    if expected in named:
         return None
-    return named[0]
+    return named[0] if named else None
+
+
+def non_16s_marker(text: str | None) -> str | None:
+    """The first marker the text names that is not 16S, or None (kept for other callers)."""
+    return foreign_marker(text, "16S")
 
 
 # A marker's own rules, so the pipeline stops hard-coding 16S where it decides whether a
@@ -97,16 +111,31 @@ RULES: dict[str, MarkerRules] = {
         "gsr-full",
         taxonomy_ref="silva",
     ),
-    "ITS": MarkerRules("ITS", ("primer", "alignment"), False, "its-spacer", taxonomy_ref="unite"),
-    "18S": MarkerRules("18S", ("primer", "alignment"), False, "ssu-vregion"),
+    "ITS": MarkerRules(
+        "ITS", ("primer", "alignment"), False, "its-spacer", reference="unite",
+        taxonomy_ref="unite",
+    ),
+    "18S": MarkerRules("18S", ("primer", "alignment"), False, "ssu-vregion", taxonomy_ref="silva"),
     "23S": MarkerRules("23S", ("primer", "alignment"), False, "lsu-vregion"),
     "COI": MarkerRules("COI", ("primer", "alignment"), False, "none"),
     "chitinase": MarkerRules("chitinase", ("primer", "alignment"), False, "none"),
-    "nifH": MarkerRules("nifH", ("primer", "alignment"), False, "none"),
+    "nifH": MarkerRules(
+        "nifH", ("primer", "alignment"), False, "none", reference="nifh",
+        taxonomy_ref="nifh",
+    ),
     "rpoB": MarkerRules("rpoB", ("primer", "alignment"), False, "none"),
-    "mcrA": MarkerRules("mcrA", ("primer", "alignment"), False, "none"),
-    "amoA": MarkerRules("amoA", ("primer", "alignment"), False, "none"),
-    "nosZ": MarkerRules("nosZ", ("primer", "alignment"), False, "none"),
+    "mcrA": MarkerRules(
+        "mcrA", ("primer", "alignment"), False, "none", reference="mcra",
+        taxonomy_ref="mcra",
+    ),
+    "amoA": MarkerRules(
+        "amoA", ("primer", "alignment"), False, "none", reference="amoa",
+        taxonomy_ref="amoa",
+    ),
+    "nosZ": MarkerRules(
+        "nosZ", ("primer", "alignment"), False, "none", reference="nosz",
+        taxonomy_ref="nosz",
+    ),
     "nirK": MarkerRules("nirK", ("primer", "alignment"), False, "none"),
     "cbbL": MarkerRules("cbbL", ("primer", "alignment"), False, "none"),
 }

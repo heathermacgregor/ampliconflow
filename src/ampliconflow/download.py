@@ -22,7 +22,7 @@ import httpx
 from .errors import SourceError
 from .mirrors import DEFAULT_FASTERQ, fetch_run_from_ncbi
 from .models import Run
-from .qc.marker import markers_from_text
+from .qc.marker import foreign_marker
 
 PART_SUFFIX = ".part"
 DEFAULT_RETRIES = 3
@@ -68,13 +68,10 @@ def select_runs(
         # A mixed-marker study says so in its own text: PRJNA188932 declares 12 chitinase
         # runs beside 14 16S ones, all AMPLICON. Dropped before the download, like the
         # strategy filter, because the cost is the download (qc/marker.py).
-        # A mixed-marker study says so in its own text. The run is dropped only when the
-        # text names a marker other than the one this batch is processing, so an 18S batch
-        # keeps its 18S runs and an ITS batch keeps its ITS runs.
-        others = [m for m in markers_from_text(run.description) if m != expected_marker] if marker_gate else []
-        if others:
+        foreign = foreign_marker(run.description, expected_marker) if marker_gate else None
+        if foreign:
             dropped.append(
-                (run.accession, f"the run's own text names {others[0]}, not {expected_marker}")
+                (run.accession, f"the run's own text names {foreign}, not {expected_marker}")
             )
             continue
         if max_reads_per_run and run.read_count and run.read_count > max_reads_per_run:
