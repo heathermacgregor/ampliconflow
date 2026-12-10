@@ -668,10 +668,25 @@ def release_qc_light(root: str | Path) -> ReleaseQC:
     except Exception:
         summary = {}
     counts = summary.get("counts") or {}
+    n_samples = int(counts.get("samples") or len(samples))
+    n_features = int(counts.get("features") or 0)
+    source = "summary.json"
+    if not n_features:
+        # A release can lack summary.json and still carry a good table. Counting rows from the
+        # parquet metadata is cheap and does not load the matrix.
+        table = sorted((root / "tables").glob("*.parquet"))
+        if table:
+            try:
+                import pyarrow.parquet as pq
+
+                rows = pq.ParquetFile(table[0]).metadata.num_rows
+                n_features = int(rows)
+                source = f"{table[0].name} metadata"
+            except Exception:
+                pass
     qc.checks.append(Check(
-        "matrix_present", "pass" if counts.get("features") and counts.get("samples") else "fail",
-        f"{counts.get('samples', 0)} samples x {counts.get('features', 0)} features "
-        f"(from summary.json)"))
+        "matrix_present", "pass" if n_features and n_samples else "fail",
+        f"{n_samples} samples, {n_features:,} count rows ({source})"))
 
     depths = summary.get("reads_per_sample") or {}
     values = [float(value) for value in depths.values()] if isinstance(depths, dict) else []
