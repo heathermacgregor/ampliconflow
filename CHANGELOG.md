@@ -52,6 +52,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
   recorded in `processing.truncation`, and the release states which method produced the table.
 
 ### Added
+- `analyse` writes `plain_report.md` and `plain_report.html` beside the numbers: one block per
+  analysis with the figure, a plain-language reading of the result, and the caveat that limits
+  it. The reading is generated from the result objects, so it cannot drift from the numbers.
+  R2 is explained before p, a small effect with a small p is called detectable and not material,
+  and a skipped analysis states its reason.
 - `analyse` writes `analysis/quality_tags.json`: for each metric the value, the anchor, the
   stratum, the rule, and a verdict. Depth floors are per amplicon and biomass class (V4 high
   biomass 10k, V3-V4 15k, low biomass 5k, full length 5k); Good's coverage warns below 0.90 and

@@ -960,14 +960,23 @@ def analyse(cfg, release, analysis_name, run_everything, list_only, as_json, out
     )
     markdown_path, json_path = write_analysis_report(results, context, target,
                                                      release_qc=release_qc)
+    figures: dict[str, str] = {}
     if not no_figures:
         from .downstream.render import render_panels
 
         rendered = render_panels(context, Path(target) / "figures")
+        figures = dict(rendered.written)
         for name, path in rendered.written.items():
             click.echo(f"figure: {path}")
         for name, reason in rendered.skipped.items():
             click.echo(f"figure skipped: {name} ({reason})")
+    # The plain-language report reads the same results and the same figures, so the reading
+    # and the numbers beside it cannot drift apart.
+    from .downstream.plainreport import write_plain_report
+
+    plain_md, plain_html = write_plain_report(results, target, figures)
+    click.echo(f"plain report: {plain_md}")
+    click.echo(f"plain report: {plain_html}")
     if as_json:
         click.echo(json.dumps(results, indent=2, default=float))
         return

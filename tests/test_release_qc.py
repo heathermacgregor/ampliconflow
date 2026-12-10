@@ -159,3 +159,26 @@ def test_poly_g_is_a_chemistry_warning_not_a_failure() -> None:
     assert _poly_g_tag(pd.DataFrame({"qc_poly_g_rate": [0.01]}), "x")["verdict"] == "pass"
     missing = _poly_g_tag(pd.DataFrame({"other": [1]}), "x")
     assert missing["verdict"] == "not_recorded"
+
+
+def test_the_plain_report_explains_and_embeds(tmp_path) -> None:
+    """The report must carry the reading, not only the number, and the figure beside it."""
+    from ampliconflow.downstream.plainreport import write_plain_report
+
+    results = [
+        {"analysis": "alpha", "status": "ran",
+         "result": {"observed_median": 200.0, "shannon_median": 4.5}},
+        {"analysis": "dynamics", "status": "skipped", "result": {"skipped": "no repeated subjects"}},
+    ]
+    svg = tmp_path / "figures" / "alpha_observed.svg"
+    svg.parent.mkdir()
+    svg.write_text("<svg xmlns='http://www.w3.org/2000/svg'></svg>")
+
+    md, html = write_plain_report(results, tmp_path, {"alpha_observed": svg})
+    text = md.read_text()
+    page = html.read_text()
+
+    assert "200 features" in text
+    assert "Richness counts features" in text
+    assert "no repeated subjects" in text
+    assert "<svg" in page
