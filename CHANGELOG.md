@@ -320,6 +320,11 @@ reference, per-run warnings surfaced).
   samples whose rows the paper prints differently.
 
 ### Changed
+- The plain report now opens with a narrative: samples and features, the median diversity, how
+  many columns separate diversity and which is strongest, which column explains the most beta
+  distance and what share, and how many rarefaction curves have flattened. A short "how to read
+  this" glossary follows, the column inventory moved to an appendix, and the per-column
+  statements are one compact sentence per column instead of three repeated explanations.
 - `ampflow publish` takes a pipeline run directory, not an h5ad: it reads the run
   manifest, the feature table under `table/` and (when present) the ingested
   `metadata/<study>.runs.json` / `.samples.json`, and writes the web release contract

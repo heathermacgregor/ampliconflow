@@ -206,8 +206,6 @@ def test_alpha_and_beta_get_one_element_per_column(tmp_path) -> None:
     text = md.read_text()
 
     assert "Diversity by site" in text
-    assert "Shannon measures richness weighted by evenness" in text
-    assert "the groups differ on it" in text and "q = 0.020" in text
+    assert "site (3 groups): shannon differs" in text and "q 0.020" in text
     assert "Beta diversity by site" in text
-    assert "Aitchison measures difference in log-ratios" in text
-    assert "R2 0.200, large" in text
+    assert "Aitchison R² 0.200" in text

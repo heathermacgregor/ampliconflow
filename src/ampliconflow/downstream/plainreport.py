@@ -125,25 +125,43 @@ def _slug(name: str) -> str:
 
 def _alpha_section(result: dict, factors: dict) -> list[dict[str, Any]]:
     blocks = []
-    for name, cell in (result.get("by_factor") or {}).items():
+    ordered = sorted(
+        ((result.get("by_factor") or {}).items()),
+        key=lambda item: min((test.get("q") if test.get("q") is not None else 1.0)
+                             for test in ((item[1].get("tests") or {}).values())) or 1.0,
+    )
+    for name, cell in ordered:
         if _is_diagnostic(name):
             continue
         tests = cell.get("tests") or {}
         lines = []
+        parts = []
+        changed = []
         for metric in ("observed", "shannon", "evenness"):
             test = tests.get(metric)
             if not test:
                 continue
             q = test.get("q")
+            parts.append(f"{metric} q {_fmt_p(q)}")
+            if q is not None and q < 0.05:
+                changed.append((metric, test))
+        groups_word = f"{cell['levels']} groups"
+        if changed:
+            named = ", ".join(metric for metric, _ in changed)
+            verb = "differ" if len(changed) > 1 else "differs"
             lines.append(
-                f"{metric.capitalize()} measures {METRIC_MEANING[metric]}. Across the "
-                f"{cell['levels']} levels of {name}, the groups {_significant(q)} on it "
-                f"(q = {_fmt_p(q)}, effect {test['effect']:.2f}, {_effect_words(test['effect'])})."
+                f"{name} ({groups_word}): {named} {verb}"
+                + ("; the other metrics do not" if len(changed) < len(parts) else "")
+                + f" ({'; '.join(parts)})."
+            )
+        else:
+            lines.append(
+                f"{name} ({groups_word}): no metric differs ({'; '.join(parts)})."
             )
         if not lines:
             continue
         blocks.append({"key": f"alpha:{name}", "title": f"Diversity by {name}",
-                       "lead": f"{cell['levels']} levels, {sum(cell['n'].values())} samples.",
+                       "lead": f"{cell['levels']} groups, {sum(cell['n'].values())} samples.",
                        "lines": lines,
                        "figures": [factors[f"alpha_{metric}__{_slug(name)}"]
                                    for metric in ("observed", "shannon", "inverse_simpson", "pielou")
@@ -196,24 +214,33 @@ def _beta_section(permanova: dict, factors: dict) -> list[dict[str, Any]]:
             continue
         by_factor[row["factor"]] = row
     blocks = []
-    for name, row in by_factor.items():
-        lines = []
+    ranked = sorted(
+        by_factor.items(),
+        key=lambda item: -max(float(cell.get("r2") or 0)
+                              for cell in (item[1].get("metrics") or {}).values()),
+    )
+    for name, row in ranked:
+        cells = []
         for metric in ("aitchison", "bray-curtis", "jaccard"):
             cell = (row.get("metrics") or {}).get(metric)
-            if not cell:
-                continue
+            if cell:
+                cells.append((metric, cell))
+        if not cells:
+            continue
+        best = max(float(cell.get("r2") or 0) for _, cell in cells)
+        texts = []
+        for metric, cell in cells:
             r2 = float(cell.get("r2") or 0)
-            p = cell.get("p")
+            texts.append(f"{METRIC_LABEL.get(metric, metric)} R² {r2:.3f} p {_fmt_p(cell.get('p'))}")
+        lines = [f"{name} ({row['levels']} groups): " + "; ".join(texts) + "."]
+        any_significant = any((cell.get("p") or 1) < 0.05 for _, cell in cells)
+        if any_significant and best < 0.06:
             lines.append(
-                f"{METRIC_LABEL.get(metric, metric)} measures {METRIC_MEANING[metric]}. "
-                f"Between the {row['levels']} levels of {name} the groups "
-                f"{_significant(p)} (R2 {r2:.3f}, {_effect_words(r2)}; p = {_fmt_p(p)})."
+                "Detectable and small: the test separates the groups, the distance barely "
+                "moves, so do not present it as a driver."
             )
-            if r2 < 0.06 and p is not None and p < 0.05:
-                lines.append(
-                    "The effect is detectable and small: with many samples a tiny difference "
-                    "reaches significance, so do not present it as a strong driver."
-                )
+        elif any_significant:
+            lines.append(f"The effect is {_effect_words(best)} at its strongest.")
         if row.get("warning"):
             lines.append(row["warning"])
         if lines:
@@ -336,6 +363,88 @@ def _interpret(name: str, result: dict) -> tuple[str, list[str]]:
     return (f"{TITLE.get(name, name)} ran.", [])
 
 
+def _summary(results: list[dict], context) -> list[str]:
+    """The opening: what the release holds and what the analyses found, in a few sentences."""
+    by_level: dict[str, dict[str, dict]] = {}
+    for item in results:
+        by_level.setdefault(str(item.get("level") or "asv"), {})[item.get("analysis")] = item
+    asv = by_level.get("asv") or {}
+    sentences: list[str] = []
+    if context is not None:
+        try:
+            sentences.append(
+                f"The release holds {context.n_samples} samples and {context.n_features:,} ASVs."
+            )
+        except AttributeError:
+            pass
+    alpha = (asv.get("alpha") or {}).get("result") or {}
+    if alpha:
+        sentences.append(
+            f"Within a sample, the median richness is {alpha.get('observed_median', 0):.0f} "
+            f"features and the median Shannon index is {alpha.get('shannon_median', 0):.2f}."
+        )
+        by_factor = alpha.get("by_factor") or {}
+        significant = []
+        for name, cell in by_factor.items():
+            if _is_diagnostic(name):
+                continue
+            qs = [test.get("q") for test in (cell.get("tests") or {}).values()
+                  if test.get("q") is not None]
+            if qs and min(qs) < 0.05:
+                significant.append((name, min(qs)))
+        if significant:
+            significant.sort(key=lambda item: item[1])
+            name, q = significant[0]
+            sentences.append(
+                f"{len(significant)} of {len([n for n in by_factor if not _is_diagnostic(n)])} "
+                f"metadata columns separate diversity; the strongest is {name} at "
+                f"q {_fmt_p(q)}."
+            )
+        elif by_factor:
+            sentences.append("No metadata column separates diversity within a sample.")
+    beta = (asv.get("permanova") or {}).get("result") or {}
+    rows = [row for row in (beta.get("rows") or [])
+            if row.get("type") != "continuous" and not _is_diagnostic(row.get("factor"))]
+    if rows:
+        rows.sort(key=lambda row: -max(float(cell.get("r2") or 0)
+                                       for cell in (row.get("metrics") or {}).values()))
+        best = rows[0]
+        best_r2 = max(float(cell.get("r2") or 0) for cell in (best.get("metrics") or {}).values())
+        any_p = min((cell.get("p") if cell.get("p") is not None else 1.0)
+                    for cell in (best.get("metrics") or {}).values())
+        sentences.append(
+            f"Between samples, {best['factor']} explains the most of the distance "
+            f"(R² {best_r2:.3f}, {_effect_words(best_r2)}), with p {_fmt_p(any_p)}."
+        )
+        if best_r2 < 0.06 and any_p < 0.05:
+            sentences.append(
+                f"That is detectable but small: the column accounts for about "
+                f"{best_r2 * 100:.0f} percent of how the samples differ."
+            )
+    rare = (asv.get("rarefaction") or {}).get("result") or {}
+    if rare:
+        flat = len(rare.get("flattened") or [])
+        total = flat + len(rare.get("rising") or [])
+        if total:
+            sentences.append(
+                f"At {int(rare.get('depth') or 0):,} reads, {flat} of {total} samples have "
+                f"flattened rarefaction curves; the rest are under-counted at that depth."
+            )
+    return sentences
+
+
+def _glossary() -> list[str]:
+    return [
+        "Richness counts the features seen in a sample.",
+        "Shannon adds evenness: one dominant taxon lowers it at the same richness.",
+        "Evenness is how evenly the reads are spread across the features present.",
+        "Aitchison, Bray-Curtis and Jaccard measure difference between samples in three ways: "
+        "log-ratios, shared abundance, and presence and absence.",
+        "R2 is the share of that difference a column explains. p says how often chance would "
+        "produce it. Read R2 first.",
+    ]
+
+
 def _blocks(subset: list[dict], figs: dict[str, Path]) -> list[dict[str, Any]]:
     """The elements for one level: alpha per column, rarefaction, beta per column, then the rest."""
     by_name = {item.get("analysis"): item for item in subset}
@@ -388,15 +497,14 @@ def write_plain_report(
         prepared.append((level, _blocks(levels[level], figs)))
     inventory = column_inventory(context)
     ran = sum(1 for item in results if item.get("status") == "ran")
+    summary = _summary(results, context)
 
-    md: list[str] = ["# Plain-language report", "",
-                     f"{ran} of {len(results)} analyses ran, at {len(order)} level(s).", ""]
-    md += ["## What this release carries", ""]
-    if inventory:
-        md += ["| column | type | what it holds |", "| --- | --- | --- |"]
-        md += [f"| {row['column']} | {row['type']} | {row['detail']} |" for row in inventory]
-    else:
-        md.append("The column inventory needs the release context.")
+    md: list[str] = ["# Plain-language report", ""]
+    if summary:
+        md += [" ".join(summary), ""]
+    md += [f"{ran} of {len(results)} analyses ran, at {'one level' if len(order) == 1 else f'{len(order)} levels'}.", ""]
+    md += ["## How to read this", ""]
+    md += [f"- {line}" for line in _glossary()]
     md.append("")
     for level, blocks in prepared:
         md.append(f"# {label.get(level, level.upper())} level")
@@ -417,6 +525,12 @@ def write_plain_report(
                     link = figure.as_posix()
                 md.append(f"![{block['title']}]({link})")
                 md.append("")
+    md += ["# Appendix: the columns", ""]
+    if inventory:
+        md += ["| column | type | what it holds |", "| --- | --- | --- |"]
+        md += [f"| {row['column']} | {row['type']} | {row['detail']} |" for row in inventory]
+    else:
+        md.append("The column inventory needs the release context.")
     md_path = out / "plain_report.md"
     md_path.write_text("\n".join(md), encoding="utf-8")
 
@@ -440,14 +554,11 @@ def write_plain_report(
     if len(order) > 1:
         parts.append("<nav class='tabs'>" + "".join(
             f"<a href='#{level}'>{label.get(level, level.upper())}</a>" for level in order) + "</nav>")
-    parts.append("<section><h2>What this release carries</h2>")
-    if inventory:
-        parts.append("<table><tr><th>column</th><th>type</th><th>what it holds</th></tr>")
-        for row in inventory:
-            parts.append(f"<tr><td>{html.escape(row['column'])}</td><td>{row['type']}</td>"
-                         f"<td>{html.escape(row['detail'])}</td></tr>")
-        parts.append("</table>")
-    parts.append("</section>")
+    if summary:
+        parts.append("<p class='summary'>" + html.escape(" ".join(summary)) + "</p>")
+    parts.append("<section><h2>How to read this</h2><ul>")
+    parts += [f"<li>{html.escape(line)}</li>" for line in _glossary()]
+    parts.append("</ul></section>")
     for level, blocks in prepared:
         parts.append(f"<h1 class='level' id='{level}'>{label.get(level, level.upper())} level</h1>")
         for block in blocks:
@@ -465,7 +576,14 @@ def write_plain_report(
                                  + "</figure>")
                 parts.append("</div>")
             parts.append("</section>")
-    parts.append("</body></html>")
+    parts.append("<section><h2>Appendix: the columns</h2>")
+    if inventory:
+        parts.append("<table><tr><th>column</th><th>type</th><th>what it holds</th></tr>")
+        for row in inventory:
+            parts.append(f"<tr><td>{html.escape(row['column'])}</td><td>{row['type']}</td>"
+                         f"<td>{html.escape(row['detail'])}</td></tr>")
+        parts.append("</table>")
+    parts.append("</section></body></html>")
     html_path = out / "plain_report.html"
     html_path.write_text("\n".join(parts), encoding="utf-8")
     return md_path, html_path
