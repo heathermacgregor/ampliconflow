@@ -264,3 +264,29 @@ def test_a_numeric_column_is_tested_as_a_covariate() -> None:
     rows = [row for row in result["rows"] if row.get("type") == "continuous"]
     assert rows and rows[0]["factor"] == "Pb"
     assert rows[0]["metrics"]["aitchison"]["r2"] > 0.1
+
+
+def test_a_three_sample_level_runs_with_a_warning() -> None:
+    """Three per level can carry a centroid; the result must say it is unstable."""
+    import numpy as np
+    import pandas as pd
+
+    from ampliconflow.downstream.registry import Context, permanova_effects
+
+    n, f = 6, 10
+    rng = np.random.default_rng(5)
+    counts = rng.poisson(20, size=(n, f)).astype(float)
+    counts[3:, 0] += 40  # two clear blocks
+    samples = pd.DataFrame(
+        {"sample_accession": [f"S{i}" for i in range(n)],
+         "group": ["a", "a", "a", "b", "b", "b"]}
+    )
+    context = Context(release=None, samples=samples, counts=counts,
+                      features=[f"f{i}" for i in range(f)], taxonomy={})
+
+    rows = permanova_effects(context, permutations=49)["rows"]
+
+    factor = [row for row in rows if row.get("type") == "factor"]
+    assert factor and factor[0]["factor"] == "group"
+    assert factor[0]["smallest_level"] == 3
+    assert "unstable" in factor[0]["warning"]

@@ -230,12 +230,13 @@ def _partition_codes(values: list[str]) -> tuple[int, ...]:
     return tuple(order.setdefault(value, len(order)) for value in values)
 
 
-def grouping_factors(context: Context, *, minimum_per_level: int = 5,
+def grouping_factors(context: Context, *, minimum_per_level: int = 3,
                      maximum_levels: int = 8) -> list[tuple[str, list[str]]]:
     """Columns usable as a grouping factor, with their values.
 
-    A factor with a level too small to estimate a group centroid cannot carry a PERMANOVA, and
-    a factor with forty levels is a sample index, not a grouping.
+    A level with three samples can carry a centroid, so three is the floor and the caller is
+    told when a level is below five: the test runs, and the result says it is unstable. A factor
+    with forty levels is a sample index, not a grouping.
     """
     factors: list[tuple[str, list[str]]] = []
     seen: list[tuple[int, ...]] = []
@@ -310,8 +311,16 @@ def permanova_effects(context: Context, *, permutations: int = 199) -> dict:
     rows = []
     for name, values in factors:
         batch = _batch_column(factors, exclude=name)
+        sizes = {level: values.count(level) for level in set(values)}
+        smallest = min(sizes.values()) if sizes else 0
         row = {"factor": name, "type": "factor", "levels": len(set(values)),
+               "smallest_level": smallest,
                "diagnostic": str(name).startswith(DIAGNOSTIC_PREFIXES), "metrics": {}}
+        if smallest < 5:
+            row["warning"] = (
+                f"smallest level has {smallest} samples; a centroid and its p value are "
+                "unstable at this size, so read the effect size rather than the p"
+            )
         for metric in BETA_METRICS:
             result = permanova(distances[metric], values, permutations=permutations)
             cell = {"r2": round(float(result.r_squared), 4),

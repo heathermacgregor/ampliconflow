@@ -1059,3 +1059,30 @@ def test_a_stage_suffix_is_not_part_of_the_release_identity() -> None:
     from ampliconflow.sources.local import study_accession_from
 
     assert study_accession_from("PRJNA1288356_trimmed") == "PRJNA1288356"
+
+
+def test_manual_metadata_is_merged_by_accession(tmp_path):
+    """Hand-collected metadata arrives as a sheet; the release records what it changed."""
+    from ampliconflow.publish.release import merge_manual_metadata
+
+    columns = {
+        "sample_accession": ["S1", "S2"],
+        "collection_date": [None, None],
+        "ph": [None, None],
+    }
+    sheet = tmp_path / "meta.tsv"
+    sheet.write_text(
+        "sample_accession\tcollection_date\tph\tmetal_ppm\n"
+        "S1\t2020-01-01\t7.2\t10\n"
+        "S3\t2021-05-05\t6.0\t1\n"
+    )
+
+    frame, report = merge_manual_metadata(columns, sheet)
+
+    assert frame["collection_date"] == ["2020-01-01", None]
+    assert frame["ph"] == ["7.2", None]
+    assert frame["metal_ppm"] == ["10", None]
+    assert report["matched"] == 1 and report["unmatched"] == 1
+    assert report["columns_added"] == ["metal_ppm"]
+    assert report["key"] == "sample_accession"
+    assert len(report["sha256"]) == 64

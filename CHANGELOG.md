@@ -52,6 +52,12 @@ Format follows Keep a Changelog; versioning follows SemVer.
   recorded in `processing.truncation`, and the release states which method produced the table.
 
 ### Added
+- `ampflow publish --metadata sheet.tsv` merges a hand-collected metadata table into the
+  release samples, matched on `sample_accession`, `biosample_accession`, `run_accession` or
+  `sample_alias`. Columns that do not exist are added, empty cells are filled, and the merge is
+  recorded in the manifest under `manual_metadata` with the row count, the matched and unmatched
+  rows, the columns added, the key used and the file hash. The sheet itself is copied into
+  `metadata/manual/` so the release keeps its own evidence.
 - Numeric metadata is banded for the grouped tests: `<name>_group` cuts each measurement into
   low/high below twelve samples and low/middle/high above, with the band edges kept for the
   report. A metal concentration with one value per sample was six levels of one sample, which

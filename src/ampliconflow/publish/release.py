@@ -55,6 +55,81 @@ def _write_parquet(path: Path, columns: dict[str, list[Any]]) -> None:
     formats.write_table(path, columns)
 
 
+MANUAL_METADATA_KEYS = (
+    "sample_accession",
+    "biosample_accession",
+    "run_accession",
+    "sample_alias",
+)
+
+
+def merge_manual_metadata(
+    columns: dict[str, list[Any]], sheet_path: str | Path
+) -> tuple[dict[str, list[Any]], dict[str, Any]]:
+    """Merge a hand-collected table into the sample rows, keyed on the accession it carries.
+
+    Field metadata often lives only in a paper's supplement or a lab notebook. The sheet is
+    matched by the first key it shares with the release, its columns are added where the release
+    has no value, and the merge is recorded so a reader can see where each new column came from.
+    """
+    path = Path(sheet_path)
+    if not path.is_file():
+        raise ConfigError(f"metadata sheet not found: {path}")
+    text = path.read_text(encoding="utf-8", errors="replace")
+    first = text.splitlines()[0] if text.strip() else ""
+    separator = "\t" if ("\t" in first or path.suffix.lower() in (".tsv", ".tab")) else ","
+    import csv
+    import io
+
+    rows = list(csv.DictReader(io.StringIO(text), delimiter=separator))
+    if not rows:
+        raise ConfigError(f"metadata sheet has no rows: {path}")
+    frame = {name: list(values) for name, values in columns.items()}
+    key = next((candidate for candidate in MANUAL_METADATA_KEYS if candidate in frame
+                and candidate in rows[0]), None)
+    if key is None:
+        raise ConfigError(
+            "metadata sheet needs one of these key columns present in the release: "
+            + ", ".join(MANUAL_METADATA_KEYS)
+        )
+    index = {str(value): position for position, value in enumerate(frame[key])}
+    added = [name for name in rows[0] if name not in frame]
+    matched = 0
+    for row in rows:
+        position = index.get(str(row.get(key, "")).strip())
+        if position is None:
+            continue
+        matched += 1
+        for name, value in row.items():
+            if name == key:
+                continue
+            if name not in frame:
+                continue
+            text_value = (value or "").strip()
+            if not text_value:
+                continue
+            current = frame[name][position]
+            if current is None or str(current) in ("", "None", "nan"):
+                frame[name][position] = text_value
+    for name in added:
+        frame[name] = [None] * len(frame[key])
+        for row in rows:
+            position = index.get(str(row.get(key, "")).strip())
+            if position is not None:
+                frame[name][position] = (row.get(name) or "").strip() or None
+    report = {
+        "path": path.name,
+        "key": key,
+        "rows": len(rows),
+        "matched": matched,
+        "unmatched": len(rows) - matched,
+        "columns_added": added,
+        "columns_filled": [name for name in rows[0] if name in columns and name != key],
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+    return frame, report
+
+
 ORGANELLE_WORDS = {"mitochondria": "mitochondria", "mitochondrion": "mitochondria",
                    "chloroplast": "chloroplast", "chloroplasts": "chloroplast"}
 
@@ -440,6 +515,7 @@ def write_release(
     min_qc_pass_rate: float = 0.9,
     max_unclassified: float = 1.0,
     fail_on_warnings: tuple[str, ...] = (),
+    metadata_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Convert one pipeline run directory into the contract layout. Returns the manifest."""
     run_dir = Path(run_dir)
@@ -934,11 +1010,21 @@ def write_release(
         "design_rate": [design["designs"][s]["rate"] for s in release_sample_rows],
         "design_replicate": [design["designs"][s]["replicate"] for s in release_sample_rows],
     }
-    _write_parquet(
-        out / "samples.parquet",
-        {**sample_columns, **extra_values, **sample_metadata_values, **qc_stat_columns,
-         **design_columns},
-    )
+    sample_frame = {
+        **sample_columns,
+        **extra_values,
+        **sample_metadata_values,
+        **qc_stat_columns,
+        **design_columns,
+    }
+    manual_record: dict[str, Any] | None = None
+    if metadata_path is not None:
+        sample_frame, manual_record = merge_manual_metadata(sample_frame, metadata_path)
+        kept = out / "metadata" / "manual" / Path(metadata_path).name
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(metadata_path, kept)
+        manual_record["kept_as"] = str(kept.relative_to(out))
+    _write_parquet(out / "samples.parquet", sample_frame)
 
     # Keep the evidence with the release: the raw ingest tables and the per-run QC reports.
     # Copied before the file list is built, so the manifest lists and hashes them, and a
@@ -1771,6 +1857,7 @@ def write_release(
         "schema_version": schema_version,
         "counts": summary["counts"],
         "processing": run_manifest.processing,
+        "manual_metadata": manual_record,
         "license": {"id": license_id, "url": license_url},
         "citation": citation,
         "files": files,
