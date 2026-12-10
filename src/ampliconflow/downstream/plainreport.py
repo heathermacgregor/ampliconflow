@@ -101,6 +101,11 @@ def column_inventory(context) -> list[dict[str, Any]]:
             distinct = len({str(value) for value in present})
             kind = "categorical" if distinct <= 30 else "text"
             detail = f"{distinct} distinct value{'s' if distinct != 1 else ''}"
+        if name in ("sample_accession", "study_accession", "sample_id", "sample_alias",
+                    "sample_description", "sample_title", "insdc_secondary_accession", "lat_lon"):
+            kind = "identifier"
+        elif name.startswith(("qc_", "ena_", "run_")):
+            kind = f"{kind} (pipeline diagnostic)"
         rows.append({"column": name, "type": kind, "detail": detail,
                      "coverage": round(len(present) / max(len(series), 1), 3)})
     return rows
@@ -133,8 +138,14 @@ def _alpha_section(result: dict, factors: dict) -> list[dict[str, Any]]:
     )
     if not blocks:
         blocks.append({"key": "alpha", "title": "Diversity within each sample", "lead": overall,
-                       "lines": ["No metadata column had three samples per level, so no group "
-                                 "comparison ran."],
+                       "lines": [
+                           "Richness counts features seen in a sample.",
+                           "Shannon adds evenness: one dominant taxon lowers it at the same "
+                           "richness.",
+                           "Evenness is how evenly the reads are spread across the features "
+                           "present.",
+                           "No metadata column had three samples per level, so no group "
+                           "comparison ran."],
                        "figures": [factors[k] for k in ALPHA_FIGURES if k in factors]})
     else:
         blocks[0]["lead"] = overall + " " + blocks[0]["lead"]
