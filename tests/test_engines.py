@@ -169,3 +169,21 @@ def test_vsearch_failure_raises_engine_error() -> None:
 
     with pytest.raises(EngineError):
         Vsearch(runner=runner).dereplicate("reads.fa", "uniques.fa")
+
+
+def test_a_long_engine_call_is_written_to_a_log(tmp_path):
+    """A captured pipe shows nothing for an hour; the log must show each line as it runs."""
+    from ampliconflow.engines import run_streamed
+
+    log = tmp_path / "denoise.log"
+    code, out, err = run_streamed(
+        ["bash", "-c", "echo learnErrors; echo 'step 1' >&2; sleep 0.05; echo denoised; exit 3"],
+        log,
+    )
+
+    assert code == 3
+    assert err == ""
+    text = log.read_text()
+    assert "learnErrors" in text and "step 1" in text and "denoised" in text
+    assert "# exit 3" in text
+    assert "learnErrors" in out

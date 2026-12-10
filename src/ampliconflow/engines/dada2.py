@@ -23,7 +23,7 @@ from os import PathLike
 from pathlib import Path
 
 from ..errors import EngineError, EngineNotAvailable
-from . import Runner, _parse_version, subprocess_runner, which
+from . import Runner, _parse_version, run_streamed, subprocess_runner, which
 
 DEFAULT_IMAGE = "ampliconflow-dada2:latest"
 # When set, call this Rscript directly instead of a container runtime. The cluster
@@ -299,11 +299,20 @@ class Dada2:
         ]
 
     def denoise(self, manifest: str | PathLike[str], out_dir: str | PathLike[str]) -> None:
-        code, out, err = (self.runner or subprocess_runner)(
-            self.denoise_file_argv(manifest, out_dir))
+        argv = self.denoise_file_argv(manifest, out_dir)
+        # A denoise runs for tens of minutes to hours, and captured output shows nothing
+        # until it exits. Write it to `denoise.log` beside the run so the stage can be
+        # followed with `tail -f`, and so a failure can be read rather than guessed at.
+        log_path = Path(out_dir) / "denoise.log"
+        if self.runner is None:
+            code, out, err = run_streamed(argv, log_path)
+        else:
+            code, out, err = self.runner(argv)
         if code != 0:
             # dada2 words a per-file failure inside its own function, so the pipeline keeps
             # more of what it said: the file name and the reason are usually past the first
             # two hundred characters.
             detail = (err or out).strip()
-            raise EngineError(f"dada2 failed ({code}): {detail[:1200]}")
+            raise EngineError(
+                f"dada2 failed ({code}), full output in {log_path}: {detail[-1200:]}"
+            )

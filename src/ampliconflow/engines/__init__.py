@@ -8,8 +8,11 @@ it is not. Every engine can report its version, which the run manifest keeps.
 from __future__ import annotations
 
 import re
+import shlex
 import shutil
 import subprocess
+import time
+from pathlib import Path
 from typing import Protocol
 
 from ..errors import EngineNotAvailable
@@ -32,6 +35,45 @@ def subprocess_runner(argv: list[str]) -> tuple[int, str, str]:
     """The default runner: run argv, capture text output, never raise on a bad exit."""
     proc = subprocess.run(argv, capture_output=True, text=True, check=False)
     return proc.returncode, proc.stdout, proc.stderr
+
+
+def run_streamed(
+    argv: list[str], log_path: str | Path, *, keep: int = 200_000
+) -> tuple[int, str, str]:
+    """Run argv, write its output to `log_path` line by line, and return (code, out, err).
+
+    A long engine call captured through a pipe shows nothing until it exits, which is how a
+    denoise that ran for ninety minutes looked identical to a hung one. This writes every
+    line through, flushes it, and keeps the last `keep` characters for the error message the
+    caller may need. stderr is merged into stdout because the order of the two matters when
+    reading a failure, and the engines interleave them.
+    """
+    path = Path(log_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tail: list[str] = []
+    kept = 0
+    with path.open("w", encoding="utf-8", errors="replace") as handle:
+        handle.write(f"# {time.strftime('%Y-%m-%dT%H:%M:%S%z')} {shlex.join(argv)}\n")
+        handle.flush()
+        proc = subprocess.Popen(
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+            bufsize=1,
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            handle.write(line)
+            handle.flush()
+            tail.append(line)
+            kept += len(line)
+            while kept > keep and len(tail) > 1:
+                kept -= len(tail.pop(0))
+        code = proc.wait()
+        handle.write(f"# exit {code} at {time.strftime('%H:%M:%S')}\n")
+    return code, "".join(tail), ""
 
 
 def which(name: str) -> str | None:

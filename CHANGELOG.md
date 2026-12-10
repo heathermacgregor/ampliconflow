@@ -6,6 +6,11 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Fixed
+- The DADA2 denoise now writes `denoise.log` beside the run as it works. Before this, the
+  engine's output went into a pipe and appeared only if the stage failed, so a ninety minute
+  denoise and a hung one looked the same from outside. `engines.run_streamed` writes each line
+  through, flushes it, and keeps the last 200 kB for the error message. A failure now names the
+  log and quotes its tail.
 - DADA2 truncation is now chosen per feature table, not per run. DADA2 compares exact
   sequences across samples, so six runs truncated at 163, 142, 199, 100, 280 and 116 bases
   produced 38,234 ASVs whose lengths were exactly those six values and nothing else: six ASV
