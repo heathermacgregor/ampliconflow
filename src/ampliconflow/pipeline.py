@@ -461,7 +461,10 @@ def _payload(
         },
         # Always present: a reader must be able to tell a deliberate skip from a crash.
         "trim_decision": trim_decision,
-        "orientation_normalisation": None if orientation is None else orientation.as_dict(),
+        "orientation_normalisation": (
+            None if trim_stats is None else
+            {"flipped": trim_stats.orientation_flipped,
+             "unoriented": trim_stats.orientation_unoriented}),
         "merge": None
         if merge_stats is None
         else {
@@ -567,38 +570,26 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
         )
         pre_stats = read_stats(files.files[0], max_reads=job.max_reads)
         # A single file can carry both strands: reads that start at the reverse primer were
-        # concatenated with the forward ones. Orienting them before trimming keeps a read and
-        # its reverse complement from becoming two ASVs.
-        trim_source = files.files[0]
-        orientation = None
+        # concatenated with the forward ones. Orienting inside the trim pass keeps the read in
+        # memory once instead of rewriting the whole file first.
+        orient_patterns = None
         if pre_primers.primer_ends == "both":
-            from .qc.orient import orient_file, patterns_for, reversed_share
+            from .qc.orient import patterns_for
 
-            forward_patterns, reverse_patterns = patterns_for(pre_primers.primer_names)
-            # Only rewrite the file when a meaningful share is reversed: a full copy of every
-            # run costs minutes and disk to change almost nothing.
-            share = reversed_share(trim_source, forward_patterns=forward_patterns,
-                                   reverse_patterns=reverse_patterns)
-            if share >= 0.01:
-                oriented_path = out_dir / "oriented" / f"{files.accession}.oriented.fastq.gz"
-                oriented_path.parent.mkdir(parents=True, exist_ok=True)
-                orientation = orient_file(trim_source, oriented_path,
-                                          forward_patterns=forward_patterns,
-                                          reverse_patterns=reverse_patterns)
-                if orientation.flipped:
-                    trim_source = oriented_path
+            orient_patterns = patterns_for(pre_primers.primer_names)
         trim_stats = trim_module.trim_file(
-            trim_source,
+            files.files[0],
             trimmed_path,
             allow_leader=job.lead_trim,
             max_reads=job.max_reads,
             write_max_reads=job.table_max_reads,
             max_ee=job.max_ee,
             min_quality=job.min_quality,
+            orient=orient_patterns,
         )
         try:
             trim_validation = trim_module.validate_trimming(
-                trim_source,
+                files.files[0],
                 trimmed_path,
                 max_reads=job.max_reads,
                 pre_primers=pre_primers,
@@ -645,7 +636,6 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
             trimmed_path=trimmed_path if trim_stats else None,
             trim_stats=trim_stats,
             trim_validation=trim_validation,
-            orientation=orientation,
             trim_decision=trim_module.trim_decision(
                 enabled=job.do_trim,
                 ran=trim_stats is not None,

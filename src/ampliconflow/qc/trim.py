@@ -30,6 +30,7 @@ import dnaio
 from . import primers as primer_qc
 from . import reads as read_metrics
 from . import structure
+from .orient import _reverse_complement
 
 DEFAULT_MIN_LENGTH = 20
 PHRED_OFFSET = 33
@@ -190,6 +191,8 @@ class TrimStats:
     removed_quality_total: int = 0
     max_ee: float | None = None
     min_quality: int | None = None
+    orientation_flipped: int = 0
+    orientation_unoriented: int = 0
 
 
 def trim_file(
@@ -201,12 +204,18 @@ def trim_file(
     write_max_reads: int | None = None,
     max_ee: float | None = None,
     min_quality: int | None = None,
+    orient: tuple[list[str], list[str]] | None = None,
 ) -> TrimStats:
     """Trim reads into a new file, safely and repeatably.
 
     `max_reads` bounds the sampling checks (the layout report). `write_max_reads` bounds the
     file written; `None` writes every read, which is what a release table wants. Truncating
     the written file is a head slice, not a subsample, so the two are kept apart.
+
+    `orient` is (forward patterns, reverse patterns). When given, a read that starts at the
+    reverse primer is reverse-complemented before trimming, in the same pass. That replaces a
+    separate rewrite of the whole file, which doubled the I/O for a library whose mates were
+    concatenated into one submission.
     """
     if allow_leader is None:
         composition = structure.structure_report(source, max_reads=min(max_reads or 1000, 1000))
@@ -214,6 +223,11 @@ def trim_file(
             composition.interpretation and "barcoded library" in composition.interpretation
         )
 
+    import re as _re
+
+    forward_re = [_re.compile(pattern, _re.IGNORECASE) for pattern in (orient[0] if orient else [])]
+    reverse_re = [_re.compile(pattern, _re.IGNORECASE) for pattern in (orient[1] if orient else [])]
+    flipped = unoriented = 0
     counts = {TRIM_REMOVED: 0, TRIM_UNCHANGED: 0, TRIM_EMPTY: 0}
     removed_5_total = 0
     removed_3_total = 0
@@ -221,14 +235,27 @@ def trim_file(
     removed_quality_total = 0
     reads = 0
 
-    with dnaio.open(str(source)) as source_handle, dnaio.open(str(destination), mode="w") as out:
+    # Intermediates are read once by the denoiser and then discarded, so the faster gzip level
+    # is the right trade for them; a released file can afford the default.
+    write_level = 1 if str(destination).endswith(".gz") else None
+    with dnaio.open(str(source)) as source_handle,             dnaio.open(str(destination), mode="w", compresslevel=write_level) as out:
         for record in source_handle:
             if write_max_reads is not None and reads >= write_max_reads:
                 break
             reads += 1
+            sequence, qualities = record.sequence, record.qualities
+            if orient:
+                head = sequence[:40]
+                if any(pattern.match(head) for pattern in reverse_re) and not any(
+                        pattern.match(head) for pattern in forward_re):
+                    flipped += 1
+                    sequence = _reverse_complement(sequence)
+                    qualities = qualities[::-1] if qualities else qualities
+                elif not any(pattern.match(head) for pattern in forward_re):
+                    unoriented += 1
             result = trim_read(
-                record.sequence,
-                qualities=record.qualities,
+                sequence,
+                qualities=qualities,
                 allow_leader=allow_leader,
                 max_ee=max_ee,
                 min_quality=min_quality,
@@ -261,6 +288,8 @@ def trim_file(
         removed_quality_total=removed_quality_total,
         max_ee=max_ee,
         min_quality=min_quality,
+        orientation_flipped=flipped,
+        orientation_unoriented=unoriented,
     )
 
 
