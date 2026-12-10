@@ -690,6 +690,8 @@ def write_release(
         "trim_reason": [],
         "trim_reads_changed": [],
         "trim_residual_rate": [],
+        "orientation_flipped": [],
+        "orientation_unoriented": [],
         "qc_passed": [],
         "qc_warned": [],
         "qc_failed": [],
@@ -735,6 +737,9 @@ def write_release(
         run_columns["trim_reason"].append(_text(decision.get("reason")))
         run_columns["trim_reads_changed"].append(decision.get("reads_changed"))
         run_columns["trim_residual_rate"].append(decision.get("residual_primer_rate"))
+        orientation = report.get("orientation_normalisation") or {}
+        run_columns["orientation_flipped"].append(orientation.get("flipped"))
+        run_columns["orientation_unoriented"].append(orientation.get("unoriented"))
         gate_checks = (report.get("gate") or {}).get("checks") or []
         run_columns["qc_passed"].append((report.get("gate") or {}).get("passed"))
         # Warnings do not fail a run, but a consumer has to be able to see them.

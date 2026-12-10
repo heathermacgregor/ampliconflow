@@ -60,6 +60,30 @@ def _patterns(names) -> tuple[list[str], list[str]]:
     return forward, reverse
 
 
+def reversed_share(source: str | Path, *, forward_patterns: list[str],
+                   reverse_patterns: list[str], sample: int = 2000) -> float:
+    """The share of reads that start at the reverse primer, from a small sample.
+
+    Writing an oriented copy of a 200 MB file to find out that nothing needed flipping costs
+    minutes and disk. A sample answers the question first.
+    """
+    import re
+
+    forward = [re.compile(pattern, re.IGNORECASE) for pattern in forward_patterns]
+    reverse = [re.compile(pattern, re.IGNORECASE) for pattern in reverse_patterns]
+    seen = flipped = 0
+    with dnaio.open(str(source)) as handle:
+        for record in handle:
+            seen += 1
+            head = record.sequence[:40]
+            if any(pattern.match(head) for pattern in reverse) and not any(
+                    pattern.match(head) for pattern in forward):
+                flipped += 1
+            if seen >= sample:
+                break
+    return flipped / seen if seen else 0.0
+
+
 def orient_file(
     source: str | Path,
     destination: str | Path,

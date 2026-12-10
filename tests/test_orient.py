@@ -32,3 +32,18 @@ def test_an_unoriented_read_is_counted_not_guessed(tmp_path) -> None:
                          reverse_patterns=["GGACTAC[ACGT]GGGTATCTAAT"])
     assert result.unoriented == 1
     assert result.flipped == 0
+
+
+def test_a_sample_says_whether_any_flip_is_needed(tmp_path) -> None:
+    from ampliconflow.qc.orient import reversed_share
+
+    source = tmp_path / "in.fastq.gz"
+    forward = "CCTACGGGAGGCAGCAG" + "A" * 40
+    reverse = "GGACTACAGGGTATCTAAT" + "C" * 40
+    with gzip.open(source, "wt") as handle:
+        for index in range(20):
+            body = reverse if index % 2 else forward
+            handle.write(f"@r{index}\n{body}\n+\n{'I' * len(body)}\n")
+    share = reversed_share(source, forward_patterns=["CCTACGGG[AGCT]GGCAGCAG"],
+                           reverse_patterns=["GGACTAC[ACGT]GGGTATCTAAT"])
+    assert 0.4 < share < 0.6

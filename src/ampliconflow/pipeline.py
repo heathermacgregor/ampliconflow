@@ -33,7 +33,7 @@ import dnaio
 
 from . import __version__, features, metadata
 from .engines import Runner, which
-from .errors import EngineError
+from .errors import ConfigError, EngineError
 from .models import FeatureTable, QcVerdict, RunManifest, TargetGene
 from .qc import (
     check_16s_reads,
@@ -572,16 +572,21 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
         trim_source = files.files[0]
         orientation = None
         if pre_primers.primer_ends == "both":
-            from .qc.orient import orient_file, patterns_for
+            from .qc.orient import orient_file, patterns_for, reversed_share
 
             forward_patterns, reverse_patterns = patterns_for(pre_primers.primer_names)
-            oriented_path = out_dir / "oriented" / f"{files.accession}.oriented.fastq.gz"
-            oriented_path.parent.mkdir(parents=True, exist_ok=True)
-            orientation = orient_file(trim_source, oriented_path,
-                                      forward_patterns=forward_patterns,
-                                      reverse_patterns=reverse_patterns)
-            if orientation.flipped:
-                trim_source = oriented_path
+            # Only rewrite the file when a meaningful share is reversed: a full copy of every
+            # run costs minutes and disk to change almost nothing.
+            share = reversed_share(trim_source, forward_patterns=forward_patterns,
+                                   reverse_patterns=reverse_patterns)
+            if share >= 0.01:
+                oriented_path = out_dir / "oriented" / f"{files.accession}.oriented.fastq.gz"
+                oriented_path.parent.mkdir(parents=True, exist_ok=True)
+                orientation = orient_file(trim_source, oriented_path,
+                                          forward_patterns=forward_patterns,
+                                          reverse_patterns=reverse_patterns)
+                if orientation.flipped:
+                    trim_source = oriented_path
         trim_stats = trim_module.trim_file(
             trim_source,
             trimmed_path,
@@ -895,6 +900,12 @@ def run_pipeline(
             merge_stats_payload.get("merged_rate"),
         )
 
+    if not reads_by_run and bundle.run_files and not excluded_runs:
+        # Every run was excluded or its reads were unreadable. Continuing here produced a run
+        # that exited 0 with stages discover/qc/trim and no table, which reads like success.
+        raise ConfigError(
+            f"no reads reached the feature stages ({len(bundle.run_files)} run(s) discovered); "
+            "every run was excluded or its reads were unreadable")
     # The tossed runs leave the feature path and the cohort: what remains is what is judged,
     # grouped and released.
     for accession in excluded_runs:
