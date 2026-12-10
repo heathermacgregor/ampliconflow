@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -36,6 +37,13 @@ def _table_reads(value: str) -> int | None:
     except ValueError as error:
         raise click.BadParameter(f"expected 'full' or an integer, got {value!r}") from error
 
+# Redirected output is block-buffered, which made a long run look dead: the log stayed empty
+# until the buffer filled. Line buffering makes progress visible where it is needed most.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(__version__, prog_name="ampflow")

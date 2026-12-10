@@ -18,8 +18,10 @@ can be re-read against the settings that produced it.
 from __future__ import annotations
 
 import multiprocessing
+import os
 import platform
 import re
+import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
@@ -1145,6 +1147,11 @@ def run_pipeline(
                     group_tables[group_id] = recorded
         else:
             feature_run = _feature_stages(engine, reads_by_run, out_dir)
+    if reads_by_run and os.environ.get("AMPFLOW_PROGRESS") == "1":
+        # Progress goes to stderr only when the caller asked for it, so --json stays parseable
+        # and a redirected run can still be followed with AMPFLOW_PROGRESS=1.
+        print(f"feature stage: {len(reads_by_run)} sample(s), engine {engine or 'auto'}, "
+              f"threads {threads}", file=sys.stderr, flush=True)
     stages = ["discover", "qc"] + (["trim"] if do_trim else [])
     if do_merge and any(len(files.files) >= 2 for files in bundle.run_files):
         stages.append("merge")
