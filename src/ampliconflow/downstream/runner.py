@@ -93,6 +93,43 @@ def context_for_release(release: str | Path) -> Context:
                     rank: str(record[rank]) for rank in
                     ("phylum", "class", "order", "family", "genus")
                     if rank in record and record[rank] is not None and str(record[rank]) != "nan"}
+        # Groups marked unusable at publish time are kept in the release but left out of the
+        # analyses: a group whose features are almost all unassignable would otherwise be
+        # averaged into every diversity and composition number.
+        excluded: list[str] = []
+        if (release_features is not None and "usable" not in release_features.columns
+                and "method_group" in release_features.columns
+                and "phylum" in release_features.columns):
+            # Releases built before the flag existed: compute the same rule from the taxonomy.
+            totals: dict[str, list[int]] = {}
+            for group, phylum in zip(release_features["method_group"],
+                                      release_features["phylum"], strict=False):
+                if not group:
+                    continue
+                bucket = totals.setdefault(str(group), [0, 0])
+                bucket[0] += 1
+                if phylum is not None and str(phylum) not in ("nan", "None"):
+                    bucket[1] += 1
+            bad = {name for name, (total, known) in totals.items()
+                   if total and known / total < 0.2}
+            if bad:
+                keep = [index for index, group in enumerate(release_features["method_group"])
+                        if str(group) not in bad]
+                excluded = sorted(bad)
+                if keep:
+                    matrix = matrix[:, keep]
+                    feature_ids = [feature_ids[index] for index in keep]
+        if not excluded and release_features is not None and "usable" in release_features.columns:
+            flags = release_features["usable"].tolist()
+            if len(flags) >= len(feature_ids) and not all(flags[:len(feature_ids)]):
+                keep = [index for index, flag in enumerate(flags[:len(feature_ids)]) if flag]
+                groups = (release_features["method_group"].tolist()
+                          if "method_group" in release_features.columns else [])
+                excluded = sorted({str(groups[index]) for index, flag in
+                                   enumerate(flags[:len(feature_ids)]) if not flag and groups})
+                if keep:
+                    matrix = matrix[:, keep]
+                    feature_ids = [feature_ids[index] for index in keep]
         ordered = samples.set_index(samples["sample_accession"].astype(str)).reindex(
             [name for name in sample_names if name is not None])
         ordered = ordered.reset_index(drop=True)
@@ -101,8 +138,13 @@ def context_for_release(release: str | Path) -> Context:
             if (root / candidate).exists():
                 tree_path = root / candidate
                 break
-        return Context(release=root, samples=ordered, counts=matrix, features=feature_ids,
-                       taxonomy=taxonomy, tree_path=tree_path)
+        context = Context(release=root, samples=ordered, counts=matrix, features=feature_ids,
+                          taxonomy=taxonomy, tree_path=tree_path)
+        if excluded:
+            context.metadata["excluded_method_groups"] = excluded
+            context.metadata["excluded_features"] = int(
+                len(release_features) - len(feature_ids))
+        return context
 
     counts_table = read_count_table(table)
 

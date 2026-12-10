@@ -1067,6 +1067,34 @@ def write_release(
         ((fid, value) for fid, value in zip(feature_ids, totals, strict=True) if value),
         key=lambda kv: (-kv[1], kv[0]),
     )
+    # A method group whose features are almost all unassignable is not community data. The
+    # rows stay in the release as evidence, and they are marked unusable and kept out of the
+    # download list so a consumer does not pick them up by accident.
+    group_totals: dict[str, list[int]] = {}
+    for group, phylum in zip(feature_columns["method_group"], feature_columns["phylum"],
+                             strict=False):
+        if not group:
+            continue
+        bucket = group_totals.setdefault(str(group), [0, 0])
+        bucket[0] += 1
+        if phylum and str(phylum) not in ("nan", "None"):
+            bucket[1] += 1
+    unusable = {name: {"features": total, "with_phylum": known,
+                       "share": round(known / total, 4) if total else 0.0}
+                for name, (total, known) in group_totals.items()
+                if total and known / total < 0.2}
+    feature_columns["usable"] = [
+        str(group) not in unusable if group else True
+        for group in feature_columns["method_group"]
+    ]
+    if unusable:
+        summary["unusable_method_groups"] = [
+            {"method_group": name, **row,
+             "reason": "fewer than 20 percent of its features carry a phylum; kept in the "
+                       "release as evidence and excluded from the downloads"}
+            for name, row in sorted(unusable.items())
+        ]
+
     summary: dict[str, Any] = {
         "dataset_id": dataset,
         "title": release_title,
@@ -1114,6 +1142,7 @@ def write_release(
                 [
                     {"label": f"Count table ({label})", "path": path}
                     for label, path in zip(grouped, table_paths, strict=False)
+                    if label not in unusable
                 ]
                 if grouped
                 else [{"label": "Count table", "path": f"tables/{dataset}.parquet"}]
@@ -1124,6 +1153,7 @@ def write_release(
                     "path": path,
                 }
                 for label, path in biom_paths
+                if label not in unusable
             ],
             {"label": "Taxonomy", "path": "features.parquet"},
             {"label": "Taxonomy (TSV)", "path": "taxonomy.tsv.gz"},

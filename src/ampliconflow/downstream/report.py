@@ -279,6 +279,13 @@ def write_analysis_report(results: list[dict], context, out_dir: str | Path, *,
             lines.append(f"- **{metric}**: {note}")
         lines.append("")
 
+    excluded_groups = getattr(context, "metadata", {}).get("excluded_method_groups") or []
+    if excluded_groups:
+        lines += ["## Groups excluded from these analyses", "",
+                  "- " + ", ".join(excluded_groups) + " were kept in the release but left out "
+                  "of every analysis: fewer than 20 percent of their features carry a phylum, "
+                  "so they are not community data.", ""]
+
     if preparation:
         lines += ["## How the reads were prepared", ""]
         if preparation.get("read_source"):
