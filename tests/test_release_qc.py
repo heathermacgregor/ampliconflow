@@ -100,6 +100,15 @@ def test_an_unbalanced_region_split_is_flagged(tmp_path) -> None:
     assert "needs a rebuild" in check.detail
 
 
+def test_fast_mode_skips_the_batch_scan_and_says_so(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("AMPFLOW_QC_FAST", "1")
+    root = _release(tmp_path, trim_rows=["trimmed"] * 4)
+    qc = release_qc(context_for_release(root))
+    check = _checks(qc)["batch_scan"]
+    assert check.status == "not_recorded"
+    assert "fast mode" in check.detail
+
+
 def test_a_failed_trim_is_a_failure(tmp_path) -> None:
     root = _release(tmp_path, trim_rows=["trimmed", "failed", "trimmed", "trimmed"])
     qc = release_qc(context_for_release(root))
