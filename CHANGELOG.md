@@ -6,6 +6,9 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Fixed
+- The plain-language report skips `qc_` and `run_` columns as study factors, labels Aitchison,
+  Bray-Curtis and Jaccard by name, and marks pipeline diagnostics in the column inventory. The
+  regression test checks that each metadata column keeps its own element.
 - `publish` keys each run's QC payload by the run accession from the manifest, not by the
   report file stem. A run built from `SRR1.trimmed.fastq.gz` has `SRR1.trimmed.json` on disk and
   `SRR1` in the table, so every lookup missed and a study whose six runs all passed QC was

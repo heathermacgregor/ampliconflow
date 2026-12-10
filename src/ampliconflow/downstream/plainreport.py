@@ -43,6 +43,14 @@ TITLE = {
     "differential_abundance": "Which features differ between groups",
 }
 
+METRIC_LABEL = {"aitchison": "Aitchison", "bray-curtis": "Bray-Curtis", "jaccard": "Jaccard",
+                "observed": "Observed richness", "shannon": "Shannon", "evenness": "Evenness"}
+
+
+def _is_diagnostic(name: str) -> bool:
+    return str(name).startswith(("qc_", "run_"))
+
+
 METRIC_MEANING = {
     "observed": "the number of features seen in a sample",
     "shannon": "richness weighted by evenness: one dominant taxon lowers it",
@@ -114,6 +122,8 @@ def column_inventory(context) -> list[dict[str, Any]]:
 def _alpha_section(result: dict, factors: dict) -> list[dict[str, Any]]:
     blocks = []
     for name, cell in (result.get("by_factor") or {}).items():
+        if _is_diagnostic(name):
+            continue
         tests = cell.get("tests") or {}
         lines = []
         for metric in ("observed", "shannon", "evenness"):
@@ -174,7 +184,7 @@ def _beta_section(permanova: dict, factors: dict) -> list[dict[str, Any]]:
     rows = permanova.get("rows") or []
     by_factor: dict[str, dict] = {}
     for row in rows:
-        if row.get("type") == "continuous":
+        if row.get("type") == "continuous" or _is_diagnostic(row["factor"]):
             continue
         by_factor[row["factor"]] = row
     blocks = []
@@ -187,7 +197,7 @@ def _beta_section(permanova: dict, factors: dict) -> list[dict[str, Any]]:
             r2 = float(cell.get("r2") or 0)
             p = cell.get("p")
             lines.append(
-                f"{metric.replace('-', ' ').capitalize()} measures {METRIC_MEANING[metric]}. "
+                f"{METRIC_LABEL.get(metric, metric)} measures {METRIC_MEANING[metric]}. "
                 f"Between the {row['levels']} levels of {name} the groups "
                 f"{_significant(p)} (R2 {r2:.3f}, {_effect_words(r2)}; p = {_fmt_p(p)})."
             )
