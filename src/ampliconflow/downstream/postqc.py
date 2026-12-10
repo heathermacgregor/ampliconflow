@@ -68,6 +68,29 @@ def _share(numerator: float, denominator: float) -> float:
     return float(numerator) / float(denominator) if denominator else 0.0
 
 
+def taxonomy_by_group(features: pd.DataFrame | None) -> dict[str, dict]:
+    """Assistant: assignment rate per method group.
+
+    Averaging a good group with a bad one hides both. A group where most features have no
+    phylum is not a taxonomy problem in the study, it is a group that should not be read as
+    community data.
+    """
+    if features is None or "phylum" not in features.columns:
+        return {}
+    group_column = "method_group" if "method_group" in features.columns else None
+    if group_column is None:
+        return {}
+    out: dict[str, dict] = {}
+    for group, block in features.groupby(group_column):
+        if not isinstance(group, str) or not group:
+            continue
+        total = len(block)
+        known = int(block["phylum"].notna().sum())
+        out[group] = {"features": total, "with_phylum": known,
+                      "share": round(known / total, 4) if total else 0.0}
+    return out
+
+
 def release_qc(context) -> ReleaseQC:
     """Run every post-release check against the release the context was built from."""
     qc = ReleaseQC()
@@ -101,6 +124,16 @@ def release_qc(context) -> ReleaseQC:
     qc.checks.append(Check(
         "taxonomy_coverage", status,
         f"{share:.1%} of features carry a phylum ({known} of {len(phyla)})"))
+    group_features = _read_parquet(root / "features.parquet")
+    groups = taxonomy_by_group(group_features)
+    bad_groups = {name: row for name, row in groups.items() if row["share"] < 0.2}
+    if groups:
+        detail = "; ".join(f"{name} {row['share']:.0%} of {row['features']} features"
+                           for name, row in sorted(groups.items()))
+        qc.checks.append(Check(
+            "taxonomy_by_group", "fail" if bad_groups else "pass",
+            detail + (f"; {len(bad_groups)} group(s) are mostly unassigned and should not be "
+                      f"read as community data" if bad_groups else "")))
 
     features = _read_parquet(root / "features.parquet")
     if features is not None:
@@ -581,7 +614,7 @@ def _plain_summary(qc: ReleaseQC, context) -> list[str]:
     if missing:
         lines.append(f"{len(missing)} check(s) could not be answered because the release predates "
                      f"the field: " + ", ".join(check.name for check in missing) + ". "
-                     f"A rebuild would populate them.")
+                     "A rebuild would populate them.")
     depth = next((check for check in qc.checks if check.name == "per_sample_depth"), None)
     if depth and depth.status == "pass":
         lines.append("Every sample has enough reads for the diversity measures to mean something.")
@@ -705,6 +738,15 @@ def release_qc_light(root: str | Path) -> ReleaseQC:
         qc.checks.append(Check(
             "taxonomy_coverage", "fail" if share < 0.5 else ("warn" if share < 0.8 else "pass"),
             f"{share:.1%} of features carry a phylum"))
+        groups = taxonomy_by_group(features)
+        bad = {name: row for name, row in groups.items() if row["share"] < 0.2}
+        if groups:
+            detail = "; ".join(f"{name} {row['share']:.0%} of {row['features']} features"
+                               for name, row in sorted(groups.items()))
+            qc.checks.append(Check(
+                "taxonomy_by_group", "fail" if bad else "pass",
+                detail + (f"; {len(bad)} group(s) are mostly unassigned and should not be "
+                          f"read as community data" if bad else "")))
     else:
         qc.checks.append(Check("taxonomy_coverage", "not_recorded", "no features.parquet"))
 
