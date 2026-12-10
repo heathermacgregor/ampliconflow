@@ -24,6 +24,8 @@ def main() -> int:
     parser.add_argument("directory", type=Path, nargs="?", default=None)
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--out", type=Path, default=Path("qc_corpus.tsv"))
+    parser.add_argument("--fast", action="store_true",
+                        help="skip the per-release batch scan; a census of failures")
     args = parser.parse_args()
 
     root = args.directory or Path("/home/macgregor/.openclaw/workspace/metal16s_releases")
@@ -32,6 +34,10 @@ def main() -> int:
     if args.limit:
         releases = releases[: args.limit]
 
+    if args.fast:
+        import os
+
+        os.environ["AMPFLOW_QC_FAST"] = "1"
     rows = []
     for position, release in enumerate(releases, start=1):
         started = time.time()

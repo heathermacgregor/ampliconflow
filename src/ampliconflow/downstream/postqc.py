@@ -219,7 +219,13 @@ def release_qc(context) -> ReleaseQC:
                 if small else
                 f"{len(by_group)} method groups, every group large enough to compare"))
 
+    import os
+
     try:
+        if os.environ.get("AMPFLOW_QC_FAST") == "1":
+            # Corpus-wide runs do not need a permutation scan per release; a census answers
+            # which checks fail, not how large one batch effect is.
+            raise RuntimeError("fast mode: batch scan skipped")
         from .batches import batch_scan
 
         scan = batch_scan(context)
@@ -607,7 +613,13 @@ def qc_figures(context, qc: ReleaseQC, out_dir: str | Path) -> dict:
                 if small else
                 f"{len(by_group)} method groups, every group large enough to compare"))
 
+    import os
+
     try:
+        if os.environ.get("AMPFLOW_QC_FAST") == "1":
+            # Corpus-wide runs do not need a permutation scan per release; a census answers
+            # which checks fail, not how large one batch effect is.
+            raise RuntimeError("fast mode: batch scan skipped")
         from .batches import batch_scan
 
         scan = batch_scan(context)
