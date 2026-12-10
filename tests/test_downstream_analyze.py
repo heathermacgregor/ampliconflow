@@ -219,3 +219,48 @@ def test_figures_carry_axes_and_a_band(tmp_path) -> None:
     ordination = written["ordination_svg"].read_text()
     assert "pcoa" in ordination and "circle" in ordination
     assert "alpha_shannon_svg" in written
+
+
+def test_a_measurement_gains_a_banded_copy() -> None:
+    """A metal concentration must be usable as a factor, or no grouped test can run."""
+    import pandas as pd
+
+    from ampliconflow.downstream.registry import derive_group_columns
+
+    samples = pd.DataFrame(
+        {
+            "sample_accession": [f"S{i}" for i in range(6)],
+            "Pb": [1.0, 2.0, 3.0, 10.0, 11.0, 12.0],
+            "constant": [5.0] * 6,
+        }
+    )
+
+    added = derive_group_columns(samples)
+
+    assert "Pb_group" in added
+    assert samples["Pb_group"].tolist() == ["low", "low", "low", "high", "high", "high"]
+    assert samples["Pb"].tolist()[0] == 1.0  # the measurement is untouched
+    assert "constant_group" not in samples.columns
+
+
+def test_a_numeric_column_is_tested_as_a_covariate() -> None:
+    """Six metal values are six levels of one sample; the covariate fit is the way in."""
+    import numpy as np
+    import pandas as pd
+
+    from ampliconflow.downstream.registry import Context, permanova_effects
+
+    n, f = 10, 8
+    rng = np.random.default_rng(3)
+    counts = rng.poisson(20, size=(n, f)).astype(float)
+    counts[:, 0] += np.arange(n) * 5  # a feature that tracks x
+    samples = pd.DataFrame({"sample_accession": [f"S{i}" for i in range(n)],
+                            "Pb": np.arange(n, dtype=float)})
+    context = Context(release=None, samples=samples, counts=counts,
+                      features=[f"f{i}" for i in range(f)], taxonomy={})
+
+    result = permanova_effects(context, permutations=49)
+
+    rows = [row for row in result["rows"] if row.get("type") == "continuous"]
+    assert rows and rows[0]["factor"] == "Pb"
+    assert rows[0]["metrics"]["aitchison"]["r2"] > 0.1

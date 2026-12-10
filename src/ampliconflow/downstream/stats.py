@@ -88,6 +88,64 @@ def permanova(
     }
 
 
+def permanova_covariate(
+    distances: np.ndarray,
+    values,
+    *,
+    permutations: int = DEFAULT_PERMUTATIONS,
+    seed: int = DEFAULT_SEED,
+) -> dict[str, Any]:
+    """Distance-based regression on one continuous predictor (McArdle and Anderson).
+
+    PERMANOVA takes factors, so a metal concentration measured once per sample cannot be
+    tested: six values are six levels of one sample. This fits the same Gower-centred
+    geometry with a continuous x, reports the share of distance it explains, and permutes x
+    to get a p-value. It is the test the metal studies needed and could not run.
+    """
+    dist = _as_matrix(distances)
+    x = np.asarray([float(value) if value not in (None, "", "nan") else np.nan for value in values])
+    keep = np.isfinite(x)
+    n = int(keep.sum())
+    if n < 6 or dist.shape[0] != len(x):
+        return {"available": False, "reason": "needs six samples with a numeric value"}
+    x = x[keep]
+    if np.unique(x).size < 4:
+        return {"available": False, "reason": "needs four distinct values"}
+    d = dist[np.ix_(keep, keep)]
+    centring = np.eye(n) - np.ones((n, n)) / n
+    gower = -0.5 * centring @ (d**2) @ centring
+    total = float(np.trace(gower))
+
+    def fit(predictor: np.ndarray) -> tuple[float, float]:
+        centred = predictor - predictor.mean()
+        denominator = float(centred @ centred)
+        if denominator <= 0 or total <= 0:
+            return 0.0, float("nan")
+        fitted = np.outer(centred, centred) / denominator
+        model = float(np.trace(fitted @ gower))
+        residual = total - model
+        if residual <= total * 1e-12:
+            return 1.0, float("inf")  # the covariate explains the geometry exactly
+        f = (model / 1) / (residual / (n - 2)) if n > 2 else float("nan")
+        return model / total, f
+
+    r2, observed = fit(x)
+    rng = np.random.default_rng(seed)
+    hits = 0
+    for _ in range(permutations):
+        if fit(rng.permutation(x))[1] >= observed:
+            hits += 1
+    return {
+        "test": "permanova_covariate",
+        "available": True,
+        "n": n,
+        "r2": round(float(r2), 4),
+        "pseudo_f": round(float(observed), 4),
+        "p": round((hits + 1) / (permutations + 1), 4),
+        "permutations": permutations,
+    }
+
+
 def permdisp(
     distances: np.ndarray,
     labels: list[str],

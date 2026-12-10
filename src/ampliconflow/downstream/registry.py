@@ -17,6 +17,49 @@ from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
+import pandas as pd
+
+
+GROUP_SUFFIX = "_group"
+# A measurement needs at least this many distinct values to be worth cutting into bands.
+GROUP_MIN_DISTINCT = 4
+
+
+def derive_group_columns(samples: Any, *, min_distinct: int = GROUP_MIN_DISTINCT) -> dict[str, Any]:
+    """Add a banded copy of every numeric metadata column, so a measurement can be a factor.
+
+    The grouped tests take factors. A metal concentration with one value per sample is six
+    levels of one sample, which the gate refuses, so no test can ask whether the community
+    changes with it. Each numeric column gains `<name>_group` with two bands below 12 samples
+    and three above, labelled low/high or low/middle/high. The original column is untouched
+    and the band edges travel back to the caller for the report.
+    """
+    added: dict[str, Any] = {}
+    for name in list(samples.columns):
+        if name.endswith(GROUP_SUFFIX) or name in ("feature_id", "sample_accession"):
+            continue
+        values = pd.to_numeric(samples[name], errors="coerce")
+        finite = values.dropna()
+        if finite.nunique() < min_distinct or len(finite) < 4:
+            continue
+        bands = 2 if len(finite) < 12 else 3
+        if bands == 2:
+            edge = float(finite.median())
+            labels = ("low", "high")
+            banded = np.where(values <= edge, labels[0], labels[1])
+            edges: Any = {"median": edge}
+        else:
+            lower, upper = (float(value) for value in np.quantile(finite, [1 / 3, 2 / 3]))
+            labels = ("low", "middle", "high")
+            banded = np.where(
+                values <= lower, labels[0], np.where(values <= upper, labels[1], labels[2])
+            )
+            edges = {"tertile_low": lower, "tertile_high": upper}
+        banded = [None if pd.isna(value) else str(band) for value, band in zip(values, banded)]
+        column = f"{name}{GROUP_SUFFIX}"
+        samples[column] = banded
+        added[column] = {"source": name, "bands": list(labels), "edges": edges}
+    return added
 
 
 @dataclass
@@ -248,15 +291,26 @@ def permanova_effects(context: Context, *, permutations: int = 199) -> dict:
     """
     from .permutation import permanova
 
+    from .stats import permanova_covariate
+
     counts = context.counts.astype(float)
     distances = {metric: _beta_distances(counts, metric) for metric in BETA_METRICS}
     factors = grouping_factors(context)
-    if not factors:
+    continuous = []
+    for name in context.samples.columns:
+        text = str(name)
+        if text.startswith(DIAGNOSTIC_PREFIXES) or text.endswith(GROUP_SUFFIX):
+            continue
+        series = pd.to_numeric(context.samples[name], errors="coerce")
+        if series.notna().sum() < 6 or series.dropna().nunique() < 4:
+            continue
+        continuous.append((text, series.tolist()))
+    if not factors and not continuous:
         return {"available": False, "reason": "no grouping column with five samples per level"}
     rows = []
     for name, values in factors:
         batch = _batch_column(factors, exclude=name)
-        row = {"factor": name, "levels": len(set(values)),
+        row = {"factor": name, "type": "factor", "levels": len(set(values)),
                "diagnostic": str(name).startswith(DIAGNOSTIC_PREFIXES), "metrics": {}}
         for metric in BETA_METRICS:
             result = permanova(distances[metric], values, permutations=permutations)
@@ -269,6 +323,20 @@ def permanova_effects(context: Context, *, permutations: int = 199) -> dict:
                 cell["p_within_batch"] = round(float(stratified.p_value), 4)
             row["metrics"][metric] = cell
         rows.append(row)
+    # A measurement is not a factor, and six concentrations are six levels of one sample. The
+    # covariate fit answers the question PERMANOVA cannot: how much of the distance follows the
+    # measurement.
+    for name, values in continuous:
+        row = {"factor": name, "type": "continuous", "levels": None, "diagnostic": False,
+               "metrics": {}}
+        for metric in BETA_METRICS:
+            fitted = permanova_covariate(distances[metric], values, permutations=permutations)
+            if not fitted.get("available"):
+                continue
+            row["metrics"][metric] = {"r2": fitted["r2"], "p": fitted["p"],
+                                      "pseudo_f": fitted["pseudo_f"]}
+        if row["metrics"]:
+            rows.append(row)
     result = {"available": True, "metrics": list(BETA_METRICS), "rows": rows,
               "permutations": permutations}
     batch = _batch_column(factors, exclude="")

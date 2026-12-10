@@ -52,6 +52,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
   recorded in `processing.truncation`, and the release states which method produced the table.
 
 ### Added
+- Numeric metadata is banded for the grouped tests: `<name>_group` cuts each measurement into
+  low/high below twelve samples and low/middle/high above, with the band edges kept for the
+  report. A metal concentration with one value per sample was six levels of one sample, which
+  every grouping gate refused.
+- PERMANOVA also fits each numeric column as a continuous predictor (McArdle and Anderson),
+  reporting R2 and a permutation p beside the factor rows with `type: continuous`. This is the
+  test the metal studies could not run: a concentration is a measurement, not a category.
 - The manual is four sections: Install, User Guide, API, Examples, plus a More section with
   Getting Started, Glossary, FAQ, About and Version history. The theme is pydata-sphinx-theme,
   which gives the top navbar, the page outline on the right and the More dropdown that the

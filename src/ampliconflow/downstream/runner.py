@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from ..table import read_count_table
-from .registry import Context
+from .registry import Context, derive_group_columns
 
 
 def context_for_release(release: str | Path) -> Context:
@@ -145,8 +145,11 @@ def context_for_release(release: str | Path) -> Context:
                 "every feature belongs to a group excluded as unassignable"
                 + (f" ({', '.join(excluded)})" if excluded else "")
                 + "; the release has nothing to analyse")
+        derived = derive_group_columns(ordered)
         context = Context(release=root, samples=ordered, counts=matrix, features=feature_ids,
                           taxonomy=taxonomy, tree_path=tree_path)
+        if derived:
+            context.metadata["derived_groups"] = derived
         if excluded:
             context.metadata["excluded_method_groups"] = excluded
             context.metadata["excluded_features"] = int(
@@ -203,5 +206,9 @@ def context_for_release(release: str | Path) -> Context:
             break
     ordered = samples.set_index(samples["sample_accession"].astype(str)).reindex(ordered_samples)
     ordered = ordered.reset_index(drop=True)
-    return Context(release=root, samples=ordered, counts=matrix, features=feature_ids,
-                   taxonomy=taxonomy, tree_path=tree_path)
+    derived = derive_group_columns(ordered)
+    context = Context(release=root, samples=ordered, counts=matrix, features=feature_ids,
+                      taxonomy=taxonomy, tree_path=tree_path)
+    if derived:
+        context.metadata["derived_groups"] = derived
+    return context
