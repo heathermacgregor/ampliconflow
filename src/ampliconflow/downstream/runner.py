@@ -138,6 +138,13 @@ def context_for_release(release: str | Path) -> Context:
             if (root / candidate).exists():
                 tree_path = root / candidate
                 break
+        if not feature_ids:
+            # Every group was excluded, so there is nothing to analyse. Returning an empty
+            # matrix produced a report of zeros, which reads like a result.
+            raise ValueError(
+                "every feature belongs to a group excluded as unassignable"
+                + (f" ({', '.join(excluded)})" if excluded else "")
+                + "; the release has nothing to analyse")
         context = Context(release=root, samples=ordered, counts=matrix, features=feature_ids,
                           taxonomy=taxonomy, tree_path=tree_path)
         if excluded:
