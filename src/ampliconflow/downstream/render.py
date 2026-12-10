@@ -80,7 +80,7 @@ def _slug(name: str) -> str:
     return "".join(ch if ch.isalnum() else "_" for ch in str(name)).strip("_")
 
 
-def _all_factors(context, *, limit: int = 8, minimum_per_level: int = 3,
+def _all_factors(context, *, limit: int | None = None, minimum_per_level: int = 3,
                  maximum_levels: int = 8) -> list[tuple[str, list[str], list[str]]]:
     """Every metadata column usable as a factor, best first, capped so the figure set stays
     readable."""
@@ -100,7 +100,9 @@ def _all_factors(context, *, limit: int = 8, minimum_per_level: int = 3,
             continue
         out.append((str(name), values, levels))
     out.sort(key=lambda item: (0 if item[0] in PREFERRED else 1, len(item[2])))
-    return out[:limit]
+    # Every column gets panels. A cap meant the ninth column and beyond fell back to the
+    # shared panel, so their elements showed another column's groups.
+    return out if limit is None else out[:limit]
 
 
 def render_panels(context, out_dir, *, style: Style | None = None,
