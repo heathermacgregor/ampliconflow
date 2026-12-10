@@ -6,6 +6,14 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Fixed
+- A primer may name a region only when it is anchored in at least 10 percent of the reads
+  examined. On PRJNA1288356, U341F and Bakt_341F hit 0.9 percent of reads with one mismatch and
+  no exact match, and that labelled two runs V3 while the alignment span could anchor nothing:
+  a fake region group from noise. The full primer list stays on the report, and the verdict says
+  which names the region call ignored.
+- The cohort note now counts the tables the pipeline will build and states when a region split
+  was refused, instead of reporting the raw method keys. PRJNA1288356 said "6 runs in 2 method
+  group(s)" while it built one table.
 - Sample names no longer keep a pipeline stage suffix. Feeding trimmed reads back into `run`
   turned `SRR34420672` into `SRR34420672.trimmed`, and that string reached the count table as a
   column name. `.trimmed`, `.merged`, `.filt`, `.filtered` and `.merge` are now stripped after

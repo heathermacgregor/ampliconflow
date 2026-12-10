@@ -140,3 +140,17 @@ def test_length_check_flags_a_region_mismatch(tmp_path: Path) -> None:
 
     evidence = gene.verdict(report).evidence
     assert any("merged reads likely: yes" in line for line in evidence)
+
+
+def test_a_rare_primer_does_not_name_a_region(tmp_path: Path) -> None:
+    """PRJNA1288356: 0.9% of reads carried U341F and that labelled two runs V3."""
+    reads = [AMPLICON] + [RANDOM] * 99
+    path = write_fastq(tmp_path / "rare.fastq", reads)
+
+    report = gene.check_fastq(path, max_reads=200)
+
+    assert report.rate == 0.01
+    assert "U341F" not in report.region_primers and "341F" not in report.region_primers
+    assert report.subfragment is None
+    verdict = gene.verdict(report)
+    assert any("region naming ignored" in line for line in verdict.evidence)

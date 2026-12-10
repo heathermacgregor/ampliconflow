@@ -45,6 +45,11 @@ from .primers import (
 
 DEFAULT_MIN_LENGTH = 100
 DEFAULT_GENE_MAX_READS = 1_000
+# A primer may name a region only when it is anchored in a material share of the sampled
+# reads. Measured on PRJNA1288356: U341F/Bakt_341F hit 0.9% of reads with one mismatch and no
+# exact match, and that was enough to label two runs V3 while the alignment span, the stronger
+# evidence, could anchor nothing at all. A false region label splits a study into two tables.
+MIN_REGION_PRIMER_RATE = 0.10
 
 # Adopted from the legacy merged-read heuristic in infer/infer_region.py.
 MERGED_MIN_LENGTH = 320
@@ -239,6 +244,8 @@ class GeneReport:
     max_reads: int
     error_rate: float
     anchor_tolerance: int
+    # The primer names that met the rate floor, and so were allowed to name the region.
+    region_primers: tuple[str, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -268,6 +275,7 @@ def check_fastq(
     length_total = 0
     max_length = 0
     names: list[str] = []
+    name_hits: dict[str, int] = {}
 
     with dnaio.open(str(path)) as handle:
         for record in handle:
@@ -291,24 +299,32 @@ def check_fastq(
             if found:
                 with_primer += 1
                 for name in found:
+                    name_hits[name] = name_hits.get(name, 0) + 1
                     if name not in names:
                         names.append(name)
 
     rate = with_primer / reads if reads else 0.0
     mean_length = length_total / reads if reads else 0.0
+    # Only a primer anchored in a material share of reads may name the region. The full list
+    # stays on the report, so a rare hit is still visible without being allowed to decide.
+    supported = [
+        name
+        for name in names
+        if reads and name_hits.get(name, 0) / reads >= MIN_REGION_PRIMER_RATE
+    ]
     sub = None
     sub_confidence: float | None = None
-    if len(names) >= 2:
+    if len(supported) >= 2:
         # observed_length, when the run was merged, is the fragment that was sequenced: a
         # pair whose span is nowhere near it is not this library's pair.
         sub, sub_confidence = subfragment.identify_subfragment_scored(
-            names,
+            supported,
             max_span=int(mean_length * 1.5),
             observed_length=observed_length,
         )
-    if sub is None and len(names) == 1:
+    if sub is None and len(supported) == 1:
         sub, sub_confidence = subfragment.identify_subfragment_scored(
-            names, allow_single=True, read_length=int(round(mean_length))
+            supported, allow_single=True, read_length=int(round(mean_length))
         )
     expected = subfragment.expected_amplicon(sub) if sub else None
     return GeneReport(
@@ -319,6 +335,7 @@ def check_fastq(
         mean_length=mean_length,
         max_length=max_length,
         primers=tuple(names),
+        region_primers=tuple(supported),
         subfragment=sub,
         subfragment_confidence=sub_confidence,
         expected_length=expected,
@@ -344,6 +361,12 @@ def verdict(report: GeneReport, *, run_accession: str | None = None,
         f"reads with an anchored 16S primer={report.reads_with_primer} ({report.rate:.1%})",
         f"mean length={report.mean_length:.0f} max={report.max_length}",
     ]
+    ignored = [name for name in report.primers if name not in report.region_primers]
+    if ignored and report.primers:
+        evidence.append(
+            f"region naming ignored {', '.join(ignored)}: anchored in fewer than "
+            f"{MIN_REGION_PRIMER_RATE:.0%} of the reads examined"
+        )
     if report.subfragment:
         basis = (
             f" (confidence {report.subfragment_confidence:.2f})"

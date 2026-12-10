@@ -322,10 +322,15 @@ def evidence_lines(
     """Human-readable summary of the composition, for verdicts and reports."""
     if not report.total_runs:
         return ("no runs to group",)
+    tables = report.tables or report.groups
     lines = [
-        f"{report.total_runs} runs in {len(report.groups)} method group(s)"
+        f"{report.total_runs} runs in {len(tables)} method group(s)"
         + ("; methods differ, do not aggregate" if report.mixed else ""),
     ]
+    if report.split_suppressed:
+        lines.append(
+            "the runs disagree on a region but the split was refused; one table holds them"
+        )
     for label, share in sorted(report.shares().items(), key=lambda item: -item[1]):
         lines.append(f"{share:.0%} {label}")
     if report.total_runs and report.region_coverage < 1.0:
