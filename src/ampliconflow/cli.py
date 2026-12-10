@@ -1441,13 +1441,13 @@ def publish(
         if max_unclassified == 1.0:
             max_unclassified = 0.5
 
+    run_study = read_manifest(Path(run_dir))
     if out_dir is None:
         # A release is the unit the site and the data store consume, so it lands under the
         # state root unless told otherwise; never in scratch.
         name = dataset_id or run_study.dataset_id or run_study.study_accession
         stamp = (run_study.created_at or datetime.now(timezone.utc)).date().isoformat()
         out_dir = str(cfg.path("releases", f"{name}-{stamp.replace('-', '')}"))
-    run_study = read_manifest(Path(run_dir))
     if not run_study.cohorts and not run_study.feature_table:
         # Nothing survived the identity gate, so no feature table exists and there is no
         # release to build. Failing here turned a clean exclusion into a ConfigError.
