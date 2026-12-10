@@ -949,6 +949,15 @@ def analyse(cfg, release, analysis_name, run_everything, list_only, as_json, out
 
     _, qc_json = write_release_qc(context)
     release_qc = json.loads(Path(qc_json).read_text())
+    # Quality tags sit beside the QC: the same evidence, but with the anchor and the rule that
+    # make a verdict comparable inside its stratum.
+    from .downstream.tagging import quality_tags
+
+    tags = quality_tags(context)
+    Path(target).mkdir(parents=True, exist_ok=True)
+    (Path(target) / "quality_tags.json").write_text(
+        json.dumps(tags, indent=2, default=float) + "\n", encoding="utf-8"
+    )
     markdown_path, json_path = write_analysis_report(results, context, target,
                                                      release_qc=release_qc)
     if not no_figures:

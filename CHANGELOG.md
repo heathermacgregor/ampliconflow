@@ -52,6 +52,12 @@ Format follows Keep a Changelog; versioning follows SemVer.
   recorded in `processing.truncation`, and the release states which method produced the table.
 
 ### Added
+- `analyse` writes `analysis/quality_tags.json`: for each metric the value, the anchor, the
+  stratum, the rule, and a verdict. Depth floors are per amplicon and biomass class (V4 high
+  biomass 10k, V3-V4 15k, low biomass 5k, full length 5k); Good's coverage warns below 0.90 and
+  passes at 0.95; off-target above 1 percent warns; genus assignment passes at 70 percent and
+  warns at 60; richness, Shannon and sparsity are reported but never compared across strata,
+  which is what the rule field states.
 - `--metadata-key` names the column the sheet is matched on. Without it the first accession
   column the sheet and the release share is used; with it, any column that both sides carry
   works, and a column the release does not have is refused with the list of usable ones.

@@ -121,3 +121,30 @@ def test_none_in_a_column_is_not_a_number() -> None:
     from ampliconflow.downstream.postqc import _floats
 
     assert _floats([None, 5, "7.5", float("nan"), "", True]) == [5.0, 7.5]
+
+
+def test_tags_carry_their_stratum_and_rule() -> None:
+    """A verdict without its anchor is an opinion; every tag must carry both."""
+    import numpy as np
+    import pandas as pd
+
+    from ampliconflow.downstream.registry import Context
+    from ampliconflow.downstream.tagging import quality_tags
+
+    counts = np.array([[10, 1, 0], [8, 2, 1], [9, 1, 5]], dtype=float)
+    samples = pd.DataFrame({"sample_accession": ["S1", "S2", "S3"],
+                            "qc_region": ["V4", "V4", "V4"],
+                            "env_medium": ["soil"] * 3})
+    context = Context(release=None, samples=samples, counts=counts,
+                      features=["f1", "f2", "f3"],
+                      taxonomy={"f1": {"phylum": "Pseudomonadota", "genus": "A"},
+                                "f2": {"phylum": "Acidobacteriota", "genus": "B"},
+                                "f3": {"phylum": "Bacillota", "genus": ""}})
+
+    tags = quality_tags(context)["tags"]
+
+    by_metric = {tag["metric"]: tag for tag in tags}
+    assert by_metric["post_qc_depth"]["stratum"] == "V4 | soil"
+    assert by_metric["post_qc_depth"]["verdict"] == "fail"  # 19 reads against a 10k floor
+    assert by_metric["genus_assignment"]["verdict"] == "warn"
+    assert all(tag["rule"] and tag["reason"] for tag in tags)
