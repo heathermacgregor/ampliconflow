@@ -22,6 +22,7 @@ median of distinct length values rather than of reads. This is a rewrite.
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +37,32 @@ PHRED_OFFSET = 33
 TRIM_REMOVED = "trimmed"
 TRIM_UNCHANGED = "unchanged"
 TRIM_EMPTY = "empty"
+
+
+@functools.lru_cache(maxsize=1)
+def _primer_prefixes() -> frozenset[str]:
+    """Four-base prefixes any known primer can start with, IUPAC-expanded.
+
+    Cheap and conservative: a read that does not begin with one of these cannot begin with a
+    primer, so the expensive classifier is skipped. Degenerate first bases are expanded rather
+    than dropped, because a missed primer means a read that keeps its primer.
+    """
+    import itertools
+
+    from ..qc.primer_data import primers
+
+    bases = {"A": "A", "C": "C", "G": "G", "T": "T", "R": "AG", "Y": "CT", "S": "GC",
+             "W": "AT", "K": "GT", "M": "AC", "B": "CGT", "D": "AGT", "H": "ACT",
+             "V": "ACG", "N": "ACGT"}
+    prefixes: set[str] = set()
+    for primer in primers():
+        head = primer.seq[:4].upper()
+        if len(head) < 4:
+            continue
+        options = [bases.get(base, "ACGT") for base in head]
+        for combination in itertools.product(*options):
+            prefixes.add("".join(combination))
+    return frozenset(prefixes)
 
 
 @dataclass(frozen=True)
@@ -132,10 +159,16 @@ def trim_read(
     """
     if not sequence:
         return TrimResult("", TRIM_EMPTY, 0, 0)
-    call = layout or structure.classify_read(sequence)
+    # The layout classifier scans the read against every primer shape, and most reads carry no
+    # primer at the 5' end at all. A four-base prefix test answers that cheaply: if the first
+    # four bases cannot begin any known primer, no anchored primer can be present.
+    if layout is None and sequence[:4].upper() not in _primer_prefixes():
+        call = None
+    else:
+        call = layout or structure.classify_read(sequence)
 
     cut_start = 0
-    if call.primer:
+    if call is not None and call.primer:
         if call.leader_length == 0:
             cut_start = call.primer_length
         elif call.leader_length <= leader_tolerance or allow_leader:

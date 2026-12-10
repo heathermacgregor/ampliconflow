@@ -63,3 +63,30 @@ def test_the_columns_exist_and_carry_the_decision() -> None:
     assert stats["qc_trim_status"] == "trimmed_existing"
     assert stats["qc_trim_reads_changed"] == 5
     assert stats["qc_read_source"] == "trimmed"
+
+
+def test_a_read_without_a_primer_prefix_skips_the_classifier(monkeypatch) -> None:
+    """The classifier is the expensive part of trimming; most reads cannot need it."""
+    from ampliconflow.qc import structure, trim
+
+    def explode(_sequence):
+        raise AssertionError("classify_read should not run for a non-primer read")
+
+    monkeypatch.setattr(structure, "classify_read", explode)
+    result = trim.trim_read("TTTT" + "A" * 60)
+    assert result.action == trim.TRIM_UNCHANGED
+
+
+def test_a_read_with_a_primer_prefix_still_reaches_the_classifier(monkeypatch) -> None:
+    from ampliconflow.qc import structure, trim
+
+    called = {"n": 0}
+    real = structure.classify_read
+
+    def counted(sequence):
+        called["n"] += 1
+        return real(sequence)
+
+    monkeypatch.setattr(structure, "classify_read", counted)
+    trim.trim_read("CCTACGGGAGGCAGCAG" + "A" * 40)
+    assert called["n"] == 1
