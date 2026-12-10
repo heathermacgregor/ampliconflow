@@ -54,6 +54,9 @@ max_ee <- if (ncol(m) >= 4) as.numeric(m[[4]]) else rep(2, length(fq))
 # arguments that vary by sample, the fewer ways the call can be wrong.
 trunc_q <- if (ncol(m) >= 5) as.integer(m[[5]][1]) else 2L
 min_len <- if (ncol(m) >= 6) as.integer(m[[6]][1]) else 20L
+# A sample below this many reads after filtering is refiltered with a relaxed floor before
+# the study is allowed to fail; a uniform-quality library can lose almost everything to maxEE.
+min_passing <- 1000L
 if (any(is.na(trunc_len)) || any(is.na(max_ee))) {
   stop("the manifest carries a missing filter value (truncLen or maxEE)")
 }
@@ -109,18 +112,62 @@ filtered <- do.call(rbind, results)
 rownames(filtered) <- samples
 # A sample with nothing left after filtering breaks the error model rather than the filter, so
 # say which sample and how many reads it had, while the reason is still visible.
+# A sample that lost nearly all its reads to the filter is refiltered with a relaxed floor
+# rather than dropped: the study carries measured values and belongs in the corpus, and a
+# short-read or uniform-quality library can lose 99% of its reads to a strict maxEE.
+relaxed <- 0L
+for (i in which(filtered[, 2] < min_passing)) {
+  res <- tryCatch(
+    filterAndTrim(fq[i], filt[i], truncLen=0, maxEE=max(max_ee[i], 5), truncQ=0,
+                  minLen=min_len, multithread=FALSE, compress=TRUE),
+    error = function(e) NULL
+  )
+  if (!is.null(res) && res[1, "reads.out"] > filtered[i, 2]) {
+    filtered[i, ] <- res[1, ]
+    relaxed <- relaxed + 1L
+  }
+}
+if (relaxed > 0) cat(relaxed, "sample(s) refiltered with a relaxed floor\n")
 empty <- rownames(filtered)[filtered[, 2] == 0]
 if (length(empty) > 0) {
   stop(paste("no reads passed the filter for:", paste(empty, collapse=", ")))
 }
-if (sum(filtered[, 2]) < 100) {
-  stop(paste("only", sum(filtered[, 2]), "read(s) passed the filter; too few to learn errors"))
-}
 write.table(filtered, file.path(out_dir, "filtered_counts.tsv"), sep="\t", quote=FALSE)
 derep <- derepFastq(filt)
 names(derep) <- samples
-err <- learnErrors(derep, multithread=threads)
-dadas <- dada(derep, err=err, multithread=threads)
+# learnErrors fits an error model from variation across quality scores. A library deposited
+# with a constant quality string (every base Q30, for example) has none, and the call fails
+# with "Error rates could not be estimated" even on millions of reads. Fall back to the
+# quality-free error function, and, if that also fails, let dada estimate self-consistently.
+# learnErrors needs a few thousand reads before the error model means anything; a
+# single-read sample yields a meaningless fit rather than an error.
+# dada2 1.38's derepFastq returns uniques/quals/map and no `abundance`; older versions
+# returned it. Reading `abundance` there yields NULL, so the count came out as zero and a
+# healthy library failed with "too few to learn errors: 0 reads".
+reads_in_derep <- function(x) {
+  if (!is.null(x$abundance)) return(sum(x$abundance))
+  if (!is.null(x$map)) return(length(x$map))
+  0
+}
+total_reads <- sum(vapply(derep, reads_in_derep, numeric(1)))
+if (total_reads < 1000) {
+  stop(paste("too few to learn errors:", total_reads, "reads across",
+             length(derep), "sample(s)"))
+}
+err <- tryCatch(learnErrors(derep, multithread=threads),
+                error = function(e) NULL)
+if (is.null(err)) {
+  cat("learnErrors failed on this quality profile; retrying without quality scores\n")
+  err <- tryCatch(learnErrors(derep, multithread=threads,
+                              errorEstimationFunction=noqualErrfun),
+                  error = function(e) NULL)
+}
+if (is.null(err)) {
+  cat("learnErrors still failed; falling back to self-consistent dada\n")
+  dadas <- dada(derep, err=NULL, selfConsist=TRUE, multithread=threads)
+} else {
+  dadas <- dada(derep, err=err, multithread=threads)
+}
 seqtab <- makeSequenceTable(dadas)
 seqtab <- removeBimeraDenovo(seqtab, method="consensus", multithread=threads)
 seqs <- colnames(seqtab)
