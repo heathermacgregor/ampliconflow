@@ -22,10 +22,15 @@ markdown_extensions:
   - pymdownx.superfences
 nav:
   - Overview: index.md
-  - Install: install.md
-  - Getting started: getting-started.md
-  - Process an ENA study: process-ena.md
-  - Process your own data: process-your-data.md
-  - Release contract: release-contract.md
-  - API and CLI: api.md
-  - Citation: citation.md
+  - Installation: install.md
+  - Getting started:
+      - Quickstart: getting-started.md
+  - User guide:
+      - Process an ENA study: process-ena.md
+      - Process your own data: process-your-data.md
+      - The release contract: release-contract.md
+  - API reference:
+      - Command line and Python: api.md
+  - About:
+      - Citation: citation.md
+      - Version history: version-history.md
