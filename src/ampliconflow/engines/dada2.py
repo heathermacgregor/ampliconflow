@@ -268,8 +268,35 @@ class Dada2:
             return None
         return self._capture(self.digest_argv())
 
+    def script_path(self, out_dir: str | PathLike[str]) -> Path:
+        """The R script on disk beside the run.
+
+        `Rscript -e <multi-line code>` is not portable: R 4.4 in this environment answers
+        "WARNING: '-e <code>' is unspecified" and exits 0 without running anything, which
+        looks exactly like a successful denoise that produced no files. A script file has none
+        of that ambiguity.
+        """
+        path = Path(out_dir) / "denoise.R"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(SCRIPT, encoding="utf-8")
+        return path
+
+    def denoise_file_argv(self, manifest: str | PathLike[str],
+                          out_dir: str | PathLike[str]) -> list[str]:
+        out = str(out_dir)
+        script = str(self.script_path(out))
+        tail = [script, str(manifest), out, str(self.threads)]
+        rscript = self._rscript()
+        if rscript:
+            return [rscript, *tail]
+        return [
+            self.runtime, "run", "--rm", "-v", f"{out}:{out}", "-w", out,
+            "--entrypoint", "Rscript", self.image, *tail,
+        ]
+
     def denoise(self, manifest: str | PathLike[str], out_dir: str | PathLike[str]) -> None:
-        code, out, err = (self.runner or subprocess_runner)(self.denoise_argv(manifest, out_dir))
+        code, out, err = (self.runner or subprocess_runner)(
+            self.denoise_file_argv(manifest, out_dir))
         if code != 0:
             # dada2 words a per-file failure inside its own function, so the pipeline keeps
             # more of what it said: the file name and the reason are usually past the first
