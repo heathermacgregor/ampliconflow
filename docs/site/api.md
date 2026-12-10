@@ -100,3 +100,53 @@ The panels obey these rules:
 - A note below the alpha panels gives the sequencing depth used for rarefaction.
 
 If the command cannot draw a panel, it writes the panel name to `skipped`. The panel does not disappear without a message.
+
+## Python API reference
+
+### `ampliconflow.ingest.ingest_study`
+
+```python
+ingest_study(source, accession, out)
+```
+
+Reads the study metadata and the run list from a source, then writes the study bundle.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `source` | source object | The source to read from. `ENASource` reads ENA. |
+| `accession` | str | The study accession, for example `PRJNA1297592`. |
+| `out` | str or Path | The directory for the bundle. |
+
+Returns a dict with three counts: `runs`, `samples` and `experiments`.
+
+### `ampliconflow.downstream.runner.context_for_release`
+
+```python
+context_for_release(release)
+```
+
+Reads a release directory. Returns the samples, the count matrix, the feature list and the taxonomy.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `release` | str or Path | The release directory. It must contain `samples.parquet` and at least one table in `tables/`. |
+
+Raises `ValueError` when the count table cannot be aligned with the samples. That happens when `tables/sample_index.tsv` is missing or stale.
+
+### `ampliconflow.downstream.render.render_panels`
+
+```python
+render_panels(context, out_dir)
+```
+
+Draws the panels that the release can support, and writes one SVG file for each panel.
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `context` | Context | The value returned by `context_for_release`. |
+| `out_dir` | str or Path | The directory for the SVG files. The command creates it if needed. |
+
+Returns an object with two attributes:
+
+- `written`: a dict that maps a panel name to its path.
+- `skipped`: a dict that maps a panel name to the reason it was not drawn.
