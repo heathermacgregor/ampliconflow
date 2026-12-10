@@ -158,8 +158,8 @@ reference, per-run warnings surfaced).
   cycles) and `extract_coordinates` reads the latitude/longitude pairs it prints, each value
   with provenance (source `publication`, the URL, the sha256 of the text). `ampflow enrich
   publications --run-dir DIR` writes `metadata/<study>.enrichment.json`; `write_release` uses
-  it as a fallback — a sample with no archive coordinates gets the paper's, recorded as
-  `geo_source: publication`, and a run with no verdict gets the paper's primers and region —
+  it as a fallback, a sample with no archive coordinates gets the paper's, recorded as
+  `geo_source: publication`, and a run with no verdict gets the paper's primers and region , 
   and the summary and manifest carry the paper (id, doi, title, year) and an `enrichment`
   block saying what came from it.
 
@@ -175,10 +175,10 @@ reference, per-run warnings surfaced).
   degrees were, so a paper that gives coordinates that way contributed none. And a primer
   the text spells with the direction first (`515f-R806` for the snapshot's `806R`) is now
   matched. An *alias* the snapshot does not carry (`515f` for `515MCR`) is still not
-  guessed — that would be a claim about which sequence a name means.
+  guessed, that would be a claim about which sequence a name means.
 
 - Correction to the primer matching. The snapshot does carry 515F, as `U515F` (probeBase
-  pB-3751, `GTGCCAGCMGCCGCGGTAA`, forward 515-533) — an earlier note here said it did not,
+  pB-3751, `GTGCCAGCMGCCGCGGTAA`, forward 515-533), an earlier note here said it did not,
   which was wrong (the check that produced it only looked at names beginning "515"). The
   matcher now normalises the two conventions the snapshot's own names use: direction first
   (`R806` for `806R`) and a dropped universality marker (`515F` for `U515F`). A name in
@@ -187,11 +187,11 @@ reference, per-run warnings surfaced).
 - Reading the article, not only its methods. `article_facts` returns what the JATS XML
   holds: the methods, the figure captions, the tables the article carries (label, caption,
   columns, rows), the external links, the supplement pointers and the data-availability
-  statement — and names what it did not fetch (`unread`). `Publication.article` carries it,
+  statement, and names what it did not fetch (`unread`). `Publication.article` carries it,
   the enrichment artifact gains an `article` block, and a coordinate found in a caption is
   marked `source: caption` rather than passing as methods.
 - On the PRJNA851447 paper this reads 6 captions, 7 links, 1 supplement pointer and the data
-  availability statement, and records `supplementary files (1): not fetched` — the honest gap,
+  availability statement, and records `supplementary files (1): not fetched`, the honest gap,
   since that paper's sample table is in the supplement. Its links turn out to be mostly
   software citations, so a link is a link, not proof of a data repository; the reader does not
   claim otherwise.
@@ -199,13 +199,13 @@ reference, per-run warnings surfaced).
 - The supplementary files are read. Europe PMC serves a ZIP per open-access article, and
   that is where the sample table lives that a paper never put in ENA: `ampflow enrich
   publications` now fetches it (kept raw and hashed, reused offline), recurses into nested
-  archives, and reads what it can without a new dependency — XLSX through the format's own
+  archives, and reads what it can without a new dependency, XLSX through the format's own
   XML, CSV/TSV through `csv`. Each table keeps its file and sheet, its caption when the sheet
   carries one, and its rows as printed; a table that looks like the sample table says
   `likely_sample_table` instead of claiming the mapping; a PDF is named in `unread` because
   there is no text extractor here.
 - On the PRJNA851447 paper the supplement yields 15 files and 6 tables, and `Supp Table 1`
-  (12 rows, 9 columns — the initial soils with location, latitude, longitude, altitude, date
+  (12 rows, 9 columns, the initial soils with location, latitude, longitude, altitude, date
   of collection and depth) is flagged as the sample table. Its figure PDF is reported as not
   read. That is the sample metadata outside ENA, arriving as rows.
 
