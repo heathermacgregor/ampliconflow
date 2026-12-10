@@ -182,3 +182,32 @@ def test_the_plain_report_explains_and_embeds(tmp_path) -> None:
     assert "Richness counts features" in text
     assert "no repeated subjects" in text
     assert "<svg" in page
+
+
+def test_alpha_and_beta_get_one_element_per_column(tmp_path) -> None:
+    """Each metadata column must get its own element, with a statement per metric."""
+    from ampliconflow.downstream.plainreport import write_plain_report
+
+    results = [
+        {"analysis": "alpha", "status": "ran", "result": {
+            "observed_median": 200.0, "shannon_median": 4.5, "evenness_median": 0.8,
+            "by_factor": {"site": {"levels": 3, "n": {"a": 6, "b": 6, "c": 6},
+                                   "medians": {}, "tests": {
+                                       "shannon": {"p": 0.01, "q": 0.02, "effect": 0.3},
+                                       "observed": {"p": 0.2, "q": 0.2, "effect": 0.05}}}}}},
+        {"analysis": "permanova", "status": "ran", "result": {"rows": [
+            {"factor": "site", "type": "factor", "levels": 3,
+             "metrics": {"aitchison": {"r2": 0.2, "p": 0.001},
+                         "bray-curtis": {"r2": 0.18, "p": 0.002},
+                         "jaccard": {"r2": 0.1, "p": 0.01}}}]}},
+    ]
+
+    md, _ = write_plain_report(results, tmp_path, {})
+    text = md.read_text()
+
+    assert "Diversity by site" in text
+    assert "Shannon measures richness weighted by evenness" in text
+    assert "the groups differ on it" in text and "q = 0.020" in text
+    assert "Beta diversity by site" in text
+    assert "Aitchison measures difference in log-ratios" in text
+    assert "R2 0.200, large" in text

@@ -64,7 +64,7 @@ def _fmt_p(value: float | None) -> str:
 def _significant(value: float | None, level: float = 0.05) -> str:
     if value is None:
         return "could not be tested"
-    return "differs" if value < level else "does not differ"
+    return "differ" if value < level else "do not differ"
 
 
 def _effect_words(size: float) -> str:
@@ -122,8 +122,8 @@ def _alpha_section(result: dict, factors: dict) -> list[dict[str, Any]]:
                 continue
             q = test.get("q")
             lines.append(
-                f"{metric.capitalize()} measures {METRIC_MEANING[metric]}. Between the "
-                f"{cell['levels']} levels of {name}, it {_significant(q)} "
+                f"{metric.capitalize()} measures {METRIC_MEANING[metric]}. Across the "
+                f"{cell['levels']} levels of {name}, the groups {_significant(q)} on it "
                 f"(q = {_fmt_p(q)}, effect {test['effect']:.2f}, {_effect_words(test['effect'])})."
             )
         if not lines:
