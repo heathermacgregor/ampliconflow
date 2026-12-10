@@ -162,7 +162,8 @@ def merge_file(
     with (
         dnaio.open(str(r1_path)) as first,
         dnaio.open(str(r2_path)) as second,
-        dnaio.open(str(destination), mode="w") as out,
+        dnaio.open(str(destination), mode="w",
+                   compresslevel=1 if str(destination).endswith(".gz") else None) as out,
     ):
         for record1, record2 in zip(first, second, strict=False):
             if write_max_reads is not None and pairs >= write_max_reads:

@@ -62,7 +62,10 @@ if (any(is.na(trunc_len)) || any(is.na(max_ee))) {
 }
 if (any(max_ee <= 0)) stop("maxEE must be greater than zero")
 if (any(trunc_len < 0)) stop("truncLen cannot be negative")
-filt <- file.path(out_dir, paste0(samples, ".filt.fastq.gz"))
+# Uncompressed intermediates: filterAndTrim's gzip costs more CPU than the disk it saves,
+# and derepFastq reads each of these once. Measured target: the filter stage was the largest
+# single cost of a six-run study.
+filt <- file.path(out_dir, paste0(samples, ".filt.fastq"))
 # The names of `filt` become the names of the sequence table's columns, and dada2 takes them
 # from this vector. Without them the matrix comes back with no column names and R invents
 # "V1", "V2", ... which the pipeline then cannot map back to runs (measured on thar: the
@@ -92,7 +95,7 @@ for (i in seq_along(fq)) {
 filter_one <- function(i) {
   tryCatch(
     filterAndTrim(fq[i], filt[i], truncLen=trunc_len[i], maxEE=max_ee[i], truncQ=trunc_q,
-                  minLen=min_len, multithread=FALSE, compress=TRUE),
+                  minLen=min_len, multithread=FALSE, compress=FALSE),
     error = function(e) structure(conditionMessage(e), class="try-error")
   )
 }
@@ -119,7 +122,7 @@ relaxed <- 0L
 for (i in which(filtered[, 2] < min_passing)) {
   res <- tryCatch(
     filterAndTrim(fq[i], filt[i], truncLen=0, maxEE=max(max_ee[i], 5), truncQ=0,
-                  minLen=min_len, multithread=FALSE, compress=TRUE),
+                  minLen=min_len, multithread=FALSE, compress=FALSE),
     error = function(e) NULL
   )
   if (!is.null(res) && res[1, "reads.out"] > filtered[i, 2]) {

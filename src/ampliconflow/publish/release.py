@@ -658,7 +658,9 @@ def write_release(
     # and the tools a collection is combined in (QIIME 2's taxonomy import, mothur, a
     # spreadsheet) read a TSV and not parquet, so the labels ship beside the matrix.
     taxonomy_header = ["feature_id", "sequence_hash", *RANKS, "assignment"]
-    with gzip.open(out / "taxonomy.tsv.gz", "wt", encoding="utf-8") as handle:
+    # Release files keep the default level: this is a file a consumer downloads, unlike the
+    # intermediates whose speed was costing minutes per run.
+    with gzip.open(out / "taxonomy.tsv.gz", "wt", encoding="utf-8", compresslevel=6) as handle:
         handle.write("\t".join(taxonomy_header) + "\n")
         for feature_index in range(len(feature_ids)):
             handle.write(
