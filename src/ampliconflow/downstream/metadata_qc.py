@@ -114,6 +114,56 @@ def _value_in_text(value: str, text: str) -> bool:
     return compact in haystack.replace(" ", "")
 
 
+# A cue is a mention broad enough to say "this paper talks about a kit" without claiming
+# what the kit was. It is the paper-level signal the sentence extractor cannot give.
+PAPER_CUES = {
+    "extraction_kits": ("extraction kit", "dna extraction", "powersoil", "dneasy", "zymo",
+                        "nucleospin", "fastdna", "qiaamp"),
+    "platforms": ("miseq", "miniseq", "nextseq", "novaseq", "hiseq", "iseq", "pacbio",
+                  "sequel", "minion", "nanopore"),
+    "primers": ("515f", "806r", "341f", "338f", "27f", "1492r", "its1", "its2", "its4"),
+    "polymerases": ("polymerase", "taq", "q5", "phusion", "kapa", "hotstart", "master mix"),
+    "read_length": ("bp",),
+    "controls": ("blank", "negative control", "positive control", "mock community"),
+}
+
+
+def paper_field_gaps(context) -> list[dict]:
+    """Fields the paper appears to report but the facts record does not carry.
+
+    This is the paper-level question a classifier can answer honestly: not "where is the
+    value" but "should there be one here at all". A miss becomes a named gap in the release
+    instead of a silent absence.
+    """
+    root = Path(context.release)
+    study = (str(context.samples["study_accession"].iloc[0])
+             if "study_accession" in context.samples.columns else root.name.split("-")[0])
+    facts_path = root / "metadata" / f"{study}.paper-facts.json"
+    text_path = root / "metadata" / "raw" / study / "fulltext_oa.txt"
+    if not facts_path.exists() or not text_path.exists():
+        return []
+    try:
+        record = json.loads(facts_path.read_text())
+    except Exception:
+        return []
+    text = text_path.read_text(errors="replace").lower()
+    fields = record.get("fields") or {}
+    gaps = []
+    for field, cues in PAPER_CUES.items():
+        if field == "read_length":
+            # "bp" alone appears in every paper; a length needs a number in front of it.
+            match = re.search(r"\b\d{2,4}\s*bp\b", text)
+            mentioned = match is not None
+            cue = match.group(0) if match else "bp"
+        else:
+            mentioned = any(cue in text for cue in cues)
+            cue = next((cue for cue in cues if cue in text), cues[0])
+        present = bool((fields.get(field) or {}).get("values"))
+        if mentioned and not present:
+            gaps.append({"field": field, "cue": cue})
+    return gaps
+
+
 def metadata_checks(context) -> list[dict]:
     """Every metadata check, as plain dicts for the post-release QC."""
     root = Path(context.release)
@@ -239,6 +289,11 @@ def metadata_checks(context) -> list[dict]:
             usable += 1
     add("metadata_breadth", "pass" if usable >= 2 else "warn",
         f"{usable} column(s) usable as a grouping factor")
+
+    for gap in paper_field_gaps(context):
+        add(f"paper_gap_{gap['field']}", "warn",
+            f"the paper mentions {gap['cue']!r} but the facts record has no "
+            f"{gap['field']}; either the value is in a table or the extractor missed it")
 
     # Paper methods: does the extraction exist, and does it agree with the machine record.
     accession = str(samples["study_accession"].iloc[0]) if "study_accession" in samples.columns \

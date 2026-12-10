@@ -73,7 +73,9 @@ def sentences(text: str) -> list[Sentence]:
         start = match.end()
     if start < len(text):
         out.append(Sentence(text[start:].strip(), start))
-    return [sentence for sentence in out if len(sentence.text) > 30]
+    # 18, not 30: "Blanks were included." is 22 characters and is the only sentence in some
+    # papers that reports the controls. Length is a weak proxy for informativeness.
+    return [sentence for sentence in out if len(sentence.text) > 18]
 
 
 def results_region(text: str) -> tuple[int, int]:
