@@ -1,7 +1,6 @@
 """A registry of downstream analyses, each with the conditions under which it applies.
 
-The point of the registry is that a study should not be analysed by whatever the analyst
-remembers. Every analysis declares what it needs (a tree, coordinates that actually vary, a
+Every analysis declares what it needs (a tree, coordinates that actually vary, a
 grouping column with enough samples, a time column), the runner checks those conditions
 against the release, and anything that does not apply is skipped with a reason rather than
 silently omitted or run on data that cannot support it.

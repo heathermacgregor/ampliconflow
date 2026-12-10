@@ -377,7 +377,7 @@ def validate_trimming(
         evidence=tuple(evidence),
     )
 
-# How a trim decision reads in a release. The point of these words is that a consumer can tell
+# How a trim decision reads in a release. These words let a consumer tell
 # "we trimmed and the primer is gone" from "nobody looked" without opening the run directory.
 TRIM_DECISIONS = ("trimmed", "trimmed_residual", "trimmed_unvalidated", "not_needed",
                   "skipped_existing", "skipped_disabled", "failed")
