@@ -649,6 +649,94 @@ def qc_figures(context, qc: ReleaseQC, out_dir: str | Path) -> dict:
     return write_panels(root, panels)
 
 
+def release_qc_light(root: str | Path) -> ReleaseQC:
+    """The checks that need no count matrix.
+
+    A corpus scan should not load a 93k-feature table to ask whether a file exists. This reads
+    the small artefacts only: samples, features, runs and the summary. The depth check falls
+    back to the summary's own read counts, and the checks that genuinely need the matrix are
+    reported as not_recorded rather than guessed.
+    """
+    root = Path(root)
+    qc = ReleaseQC()
+    samples = pd.read_parquet(root / "samples.parquet")
+    features = _read_parquet(root / "features.parquet")
+    runs = _read_parquet(root / "runs.parquet")
+    summary = {}
+    try:
+        summary = json.loads((root / "summary.json").read_text())
+    except Exception:
+        summary = {}
+    counts = summary.get("counts") or {}
+    qc.checks.append(Check(
+        "matrix_present", "pass" if counts.get("features") and counts.get("samples") else "fail",
+        f"{counts.get('samples', 0)} samples x {counts.get('features', 0)} features "
+        f"(from summary.json)"))
+
+    depths = summary.get("reads_per_sample") or {}
+    values = [float(value) for value in depths.values()] if isinstance(depths, dict) else []
+    if values:
+        empty = sum(1 for value in values if value <= 0)
+        qc.checks.append(Check(
+            "per_sample_depth", "fail" if empty else ("warn" if min(values) < 1000 else "pass"),
+            f"median {np.median(values):,.0f} reads, minimum {min(values):,.0f} (from summary)"))
+    else:
+        qc.checks.append(Check("per_sample_depth", "not_recorded",
+                               "no per-sample read counts in the summary"))
+
+    if features is not None and "phylum" in features.columns:
+        known = int(features["phylum"].notna().sum())
+        share = known / len(features) if len(features) else 0.0
+        qc.checks.append(Check(
+            "taxonomy_coverage", "fail" if share < 0.5 else ("warn" if share < 0.8 else "pass"),
+            f"{share:.1%} of features carry a phylum"))
+    else:
+        qc.checks.append(Check("taxonomy_coverage", "not_recorded", "no features.parquet"))
+
+    if features is not None and "organelle" in features.columns:
+        named = features["organelle"].fillna("").astype(str)
+        named = named[named != ""]
+        qc.checks.append(Check("organelles", "pass" if named.empty else "warn",
+                               f"{len(named)} feature(s) marked as organelles"))
+    if features is not None and "flagged_contaminant" in features.columns:
+        flagged = int(features["flagged_contaminant"].fillna(False).astype(bool).sum())
+        qc.checks.append(Check("contaminant_flags", "pass" if flagged == 0 else "warn",
+                               f"{flagged} feature(s) flagged by the control-prevalence rule"))
+
+    if runs is not None and "trim_status" in runs.columns:
+        statuses = runs["trim_status"].fillna("").astype(str)
+        counts_by_status = statuses[statuses != ""].value_counts().to_dict()
+        untrimmed = sum(value for name, value in counts_by_status.items()
+                        if name.startswith("skipped") or name == "not_needed")
+        qc.checks.append(Check("primer_trimming", "warn" if untrimmed else "pass",
+                               ", ".join(f"{k} {v}" for k, v in sorted(counts_by_status.items()))))
+    if runs is not None and "read_source" in runs.columns:
+        sources = runs["read_source"].fillna("").astype(str).value_counts().to_dict()
+        qc.checks.append(Check("read_source", "warn" if len(sources) > 1 else "pass",
+                               ", ".join(f"{k} {v}" for k, v in sorted(sources.items()))))
+
+    mapping = root / "tables" / "sample_index.tsv"
+    qc.checks.append(Check("sample_index", "pass" if mapping.exists() else "fail",
+                           "tables/sample_index.tsv present" if mapping.exists()
+                           else "tables/sample_index.tsv missing"))
+    qc.checks.append(Check("checksums", "pass" if (root / "checksums.txt").exists() else "warn",
+                           "checksums.txt present" if (root / "checksums.txt").exists()
+                           else "no checksums.txt"))
+
+    usable = 0
+    for name in samples.columns:
+        values = [str(value) for value in samples[name].tolist()
+                  if str(value) not in ("", "nan", "None")]
+        if len(values) != len(samples):
+            continue
+        levels = len(set(values))
+        if 2 <= levels <= 12 and min(values.count(level) for level in set(values)) >= 5:
+            usable += 1
+    qc.checks.append(Check("grouping_columns", "pass" if usable else "warn",
+                           f"{usable} metadata column(s) usable as a grouping factor"))
+    return qc
+
+
 def write_release_qc(context, out_dir: str | Path | None = None) -> tuple[Path, Path]:
     """Write `qc_report.md` and `qc_report.json` beside the release."""
     root = Path(out_dir) if out_dir else Path(context.release)

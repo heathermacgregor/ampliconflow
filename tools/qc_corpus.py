@@ -24,18 +24,23 @@ def scan_one(release: Path) -> dict:
     parallelises cleanly; the parquet reads are the cost, not the statistics."""
     started = time.time()
     try:
-        from ampliconflow.downstream.postqc import release_qc
-        from ampliconflow.downstream.runner import context_for_release
+        from ampliconflow.downstream.postqc import release_qc, release_qc_light
 
-        context = context_for_release(release)
-        qc = release_qc(context)
+        if os.environ.get("AMPFLOW_QC_LIGHT") == "1":
+            qc = release_qc_light(release)
+            context = None
+        else:
+            from ampliconflow.downstream.runner import context_for_release
+
+            context = context_for_release(release)
+            qc = release_qc(context)
         failing = [check.name for check in qc.checks if check.status == "fail"]
         warning = [check.name for check in qc.checks if check.status == "warn"]
         missing = [check.name for check in qc.checks if check.status == "not_recorded"]
         return {
             "dataset": release.name,
-            "samples": int(context.n_samples),
-            "features": int(context.n_features),
+            "samples": int(context.n_samples) if context else light_samples(release),
+            "features": int(context.n_features) if context else light_features(release),
             "verdict": qc.verdict,
             "pass": qc.counts["pass"],
             "warn": qc.counts["warn"],
@@ -49,6 +54,21 @@ def scan_one(release: Path) -> dict:
     except Exception as error:
         return {"dataset": release.name, "verdict": "error",
                 "failing": f"{type(error).__name__}: {error}"}
+
+
+def _summary_counts(release: Path) -> dict:
+    try:
+        return json.loads((release / "summary.json").read_text()).get("counts") or {}
+    except Exception:
+        return {}
+
+
+def light_samples(release: Path) -> int:
+    return int(_summary_counts(release).get("samples") or 0)
+
+
+def light_features(release: Path) -> int:
+    return int(_summary_counts(release).get("features") or 0)
 
 
 def main() -> int:
