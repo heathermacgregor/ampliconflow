@@ -52,6 +52,13 @@ Format follows Keep a Changelog; versioning follows SemVer.
   recorded in `processing.truncation`, and the release states which method produced the table.
 
 ### Added
+- The plain-language report now starts with the column inventory: every metadata column, its
+  type, its range or distinct count, and its coverage. Alpha diversity gets one element per
+  grouping column, with a statement per metric and whether the groups differ after correction.
+  Rarefaction groups the samples into flattened and still-rising curves. Beta diversity gets one
+  element per column with a statement per distance. The remaining analyses no longer say only
+  that they ran: phylogeny, RMT, both networks, clustering, DMM, dominance, posthoc, alpha
+  against depth and differential abundance each state what the result means.
 - `analyse` writes `plain_report.md` and `plain_report.html` beside the numbers: one block per
   analysis with the figure, a plain-language reading of the result, and the caveat that limits
   it. The reading is generated from the result objects, so it cannot drift from the numbers.

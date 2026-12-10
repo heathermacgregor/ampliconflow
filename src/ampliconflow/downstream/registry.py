@@ -145,13 +145,77 @@ def _alpha(context: Context) -> dict:
     doubletons = (counts == 2).sum(axis=1).astype(float)
     chao1 = np.where(doubletons > 0, observed + singletons ** 2 / (2 * np.maximum(doubletons, 1)),
                      observed + singletons * (singletons - 1) / 2)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        evenness = np.divide(shannon, np.log(np.maximum(observed, 2)))
+    by_factor = _alpha_by_factor(context, observed, shannon, evenness)
     return {
         "observed_median": float(np.median(observed)),
         "shannon_median": float(np.median(shannon)),
+        "evenness_median": float(np.median(evenness)),
         "chao1_median": float(np.median(chao1)),
+        "by_factor": by_factor,
         "chao1_caveat": ("Chao1 uses singletons; on DADA2-denoised ASVs singletons are removed, "
                          "so Chao1 is a floor, not an estimate"),
     }
+
+
+def _alpha_by_factor(context: Context, observed: np.ndarray, shannon: np.ndarray,
+                     evenness: np.ndarray) -> dict[str, Any]:
+    """Each metric against each grouping factor, corrected across the three metrics.
+
+    A reader wants to know whether the groups differ, not only what the median is. Three tests
+    per factor share one correction, because three metrics ask three questions of the same
+    samples.
+    """
+    import warnings
+
+    import scipy.stats as sps  # noqa: PLC0415 - the extra carries it
+
+    factors = grouping_factors(context)
+    if not factors:
+        return {}
+    out: dict[str, Any] = {}
+    for name, labels in factors:
+        values = np.asarray([str(value) for value in labels])
+        unique = np.unique(values)
+        groups = [values == level for level in unique]
+        metrics = {"observed": observed, "shannon": shannon, "evenness": evenness}
+        raw: dict[str, Any] = {}
+        for metric, array in metrics.items():
+            samples = [array[mask] for mask in groups]
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    if unique.size == 2:
+                        stat, p = sps.mannwhitneyu(*samples)
+                        # rank-biserial correlation: 0 means the two groups overlap completely
+                        effect = abs(1.0 - 2.0 * float(stat) / (len(samples[0]) * len(samples[1])))
+                    else:
+                        stat, p = sps.kruskal(*samples)
+                        effect = float((stat - unique.size + 1)
+                                       / max(len(values) - unique.size, 1))
+            except ValueError:
+                continue
+            if not np.isfinite(p):
+                continue
+            raw[metric] = {"p": round(float(p), 4),
+                           "effect": round(max(0.0, min(float(effect), 1.0)), 4)}
+        if not raw:
+            continue
+        # Benjamini-Hochberg over the metrics tested for this factor.
+        ordered = sorted(raw.items(), key=lambda item: item[1]["p"])
+        total = len(ordered)
+        for position, (metric, cell) in enumerate(ordered, start=1):
+            cell["q"] = round(min(1.0, cell["p"] * total / position), 4)
+        medians = {
+            metric: {str(level): round(float(np.median(array[mask])), 3)
+                     for level, mask in zip(unique, groups, strict=True)}
+            for metric, array in metrics.items()
+        }
+        out[name] = {"levels": int(unique.size),
+                     "n": {str(level): int(mask.sum()) for level, mask in zip(unique, groups, strict=True)},
+                     "medians": medians, "tests": raw}
+    return out
 
 
 def _rarefaction(context: Context) -> dict:
@@ -169,7 +233,31 @@ def _rarefaction(context: Context) -> dict:
             continue
         drawn = rng.multivariate_hypergeometric(values, depth)
         observed.append(float((drawn > 0).sum()))
-    return {"depth": depth, "mean_observed": float(np.mean(observed))}
+    # Does the curve flatten? Richness at half the depth against richness at the full depth:
+    # a sample that gains little from doubling was already saturated. This is the question a
+    # reader asks of a rarefaction panel, answered per sample rather than guessed from a shape.
+    flat: list[str] = []
+    rising: list[str] = []
+    gains: list[float] = []
+    half = max(depth // 2, 1)
+    for row in range(counts.shape[0]):
+        values = counts[row][counts[row] > 0].astype(int)
+        total = int(values.sum())
+        name = str(context.samples["sample_accession"].iloc[row]) \
+            if "sample_accession" in context.samples.columns else f"sample {row + 1}"
+        if total <= half:
+            rising.append(name)
+            continue
+        drawn = rng.multivariate_hypergeometric(values, half)
+        low = float((drawn > 0).sum())
+        high = float(observed[row])
+        gain = (high - low) / max(low, 1.0)
+        gains.append(gain)
+        (flat if gain < 0.10 else rising).append(name)
+    return {"depth": depth, "mean_observed": float(np.mean(observed)),
+            "flattened": flat, "rising": rising,
+            "median_gain_from_doubling": float(np.median(gains)) if gains else None,
+            "flat_threshold": 0.10}
 
 
 def _beta_distances(counts: np.ndarray, metric: str = "aitchison") -> np.ndarray:

@@ -974,7 +974,7 @@ def analyse(cfg, release, analysis_name, run_everything, list_only, as_json, out
     # and the numbers beside it cannot drift apart.
     from .downstream.plainreport import write_plain_report
 
-    plain_md, plain_html = write_plain_report(results, target, figures)
+    plain_md, plain_html = write_plain_report(results, target, figures, context=context)
     click.echo(f"plain report: {plain_md}")
     click.echo(f"plain report: {plain_html}")
     if as_json:
