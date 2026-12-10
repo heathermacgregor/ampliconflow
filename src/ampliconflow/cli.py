@@ -938,6 +938,19 @@ def analyse(cfg, release, analysis_name, run_everything, list_only, as_json, out
     results = run_one(analysis_name, context) if analysis_name else run_all(context)
     if not isinstance(results, list):
         results = [results]
+    for item in results:
+        item.setdefault("level", "asv")
+    # The same tests at genus level, because most readers compare genera across studies and an
+    # ASV answer is not the same answer. Each result carries the level it belongs to.
+    genus = context.at_level("genus")
+    if genus is not None:
+        genus_results = ([run_one(analysis_name, genus)] if analysis_name
+                         else run_all(genus))
+        if not isinstance(genus_results, list):
+            genus_results = [genus_results]
+        for item in genus_results:
+            item["level"] = "genus"
+        results.extend(genus_results)
     # A report is written by every run, not on request: the record of what was attempted is as
     # much the deliverable as the numbers, and skipped analyses are part of that record.
     from .downstream.report import write_analysis_report
@@ -970,6 +983,11 @@ def analyse(cfg, release, analysis_name, run_everything, list_only, as_json, out
             click.echo(f"figure: {path}")
         for name, reason in rendered.skipped.items():
             click.echo(f"figure skipped: {name} ({reason})")
+        genus = context.at_level("genus")
+        if genus is not None:
+            rendered_genus = render_panels(genus, Path(target) / "figures_genus")
+            figures.update({f"genus:{name}": path
+                            for name, path in rendered_genus.written.items()})
     # The plain-language report reads the same results and the same figures, so the reading
     # and the numbers beside it cannot drift apart.
     from .downstream.plainreport import write_plain_report

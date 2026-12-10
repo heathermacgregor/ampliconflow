@@ -257,7 +257,9 @@ def write_analysis_report(results: list[dict], context, out_dir: str | Path, *,
     if ran:
         lines += ["## Analyses that ran", ""]
         for item in ran:
-            lines.append(f"### {item['analysis']}")
+            level = item.get("level")
+            label = f"{item['analysis']} ({level.upper()})" if level else item["analysis"]
+            lines.append(f"### {label}")
             for key, value in (item.get("result") or {}).items():
                 lines.extend(_markdown_value(key, value))
             lines.append("")

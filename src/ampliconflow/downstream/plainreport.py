@@ -119,6 +119,10 @@ def column_inventory(context) -> list[dict[str, Any]]:
     return rows
 
 
+def _slug(name: str) -> str:
+    return "".join(ch if ch.isalnum() else "_" for ch in str(name)).strip("_")
+
+
 def _alpha_section(result: dict, factors: dict) -> list[dict[str, Any]]:
     blocks = []
     for name, cell in (result.get("by_factor") or {}).items():
@@ -140,7 +144,11 @@ def _alpha_section(result: dict, factors: dict) -> list[dict[str, Any]]:
             continue
         blocks.append({"key": f"alpha:{name}", "title": f"Diversity by {name}",
                        "lead": f"{cell['levels']} levels, {sum(cell['n'].values())} samples.",
-                       "lines": lines, "figures": [factors[k] for k in ALPHA_FIGURES if k in factors]})
+                       "lines": lines,
+                       "figures": [factors[f"alpha_{metric}__{_slug(name)}"]
+                                   for metric in ("observed", "shannon", "inverse_simpson", "pielou")
+                                   if f"alpha_{metric}__{_slug(name)}" in factors]
+                       or [factors[k] for k in ALPHA_FIGURES if k in factors]})
     overall = (
         f"Median richness {result.get('observed_median', 0):.0f} features, "
         f"Shannon {result.get('shannon_median', 0):.2f}, evenness "
@@ -212,7 +220,10 @@ def _beta_section(permanova: dict, factors: dict) -> list[dict[str, Any]]:
             blocks.append({"key": f"beta:{name}", "title": f"Beta diversity by {name}",
                            "lead": f"{row['levels']} levels; each distance answers a different question.",
                            "lines": lines,
-                           "figures": [factors[k] for k in BETA_FIGURES if k in factors]})
+                           "figures": [factors[f"beta_pcoa__{_slug(name)}" + suffix]
+                                       for suffix in ("", "__bray-curtis", "__jaccard")
+                                       if f"beta_pcoa__{_slug(name)}" + suffix in factors]
+                           or [factors[k] for k in BETA_FIGURES if k in factors]})
     continuous = [row for row in rows if row.get("type") == "continuous"]
     if continuous:
         best = sorted(continuous,
@@ -325,6 +336,36 @@ def _interpret(name: str, result: dict) -> tuple[str, list[str]]:
     return (f"{TITLE.get(name, name)} ran.", [])
 
 
+def _blocks(subset: list[dict], figs: dict[str, Path]) -> list[dict[str, Any]]:
+    """The elements for one level: alpha per column, rarefaction, beta per column, then the rest."""
+    by_name = {item.get("analysis"): item for item in subset}
+    blocks: list[dict[str, Any]] = []
+    alpha = by_name.get("alpha") or {}
+    if alpha.get("status") == "ran":
+        blocks.extend(_alpha_section(alpha.get("result") or {}, figs))
+    rare = by_name.get("rarefaction")
+    if rare and rare.get("status") == "ran":
+        blocks.append(_rarefaction_section(rare["result"], figs))
+    beta = by_name.get("permanova") or {}
+    if beta.get("status") == "ran":
+        blocks.extend(_beta_section(beta.get("result") or {}, figs))
+    for item in subset:
+        name = item.get("analysis")
+        if name in ("alpha", "permanova", "rarefaction", "beta_pcoa"):
+            continue
+        result = item.get("result") or {}
+        if item.get("status") != "ran":
+            reason = result.get("skipped") or result.get("reason") or "not run"
+            blocks.append({"key": name, "title": TITLE.get(name, name),
+                           "lead": f"Not run: {reason}", "lines": [],
+                           "figures": [figs[k] for k in FIGURE_OF.get(name, ()) if k in figs]})
+            continue
+        lead, lines = _interpret(name, result)
+        blocks.append({"key": name, "title": TITLE.get(name, name), "lead": lead, "lines": lines,
+                       "figures": [figs[k] for k in FIGURE_OF.get(name, ()) if k in figs]})
+    return blocks
+
+
 def write_plain_report(
     results: list[dict], target: str | Path, figures: dict[str, str | Path] | None = None,
     context=None,
@@ -333,76 +374,49 @@ def write_plain_report(
     out = Path(target)
     out.mkdir(parents=True, exist_ok=True)
     figure_paths = {name: Path(path) for name, path in (figures or {}).items()}
-    by_name = {item.get("analysis"): item for item in results}
-    inventory = column_inventory(context)
-
-    alpha = by_name.get("alpha") or {}
-    alpha_blocks = _alpha_section(alpha.get("result") or {}, figure_paths) \
-        if alpha.get("status") == "ran" else []
-    beta = by_name.get("permanova") or {}
-    beta_blocks = _beta_section(beta.get("result") or {}, figure_paths) \
-        if beta.get("status") == "ran" else []
-    rare = by_name.get("rarefaction")
-    rare_block = _rarefaction_section(rare["result"], figure_paths) \
-        if rare and rare.get("status") == "ran" else None
-
-    others = []
+    levels: dict[str, list[dict]] = {}
     for item in results:
-        name = item.get("analysis")
-        if name in ("alpha", "permanova", "rarefaction", "beta_pcoa"):
-            continue
-        status = item.get("status")
-        result = item.get("result") or {}
-        if status != "ran":
-            reason = result.get("skipped") or result.get("reason") or "not run"
-            others.append({"key": name, "title": TITLE.get(name, name),
-                           "lead": f"Not run: {reason}", "lines": [],
-                           "figures": [figure_paths[k] for k in FIGURE_OF.get(name, ()) if k in figure_paths]})
-            continue
-        lead, lines = _interpret(name, result)
-        others.append({"key": name, "title": TITLE.get(name, name), "lead": lead, "lines": lines,
-                       "figures": [figure_paths[k] for k in FIGURE_OF.get(name, ()) if k in figure_paths]})
-
+        levels.setdefault(str(item.get("level") or "asv"), []).append(item)
+    order = [level for level in ("asv", "genus") if level in levels]
+    order += [level for level in levels if level not in order]
+    label = {"asv": "ASV", "genus": "Genus"}
+    prepared = []
+    for level in order:
+        prefix = "" if level == "asv" else f"{level}:"
+        figs = {key[len(prefix):]: path for key, path in figure_paths.items()
+                if key.startswith(prefix)} or figure_paths
+        prepared.append((level, _blocks(levels[level], figs)))
+    inventory = column_inventory(context)
     ran = sum(1 for item in results if item.get("status") == "ran")
+
     md: list[str] = ["# Plain-language report", "",
-                     f"{ran} of {len(results)} analyses ran.", ""]
-    md.append("## What this release carries")
-    md.append("")
+                     f"{ran} of {len(results)} analyses ran, at {len(order)} level(s).", ""]
+    md += ["## What this release carries", ""]
     if inventory:
-        md.append("| column | type | what it holds |")
-        md.append("| --- | --- | --- |")
-        for row in inventory:
-            md.append(f"| {row['column']} | {row['type']} | {row['detail']} |")
+        md += ["| column | type | what it holds |", "| --- | --- | --- |"]
+        md += [f"| {row['column']} | {row['type']} | {row['detail']} |" for row in inventory]
     else:
         md.append("The column inventory needs the release context.")
     md.append("")
-
-    def append_md(block):
-        md.append(f"## {block['title']}")
+    for level, blocks in prepared:
+        md.append(f"# {label.get(level, level.upper())} level")
         md.append("")
-        md.append(block["lead"])
-        md.append("")
-        for line in block["lines"]:
-            md.append(f"- {line}")
-        if block["lines"]:
+        for block in blocks:
+            md.append(f"## {block['title']}")
             md.append("")
-        for figure in block["figures"]:
-            try:
-                link = figure.relative_to(out).as_posix()
-            except ValueError:
-                link = figure.as_posix()
-            md.append(f"![{block['title']}]({link})")
+            md.append(block["lead"])
             md.append("")
-
-    for block in alpha_blocks:
-        append_md(block)
-    if rare_block:
-        append_md(rare_block)
-    for block in beta_blocks:
-        append_md(block)
-    for block in others:
-        append_md(block)
-
+            for line in block["lines"]:
+                md.append(f"- {line}")
+            if block["lines"]:
+                md.append("")
+            for figure in block["figures"]:
+                try:
+                    link = figure.relative_to(out).as_posix()
+                except ValueError:
+                    link = figure.as_posix()
+                md.append(f"![{block['title']}]({link})")
+                md.append("")
     md_path = out / "plain_report.md"
     md_path.write_text("\n".join(md), encoding="utf-8")
 
@@ -410,42 +424,47 @@ def write_plain_report(
         "body{font-family:system-ui,sans-serif;max-width:64rem;margin:2rem auto;padding:0 1rem;"
         "line-height:1.55;color:#1d1d1f}"
         "section{border-top:1px solid #ddd;padding:1.1rem 0}"
-        "h2{font-size:1.15rem;margin:0 0 .4rem}p.lead{font-weight:600;margin:.2rem 0 .6rem}"
+        "h2{font-size:1.15rem;margin:0 0 .4rem}h1.level{font-size:1.5rem;margin:2rem 0 0}"
+        "p.lead{font-weight:600;margin:.2rem 0 .6rem}"
         ".figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:.8rem}"
         "figure{margin:0}figure svg{max-width:100%;height:auto;border:1px solid #eee}"
         "li{margin:.25rem 0}table{border-collapse:collapse;font-size:.9rem}"
         "th,td{border-bottom:1px solid #e5e5e5;padding:.3rem .5rem;text-align:left}"
-        ".skipped{color:#666}"
+        ".skipped{color:#666}.tabs{display:flex;gap:.5rem;margin:1rem 0}"
+        ".tabs a{padding:.35rem .8rem;border:1px solid #ccc;border-radius:4px;text-decoration:none;color:#1d1d1f}"
     )
     parts = ["<!doctype html><html lang='en'><head><meta charset='utf-8'>",
              "<title>Plain-language analysis report</title>", f"<style>{css}</style></head><body>",
              "<h1>Plain-language analysis report</h1>",
-             f"<p>{ran} of {len(results)} analyses ran.</p>"]
+             f"<p>{ran} of {len(results)} analyses ran, at {len(order)} level(s).</p>"]
+    if len(order) > 1:
+        parts.append("<nav class='tabs'>" + "".join(
+            f"<a href='#{level}'>{label.get(level, level.upper())}</a>" for level in order) + "</nav>")
     parts.append("<section><h2>What this release carries</h2>")
     if inventory:
         parts.append("<table><tr><th>column</th><th>type</th><th>what it holds</th></tr>")
         for row in inventory:
-            parts.append(f"<tr><td>{html.escape(row['column'])}</td>"
-                         f"<td>{row['type']}</td><td>{html.escape(row['detail'])}</td></tr>")
+            parts.append(f"<tr><td>{html.escape(row['column'])}</td><td>{row['type']}</td>"
+                         f"<td>{html.escape(row['detail'])}</td></tr>")
         parts.append("</table>")
     parts.append("</section>")
-
-    def append_html(block):
-        cls = "" if block["lines"] or block["figures"] else " class='skipped'"
-        parts.append(f"<section{cls}><h2>{html.escape(block['title'])}</h2>")
-        parts.append(f"<p class='lead'>{html.escape(block['lead'])}</p>")
-        if block["lines"]:
-            parts.append("<ul>" + "".join(f"<li>{html.escape(line)}</li>"
-                                          for line in block["lines"]) + "</ul>")
-        if block["figures"]:
-            parts.append("<div class='figs'>")
-            for figure in block["figures"]:
-                parts.append(f"<figure>{figure.read_text(encoding='utf-8', errors='replace')}</figure>")
-            parts.append("</div>")
-        parts.append("</section>")
-
-    for block in alpha_blocks + ([rare_block] if rare_block else []) + beta_blocks + others:
-        append_html(block)
+    for level, blocks in prepared:
+        parts.append(f"<h1 class='level' id='{level}'>{label.get(level, level.upper())} level</h1>")
+        for block in blocks:
+            cls = "" if block["lines"] or block["figures"] else " class='skipped'"
+            parts.append(f"<section{cls}><h2>{html.escape(block['title'])}</h2>")
+            parts.append(f"<p class='lead'>{html.escape(block['lead'])}</p>")
+            if block["lines"]:
+                parts.append("<ul>" + "".join(f"<li>{html.escape(line)}</li>"
+                                              for line in block["lines"]) + "</ul>")
+            if block["figures"]:
+                parts.append("<div class='figs'>")
+                for figure in block["figures"]:
+                    parts.append("<figure>"
+                                 + figure.read_text(encoding="utf-8", errors="replace")
+                                 + "</figure>")
+                parts.append("</div>")
+            parts.append("</section>")
     parts.append("</body></html>")
     html_path = out / "plain_report.html"
     html_path.write_text("\n".join(parts), encoding="utf-8")

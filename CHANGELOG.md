@@ -55,6 +55,12 @@ Format follows Keep a Changelog; versioning follows SemVer.
   recorded in `processing.truncation`, and the release states which method produced the table.
 
 ### Added
+- `analyse` runs the tests at two levels: ASV and genus. Each result carries its level, the
+  numbers report labels it, and the plain report gives each level its own section and tab, with
+  its own figures under `figures/` and `figures_genus/`.
+- Figures are drawn per metadata column: each alpha element gets that column's four panels and
+  each beta element gets that column's three PCoA panels, instead of one shared picture repeated
+  under every heading.
 - The plain-language report now starts with the column inventory: every metadata column, its
   type, its range or distinct count, and its coverage. Alpha diversity gets one element per
   grouping column, with a statement per metric and whether the groups differ after correction.

@@ -76,6 +76,33 @@ def _levels_for(context, minimum_per_level: int = 5, maximum_levels: int = 8):
     return (None, None, None) if best is None else (best[1], best[2], best[3])
 
 
+def _slug(name: str) -> str:
+    return "".join(ch if ch.isalnum() else "_" for ch in str(name)).strip("_")
+
+
+def _all_factors(context, *, limit: int = 8, minimum_per_level: int = 3,
+                 maximum_levels: int = 8) -> list[tuple[str, list[str], list[str]]]:
+    """Every metadata column usable as a factor, best first, capped so the figure set stays
+    readable."""
+    out = []
+    for name in context.samples.columns:
+        values = [str(value) for value in context.samples[name].tolist()
+                  if str(value) not in ("", "nan", "None")]
+        if len(values) != len(context.samples):
+            continue
+        levels = sorted(set(values))
+        if not 2 <= len(levels) <= maximum_levels:
+            continue
+        counts = {level: values.count(level) for level in levels}
+        if min(counts.values()) < minimum_per_level:
+            continue
+        if str(name).startswith(("qc_", "run_")):
+            continue
+        out.append((str(name), values, levels))
+    out.sort(key=lambda item: (0 if item[0] in PREFERRED else 1, len(item[2])))
+    return out[:limit]
+
+
 def render_panels(context, out_dir, *, style: Style | None = None,
                   metrics=("observed", "shannon", "inverse_simpson", "pielou")) -> Rendered:
     style = style or Style()
@@ -103,6 +130,20 @@ def render_panels(context, out_dir, *, style: Style | None = None,
                 groups, metric, style=style, depth_note=note,
                 title_text=f"{METRIC_LABELS.get(metric, metric)} by {_factor_label(factor)}")
 
+    # One alpha figure per metadata column, so a reader looking at a column's element sees
+    # that column's groups rather than one shared picture repeated everywhere.
+    for name, values_f, levels_f in _all_factors(context):
+        slug = _slug(name)
+        for metric in metrics:
+            if metric not in computed:
+                continue
+            series = computed[metric]
+            groups = {level: [float(series[index]) for index, label in enumerate(values_f)
+                              if label == level] for level in levels_f}
+            panels[f"alpha_{metric}__{slug}"] = alpha_panel(
+                groups, metric, style=style, depth_note=note,
+                title_text=f"{METRIC_LABELS.get(metric, metric)} by {_factor_label(name)}")
+
     # Ordination: one square panel per metric, every metric on the same samples. A blended
     # figure would hide which distance produced the separation.
     from .registry import BETA_METRICS, _beta_distances, permanova_effects
@@ -125,6 +166,27 @@ def render_panels(context, out_dir, *, style: Style | None = None,
         panels[name] = pcoa_panel(coordinates, values, explained=explained, style=style,
                                   title_text=f"PCoA of {metric} distance by "
                                              f"{_factor_label(factor)}")
+
+    # A PCoA per metadata column, coloured by that column, for the same reason as the alpha
+    # panels: the element for a column must show that column.
+    for name, values_f, levels_f in _all_factors(context):
+        slug = _slug(name)
+        for metric in BETA_METRICS:
+            distances = _beta_distances(counts, metric)
+            n = distances.shape[0]
+            centring = np.eye(n) - np.ones((n, n)) / n
+            gower = -0.5 * centring @ (distances ** 2) @ centring
+            eigenvalues, eigenvectors = np.linalg.eigh(gower)
+            order = np.argsort(eigenvalues)[::-1]
+            coordinates = (eigenvectors[:, order][:, :2]
+                           * np.sqrt(np.clip(eigenvalues[order][:2], 0, None)))
+            positive = np.sort(eigenvalues[eigenvalues > 0])[::-1]
+            explained = positive[:2] / positive.sum() if positive.size else None
+            key = f"beta_pcoa__{slug}" + ("" if metric == "aitchison" else f"__{metric}")
+            panels[key] = pcoa_panel(
+                coordinates, values_f, explained=explained, style=style,
+                title_text=f"PCoA of {metric.replace('-', ' ')} distance by "
+                           f"{_factor_label(name)}")
 
     effects = permanova_effects(context)
     if effects.get("available"):

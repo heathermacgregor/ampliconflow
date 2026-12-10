@@ -12,7 +12,7 @@ silently omitted or run on data that cannot support it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -81,6 +81,35 @@ class Context:
     @property
     def n_features(self) -> int:
         return int(self.counts.shape[1])
+
+    def at_level(self, level: str) -> "Context | None":
+        """The same release seen at another taxonomic level, or None when it cannot be built.
+
+        ASVs answer whether an exact sequence changed. A genus table answers whether a group
+        changed, which is the level most readers compare across studies. Both are offered, and
+        the report states which level each result belongs to.
+        """
+        if level in ("asv", "feature", ""):
+            return self
+        if level != "genus":
+            return None
+        rank_of = {}
+        for name in self.features:
+            ranks = self.taxonomy.get(name) or {}
+            genus = str(ranks.get("genus") or "").strip()
+            rank_of[name] = genus or "unassigned"
+        names = sorted(set(rank_of.values()))
+        index = {name: position for position, name in enumerate(names)}
+        matrix = np.zeros((self.counts.shape[0], len(names)), dtype=self.counts.dtype)
+        for column, name in enumerate(self.features):
+            matrix[:, index[rank_of[name]]] += self.counts[:, column]
+        keep = [position for position, name in enumerate(names) if name != "unassigned"]
+        if not keep:
+            return None
+        matrix = matrix[:, keep]
+        names = [names[position] for position in keep]
+        taxonomy = {name: {"genus": name} for name in names}
+        return replace(self, counts=matrix, features=names, taxonomy=taxonomy)
 
     def column(self, name: str) -> list | None:
         if name not in self.samples.columns:
