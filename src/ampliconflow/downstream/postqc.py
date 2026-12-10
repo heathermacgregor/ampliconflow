@@ -168,10 +168,23 @@ def release_qc(context) -> ReleaseQC:
 
     # Auditability: without the row-to-sample mapping, a table row cannot be tied to a sample.
     mapping = root / "tables" / "sample_index.tsv"
-    qc.checks.append(Check(
-        "sample_index", "pass" if mapping.exists() else "fail",
-        "tables/sample_index.tsv present" if mapping.exists()
-        else "tables/sample_index.tsv missing: rows cannot be tied to samples"))
+    if mapping.exists():
+        qc.checks.append(Check("sample_index", "pass", "tables/sample_index.tsv present"))
+    else:
+        # Say whether the mapping could be reconstructed, because that decides whether the
+        # release needs a rebuild or only a repaired file.
+        detail = "tables/sample_index.tsv missing: rows cannot be tied to samples"
+        table = sorted((root / "tables").glob("*.parquet"))
+        if table and samples is not None:
+            try:
+                long = pd.read_parquet(table[0], columns=["sample_index"])
+                low, high = int(long["sample_index"].min()), int(long["sample_index"].max())
+                detail += (f"; the table indexes {low}..{high} against {len(samples)} samples, "
+                           f"so the mapping cannot be reconstructed and the release needs a "
+                           f"rebuild")
+            except Exception:
+                pass
+        qc.checks.append(Check("sample_index", "fail", detail))
 
     checksums = root / "checksums.txt"
     qc.checks.append(Check(
