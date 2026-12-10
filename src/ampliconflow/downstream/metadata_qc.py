@@ -176,6 +176,15 @@ def metadata_checks(context) -> list[dict]:
     # Identifiers. A duplicated sample accession means two rows claim one sample, and every
     # per-sample statement in the release becomes ambiguous.
     accessions = _values(samples, "sample_accession") or []
+    # The analysis context drops samples below the depth floor; the release still contains
+    # them, and a run pointing at one of those is not an error about the release.
+    released = set(accessions)
+    try:
+        release_samples = pd.read_parquet(root / "samples.parquet")
+    except Exception:
+        release_samples = None
+    if release_samples is not None and "sample_accession" in release_samples.columns:
+        released = {str(value) for value in release_samples["sample_accession"].tolist()}
     duplicates = len(accessions) - len(set(accessions))
     add("sample_identifiers", "fail" if duplicates else "pass",
         f"{len(accessions)} rows, {len(set(accessions))} distinct sample accessions"
@@ -192,7 +201,7 @@ def metadata_checks(context) -> list[dict]:
         run_duplicates = (len(runs) - runs["run_accession"].nunique()
                           if "run_accession" in runs else 0)
         unknown = sorted(set(runs.get("sample_accession", pd.Series(dtype=str)).astype(str))
-                         - set(accessions))
+                         - released)
         share = len(unknown) / len(runs) if len(runs) else 0.0
         # Some runs belong to samples the release excluded on purpose (depth floor, not-16S);
         # a handful is a note, most of the table pointing at nothing is a failure.
