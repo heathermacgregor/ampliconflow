@@ -70,20 +70,45 @@ def main() -> int:
 
     if args.fast:
         os.environ["AMPFLOW_QC_FAST"] = "1"
-    workers = args.jobs or min(8, os.cpu_count() or 1)
+    workers = args.jobs or min(4, os.cpu_count() or 1)
     columns = ["dataset", "samples", "features", "verdict", "pass", "warn", "fail",
                "not_recorded", "failing", "warning", "not_recorded_checks", "seconds"]
+    done = set()
+    if args.out.exists():
+        for line in args.out.read_text().splitlines()[1:]:
+            if line.split("\t"):
+                done.add(line.split("\t")[0])
+    releases = [release for release in releases if release.name not in done]
+    print(f"{len(done)} already in {args.out.name}, {len(releases)} to go", file=sys.stderr)
+
     rows = []
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    with args.out.open("w") as handle:
-        handle.write("\t".join(columns) + "\n")
-        with ProcessPoolExecutor(max_workers=workers) as pool:
-            for position, row in enumerate(pool.map(scan_one, releases), start=1):
-                rows.append(row)
-                handle.write("\t".join(str(row.get(name, "")) for name in columns) + "\n")
-                handle.flush()
-                print(f"{position}/{len(releases)} {row['dataset']} {row.get('verdict')}",
-                      file=sys.stderr)
+    mode = "a" if done else "w"
+    with args.out.open(mode) as handle:
+        if not done:
+            handle.write("\t".join(columns) + "\n")
+
+        def emit(position: int, row: dict) -> None:
+            rows.append(row)
+            handle.write("\t".join(str(row.get(name, "")) for name in columns) + "\n")
+            handle.flush()
+            print(f"{position}/{len(releases)} {row['dataset']} {row.get('verdict')}",
+                  file=sys.stderr)
+
+        try:
+            # One release per worker lifetime: the count matrix of a large study is hundreds
+            # of megabytes, and reusing a worker across releases accumulated it until the
+            # kernel killed one at release 207.
+            with ProcessPoolExecutor(max_workers=workers, max_tasks_per_child=1) as pool:
+                for position, row in enumerate(pool.map(scan_one, releases), start=1):
+                    emit(position, row)
+        except Exception as error:
+            # A worker can be killed by the OOM killer on a large release. The rows already
+            # written stay, and the rest are finished serially rather than lost.
+            print(f"pool failed ({type(error).__name__}); continuing serially", file=sys.stderr)
+            remaining = releases[len(rows):]
+            for position, release in enumerate(remaining, start=len(rows) + 1):
+                emit(position, scan_one(release))
     summary = {}
     for row in rows:
         summary[row.get("verdict", "error")] = summary.get(row.get("verdict", "error"), 0) + 1
