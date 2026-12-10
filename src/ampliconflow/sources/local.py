@@ -110,13 +110,26 @@ class LocalBundle:
         )
 
 
+# A file that came out of this pipeline carries its stage in the name, and feeding trimmed
+# reads back in made the sample `SRR34420672.trimmed`. That string became a column of the
+# count table and would have become a sample ID in a release.
+STAGE_SUFFIXES = (".trimmed", ".merged", ".filt", ".filtered", ".merge", ".trim")
+
+
 def _run_stem(path: Path) -> str:
     """File name with the sequence suffix removed, leaving any mate suffix in place."""
     name = path.name
     for suffix in SEQUENCE_SUFFIXES:
         if name.endswith(suffix):
-            return name[: -len(suffix)]
-    return path.stem
+            name = name[: -len(suffix)]
+            break
+    else:
+        name = path.stem
+    for suffix in STAGE_SUFFIXES:
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+            break
+    return name
 
 
 def _split_mate(stem: str) -> tuple[str, int | None]:

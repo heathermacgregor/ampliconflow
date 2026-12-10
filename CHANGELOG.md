@@ -6,6 +6,10 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Fixed
+- Sample names no longer keep a pipeline stage suffix. Feeding trimmed reads back into `run`
+  turned `SRR34420672` into `SRR34420672.trimmed`, and that string reached the count table as a
+  column name. `.trimmed`, `.merged`, `.filt`, `.filtered` and `.merge` are now stripped after
+  the sequence suffix.
 - Region-based table splitting no longer lets one declared region outvote the counts. Any run
   with a declared subfragment used to justify a split, so a study with eight declared V4 runs and
   three inferred V5 runs became two tables. Across the 2090 releases on Lawrencium, 843 carried
