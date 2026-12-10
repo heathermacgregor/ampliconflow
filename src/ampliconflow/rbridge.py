@@ -1,8 +1,8 @@
 """Call R for the ordinations and tests that should not be reimplemented.
 
-The rule in `docs/manual/design/statistics-scope.md`: implement what is short, exactly
-specifiable and testable by hand; call R for what carries a curated implementation and a
-citation that expects it. This module is the calling side.
+The rule in `docs/manual/analysis.md`, under the statistical scope: implement what is short,
+exactly specifiable and testable by hand; call R for what carries a curated implementation and
+a citation that expects it. This module is the calling side.
 
 Contract with the R script:
 

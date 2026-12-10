@@ -6,7 +6,7 @@ joined deliberately. The construction used here:
 1. CLR the counts, standardise, and take the correlation matrix.
 2. Denoise spectrally: eigenvalues inside the Marchenko-Pastur bulk are noise, so they are
    discarded and the matrix is rebuilt from the eigenvalues above the bulk only.
-3. Choose the edge threshold by solving for the |r| above which the thresholded matrix stops
+3. Choose the edge threshold by solving for the ``|r|`` above which the thresholded matrix stops
    exceeding the bulk edge. That is the "RMT threshold" in the sense the ecology literature
    uses it: the sparsest graph whose largest eigenvalue is still within the noise bound, not
    a threshold picked to make a pretty picture.

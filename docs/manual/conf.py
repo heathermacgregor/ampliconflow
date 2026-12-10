@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(ROOT.parent / "src"))
+sys.path.insert(0, str(ROOT.parents[1] / "src"))
 
 project = "ampliconflow"
 author = "Heather MacGregor"
@@ -25,6 +25,7 @@ extensions = [
     "sphinx.ext.intersphinx",
     "sphinx.ext.mathjax",
     "sphinx_click",
+    "sphinx_design",
 ]
 
 myst_enable_extensions = ["colon_fence", "deflist", "dollarmath", "amsmath"]

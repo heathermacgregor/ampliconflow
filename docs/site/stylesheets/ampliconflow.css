@@ -35,3 +35,6 @@ body, .md-typeset { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe
 .md-footer-meta { background: var(--panel, #ffffff); }
 .md-typeset a { text-decoration: none; }
 .md-typeset a:hover { text-decoration: underline; }
+
+.md-nav__link:hover, .md-nav__link--active { color: var(--ink, #14181d); }
+.md-typeset a:hover { color: var(--ink, #14181d); }

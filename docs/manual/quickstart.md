@@ -1,6 +1,6 @@
 # Quickstart
 
-## Local reads
+## Reads on this machine
 
 ```bash
 ampflow run /path/to/reads --out /path/to/runs/STUDY --engine dada2
@@ -8,12 +8,11 @@ ampflow tree /path/to/runs/STUDY
 ampflow publish /path/to/runs/STUDY --out /path/to/releases/STUDY-YYYYMMDD
 ```
 
-`run` accepts three ways to name input:
+`run` accepts the input in three ways:
 
-- a directory of reads, as a positional argument or with `--reads DIR`
-- `--samplesheet FILE`, a TSV or CSV mapping sample to `r1[, r2]`, with paths relative to
-  the sheet
-- with `--source ena`, a study accession, which is downloaded first
+- a directory of reads, as the first argument or with `--reads DIR`;
+- a sample sheet with `--samplesheet FILE`. The file is a TSV or a CSV. Each row gives a sample and one or two read files. The paths are relative to the sheet;
+- a study accession with `--source ena`. The pipeline downloads the study first.
 
 ## From ENA
 
@@ -22,39 +21,37 @@ ampflow find --gene 16S --region V4 --env soil --geo France --min-samples 50
 ampflow run PRJEB21351 --source ena --out /path/to/runs/PRJEB21351 --engine dada2
 ```
 
-`find` returns candidate studies; `run` re-reads the archive's own sample rows rather than
-trusting the search result.
+`find` prints candidate studies. `run` reads the sample rows from the archive again. It does not use the search result as the record.
 
-## Checking a run
+## Check a run
 
 ```bash
 ampflow status /path/to/runs/STUDY
 ampflow validate-release /path/to/releases/STUDY-YYYYMMDD
 ```
 
-## Inferring the instrument from reads
+## Infer the instrument from the reads
 
-The archive's platform field is often missing or wrong. This reads the files themselves:
+The platform field in the archive is often missing or wrong. This command reads the files.
 
 ```bash
 ampflow platform /path/to/runs/STUDY            # writes qc/platform.json
 ampflow platform /path/to/reads --out report.json
 ```
 
-The call comes with a confidence and the reasons behind it. When the header and the read
-geometry disagree, the output says so rather than picking one silently.
+The command gives a confidence value and the reasons for the result. If the header and the read geometry disagree, the output says so. It does not choose one value without a message.
 
-## What a run writes
+## The files a run writes
 
 ```
 STUDY/
-  reads/            archived reads as downloaded, never rewritten
-  metadata/         the archive's run and sample rows
-  qc/               per-run QC verdicts and figures, platform.json
+  reads/            the archived reads, as downloaded and never rewritten
+  metadata/         the run and sample rows from the archive
+  qc/               one QC verdict and one figure for each run; platform.json
   trimmed/ merged/ filtered/
   cluster/features.fa
-  features/         count table and taxonomy
-  tree/             alignment and tree, when built
-  manifest.json     the run's record
-  provenance.jsonl  one line per recorded step
+  features/         the count table and the taxonomy
+  tree/             the alignment and the tree, when built
+  manifest.json     the record of the run
+  provenance.jsonl  one line for each recorded step
 ```

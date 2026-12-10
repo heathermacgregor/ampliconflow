@@ -6,6 +6,10 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Added
+- The manual is four sections: Install, User Guide, API, Examples, plus a More section with
+  Getting Started, Glossary, FAQ, About and Version history. Design decisions sit in expandable
+  dropdowns inside the page they explain, next to the stage they affect, rather than in a separate
+  design tree. Every page uses Simplified Technical English and the scikit-learn layout.
 - `downstream.postqc`: a post-release QC that reads the release, not the run directory, and
   runs before every analysis. Checks the matrix, per-sample depth, taxonomy coverage, organelle
   and contaminant markers, per-run primer trimming and read source, the sample index, checksums,
