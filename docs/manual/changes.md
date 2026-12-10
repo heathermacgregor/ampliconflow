@@ -30,6 +30,8 @@ This page records the changes that alter what a release contains or what a numbe
 - The manual is four sections: Install, User Guide, API, Examples, and a More section with Getting Started, Glossary, FAQ, About and Version history.
 - The theme is pydata-sphinx-theme. The top navbar, the page outline and the More dropdown follow the scikit-learn manual.
 - The design notes moved into expandable dropdowns inside the page that they explain.
+- The landing page answers the three questions that bring most readers: where to start, how to get a table, and how to analyse a release.
+- The guide is grouped as tutorials, how-to guides, reference and explanation. [Why the pipeline works this way](explanation.md) gives the ideas without a command.
 
 ## 0.1.0
 

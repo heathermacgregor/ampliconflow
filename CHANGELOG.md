@@ -9,7 +9,10 @@ Format follows Keep a Changelog; versioning follows SemVer.
 - The manual is four sections: Install, User Guide, API, Examples, plus a More section with
   Getting Started, Glossary, FAQ, About and Version history. The theme is pydata-sphinx-theme,
   which gives the top navbar, the page outline on the right and the More dropdown that the
-  scikit-learn manual uses. Design decisions sit in expandable
+  scikit-learn manual uses.
+- The landing page routes by reader question, in the style of the QIIME 2 manual, and the guide
+  is grouped as tutorials, how-to guides, reference and explanation. A new explanation page
+  gives the ideas behind the pipeline without repeating a command. Design decisions sit in expandable
   dropdowns inside the page they explain, next to the stage they affect, rather than in a separate
   design tree. Every page uses Simplified Technical English and the scikit-learn layout.
 - `downstream.postqc`: a post-release QC that reads the release, not the run directory, and

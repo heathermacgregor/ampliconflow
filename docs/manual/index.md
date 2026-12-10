@@ -1,15 +1,46 @@
 # ampliconflow documentation
 
-ampliconflow is an amplicon pipeline with a discovery layer. It does these steps:
+ampliconflow takes amplicon reads to a release that describes itself: the tables, the sequences, the taxonomy, the metadata, the figures and the provenance. A reader who has only the release directory can see what ran and how.
 
-1. It searches ENA and SRA for studies.
-2. It checks that the reads are what the archive says they are.
-3. It trims and merges the reads.
-4. It builds a feature table and assigns a taxonomy.
-5. It builds a tree.
-6. It publishes a release that the web site can read.
+These are the questions that bring most readers here.
 
-Each step records what it did.
+## I am new to amplicon analysis. Where do I start?
+
+Read [Getting Started](getting-started.md). It explains what the pipeline does, the path from reads to a release, and the three facts that prevent most mistakes.
+
+Then work through [Quickstart](quickstart.md) with a small study.
+
+## I have reads and need a feature table
+
+Read [The pipeline](pipeline.md) for the stages, then [Configuration](configuration.md) for the settings that change a result.
+
+```bash
+ampflow run /path/to/reads --out runs/STUDY --engine dada2
+ampflow publish runs/STUDY --out releases/STUDY-20261209
+```
+
+[Examples](examples.md) gives complete sequences for a study from ENA, local reads and a batch on Slurm.
+
+## I have a release and need the statistics
+
+Read [Analysis](analysis.md). The command reads the release, not the run directory.
+
+```bash
+ampflow analyse releases/STUDY-20261209 --all
+```
+
+The report gives each statistic with the condition that limits it. If a factor explains little, the R² says so. If the groups differ in spread, PERMDISP says so.
+
+## Navigating this documentation
+
+The documentation follows the Diátaxis framework. Each part serves a different purpose.
+
+| Part | Purpose |
+| --- | --- |
+| Tutorials | A guided first pass for learning. Start with [Quickstart](quickstart.md). |
+| How-to guides | Steps for one goal: process a study, set a value, analyse a release, verify a release. |
+| Explanation | The reason for a design decision. The [User Guide](user_guide.md) carries these notes in expandable blocks beside the stage that they affect. |
+| Reference | The [command line](cli.md), the [API](api.rst) and the [glossary](glossary.md). |
 
 ```{toctree}
 :maxdepth: 2
@@ -26,10 +57,8 @@ faq
 about
 ```
 
-## Start here
+## Citing and licence
 
-New to the pipeline? Read [Install](install.md), then [Quickstart](quickstart.md). The [User Guide](user_guide.md) gives the detail for each stage.
+Cite the software version and the archived data release that you used. `CITATION.cff` at the repository root gives the software record.
 
-Looking for a command? See [Examples](examples.md) for complete sequences, and [Command line](cli.md) for the map of the commands.
-
-Do you need a definition? The [Glossary](glossary.md) gives the terms, and the [FAQ](faq.md) answers the questions that come up first.
+The licence is MIT. [About](about.md) gives the details.
