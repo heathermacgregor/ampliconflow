@@ -1,28 +1,29 @@
 # API and CLI
 
-## CLI
+## Command line
 
-```bash
-ampflow --help
-```
+Run `ampflow --help` to see all commands.
 
-| Command | Purpose |
+| Command | Function |
 | --- | --- |
-| `ampflow find` | Search ENA for studies matching a filter |
-| `ampflow download` | Fetch a study's reads, md5 checked |
-| `ampflow qc` | QC report per file: primers, identity, reads, gate |
-| `ampflow trim` | Trim primers, adapters and barcode leaders |
-| `ampflow run` | End to end: discover, QC, trim, merge, denoise, taxonomy |
-| `ampflow status` | What a run directory contains |
-| `ampflow publish` | Convert a run into the release layout |
-| `ampflow analyze` | Optional downstream diversity and ordination from a count table |
-| `ampflow analyse` | Every applicable analysis for a release, plus the report and the SVG panels |
-| `ampflow qc-release` | Post-release QC from the release files; works on releases built before the check existed |
-| `ampflow batch` | One Slurm array task per study |
-| `ampflow config` | Show resolved settings and presets |
-| `ampflow refs` | Primer and taxonomy references |
+| `ampflow find` | Find studies in ENA that match a filter. |
+| `ampflow download` | Download the reads for a study. The command checks the MD5. |
+| `ampflow qc` | Write one QC report for each file. The report gives the primers, the identity, the reads and the gate result. |
+| `ampflow trim` | Remove primers, adapters and barcode leaders. |
+| `ampflow run` | Run all stages. The stages are discovery, QC, trim, merge, denoise and taxonomy. |
+| `ampflow status` | Show the contents of a run directory. |
+| `ampflow publish` | Convert a run into the release layout. |
+| `ampflow analyze` | Run the downstream diversity and ordination analyses on a count table. This command is optional. |
+| `ampflow analyse` | Run all applicable analyses on a release. Write the report and the SVG panels. |
+| `ampflow qc-release` | Run the post-release QC from the release files. This command also works on releases made before the check. |
+| `ampflow batch` | Make one Slurm array task for each study. |
+| `ampflow config` | Show the settings and presets in use. |
+| `ampflow refs` | Show the primer and taxonomy references. |
 
-Every command accepts `--json` for machine-readable output and `-v` for more detail.
+Each command accepts these options:
+
+- `--json` gives machine-readable output.
+- `-v` gives more detail.
 
 ## Python
 
@@ -37,14 +38,31 @@ print(summary["runs"], summary["samples"], summary["experiments"])
 
 ## Site bundle
 
-The portal reads `bundle.json` per study. Its schema is described in [Release contract](release-contract.md); the bundle adds the page-level fields (ordinations, tests, composition, publications, downloads) computed from the release.
+The portal reads one `bundle.json` file for each study. The [Release contract](release-contract.md) gives the schema.
+
+The bundle adds the fields that the portal pages use: ordinations, tests, composition, publications and downloads. The release supplies these values.
 
 ## Analyses and figures
 
-`ampflow analyse <release> --all` writes `analysis/analysis_report.md`,
-`analysis/analysis_report.json` and one SVG per panel under `analysis/figures/`. `--analysis <name>`
-runs a single analysis, `--list` shows what applies to the release and what does not, and
-`--no-figures` writes the report only. The figure modules are importable on their own:
+Use this command to run all applicable analyses:
+
+```bash
+ampflow analyse <release> --all
+```
+
+The command writes these files:
+
+- `analysis/analysis_report.md`
+- `analysis/analysis_report.json`
+- one SVG file for each panel, in `analysis/figures/`
+
+The command has these options:
+
+- `--analysis <name>` runs one analysis.
+- `--list` shows which analyses apply to the release and which do not.
+- `--no-figures` writes the report only.
+
+You can also import the figure modules:
 
 ```python
 from ampliconflow.downstream.render import render_panels
@@ -55,15 +73,30 @@ rendered = render_panels(context, "PRJEB73799-20261008/analysis/figures")
 print(rendered.written, rendered.skipped)
 ```
 
-`--analysis permanova` reports R2 and permutation p for every usable grouping factor against
-Aitchison, Bray-Curtis and Jaccard, and draws `beta_effect.svg` with one marker per metric. Where
-the release records a preparation batch, each factor is also permuted within that batch and
-`p_within_batch` is reported, because a factor that only separates samples prepared differently is
-a batch effect. `qc_` and `run_` columns are marked as diagnostics in both the report and the
-figure, and a diagnostic that explains more than a study factor is called out explicitly.
+### PERMANOVA
 
-The style is plain SVG, so a release needs no plotting stack to render its own figures. Panels
-keep the house rules: black ink on white, a full box around the plotting area, a title centred
-over the panel and wrapped rather than clipped, the key outside the panel with a heading, the
-PCoA panel square with equal axis scales, and a note under the alpha panels stating the depth
-they were rarefied to. A panel that cannot be drawn is named in `skipped` rather than disappearing.
+Use `--analysis permanova` to test each grouping factor. The command does these steps:
+
+1. It calculates R2 and the permutation p value for three distances: Aitchison, Bray-Curtis and Jaccard.
+2. It draws `beta_effect.svg`. The figure has one marker for each metric.
+
+Some releases record a preparation batch. For these releases, the command also permutes the labels inside the batch. It writes the result to `p_within_batch`.
+
+Use `p_within_batch` to find batch effects. A factor that only separates samples prepared in different batches is a batch effect.
+
+Columns with the prefixes `qc_` and `run_` are diagnostic columns. The report and the figure mark these columns. If a diagnostic column explains more than a study factor, the report says so.
+
+### Figure style
+
+All figures are plain SVG files. A release does not need a plotting library to draw its own figures.
+
+The panels obey these rules:
+
+- Black ink on a white page.
+- A full box around the plot area.
+- A title above the panel. The title is centred. Long titles wrap to a second line. The title does not go off the panel.
+- The key is outside the panel. The key has a heading.
+- The PCoA panel is square. Both axes use the same scale.
+- A note below the alpha panels gives the sequencing depth used for rarefaction.
+
+If the command cannot draw a panel, it writes the panel name to `skipped`. The panel does not disappear without a message.
