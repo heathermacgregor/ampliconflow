@@ -24,6 +24,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -324,7 +325,7 @@ class ENASource:
         store: RawStore | Path | str | None = None,
         portal_url: str = PORTAL_URL,
         xml_url: str = XML_URL,
-        timeout: float = 30.0,
+        timeout: float = float(os.environ.get("AMPFLOW_ENA_TIMEOUT", "120")),
         cache: MetadataCache | None = None,
     ):
         self.client = client or httpx.Client(

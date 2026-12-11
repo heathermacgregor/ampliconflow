@@ -162,7 +162,7 @@ def main() -> int:
     if args.dry_run:
         return 0
 
-    attempts = int(os.environ.get("REBUILD_ATTEMPTS", "3"))
+    attempts = int(os.environ.get("REBUILD_ATTEMPTS", "5"))
     for stage, command in (("run", run_command), ("publish", publish_command)):
         code = run(command, stage=stage, log=log)
         # A dropped ENA connection is not a failed study. The run directory keeps what it
