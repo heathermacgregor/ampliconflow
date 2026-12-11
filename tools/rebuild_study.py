@@ -43,14 +43,16 @@ def study_of(release: Path) -> dict:
         if "target_gene" in table.columns and len(table):
             marker = str(table["target_gene"].dropna().iloc[0]) or "16S"
     reference = None
+    engine = None
     manifest_path = release / "manifest.json"
     if manifest_path.exists():
         try:
             processing = json.loads(manifest_path.read_text()).get("processing") or {}
             reference = processing.get("comparability_reference") or processing.get("reference")
+            engine = processing.get("engine")
         except Exception:
             reference = None
-    return {"study": study, "marker": marker, "reference": reference}
+    return {"study": study, "marker": marker, "reference": reference, "engine": engine}
 
 
 def run(command: list[str], *, stage: str, log: Path) -> int:
@@ -68,7 +70,9 @@ def main() -> int:
     parser.add_argument("--work", type=Path, required=True, help="where the run directory goes")
     parser.add_argument("--out", type=Path, required=True, help="where the release goes")
     parser.add_argument("--ampflow", default="ampflow")
-    parser.add_argument("--engine", default="dada2")
+    parser.add_argument("--engine", default="auto",
+                        help="'auto' uses the engine the release recorded, so a vsearch study "
+                             "is not rebuilt with the slower DADA2 path")
     parser.add_argument("--jobs", type=int, default=8, help="runs processed in parallel")
     parser.add_argument("--threads", type=int, default=4, help="threads per engine call")
     parser.add_argument("--max-reads", type=int, default=2000,
@@ -78,6 +82,8 @@ def main() -> int:
     args = parser.parse_args()
 
     facts = study_of(args.release)
+    if args.engine == "auto":
+        args.engine = facts.get("engine") or "dada2"
     work = args.work / f"{facts['study']}-rebuild"
     release_out = args.out / f"{facts['study']}-{args.release.name.split('-')[-1]}"
     log = args.work / f"{facts['study']}-rebuild.log"
@@ -94,6 +100,7 @@ def main() -> int:
         run_command += ["--taxonomy-ref", reference, "--identity-ref", reference]
     publish_command = [args.ampflow, "publish", str(work), "--out", str(release_out)]
     plan = {"study": facts["study"], "marker": facts["marker"], "reference": reference,
+            "engine": args.engine,
             "work": str(work), "release": str(release_out),
             "commands": [run_command, publish_command]}
     print(json.dumps(plan, indent=1))
