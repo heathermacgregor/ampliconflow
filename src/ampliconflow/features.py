@@ -376,8 +376,10 @@ def run_feature_stages(
     taxonomy: dict[str, str] = {}
     taxonomy_confidence: dict[str, dict[str, float]] = {}
     tax_path = taxonomy_dir / "features.tax.tsv"
+    taxonomy_ran = False
     if reference is not None:
         if force or not tax_path.exists():
+            taxonomy_ran = True
             taxonomy_dir.mkdir(parents=True, exist_ok=True)
             backend.taxonomy(features_path, Path(reference), tax_path, cutoff=sintax_cutoff)
         taxonomy = table.parse_sintax(tax_path)
@@ -396,7 +398,10 @@ def run_feature_stages(
             backend.map_reads(fastas[accession], features_path, uc_path, identity=identity)
         per_sample[accession] = table.parse_uc(uc_path)
     feature_table = table.build_table(features, per_sample, taxonomy, taxonomy_confidence)
-    if force or not counts_path.exists():
+    # A taxonomy rerun must rewrite the table beside the counts. Gating both on the counts
+    # alone meant a corrected reference changed the TSV and left the released taxonomy table
+    # untouched, which is how an empty taxonomy survived a rerun.
+    if force or not counts_path.exists() or taxonomy_ran:
         table_dir.mkdir(parents=True, exist_ok=True)
         if table_format == "parquet":
             table.write_count_table(counts_path, feature_table)
@@ -514,8 +519,10 @@ def _run_dada2(
     taxonomy: dict[str, str] = {}
     taxonomy_confidence: dict[str, dict[str, float]] = {}
     tax_path = taxonomy_dir / "features.tax.tsv"
+    taxonomy_ran = False
     if reference is not None:
         if force or not tax_path.exists():
+            taxonomy_ran = True
             taxonomy_dir.mkdir(parents=True, exist_ok=True)
             Vsearch(runner=runner, threads=threads).taxonomy(
                 features_path, Path(reference), tax_path, cutoff=sintax_cutoff
@@ -532,7 +539,10 @@ def _run_dada2(
     per_sample, unmapped = _restore_sample_names(table.read_dada2_seqtab(seqtab_path), samples)
     run.sample_names_unmapped = unmapped
     feature_table = table.build_table(features, per_sample, taxonomy, taxonomy_confidence)
-    if force or not counts_path.exists():
+    # A taxonomy rerun must rewrite the table beside the counts. Gating both on the counts
+    # alone meant a corrected reference changed the TSV and left the released taxonomy table
+    # untouched, which is how an empty taxonomy survived a rerun.
+    if force or not counts_path.exists() or taxonomy_ran:
         table_dir.mkdir(parents=True, exist_ok=True)
         if table_format == "parquet":
             table.write_count_table(counts_path, feature_table)
