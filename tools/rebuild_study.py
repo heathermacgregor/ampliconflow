@@ -93,6 +93,8 @@ def main() -> int:
     parser.add_argument("--work", type=Path, required=True, help="where the run directory goes")
     parser.add_argument("--out", type=Path, required=True, help="where the release goes")
     parser.add_argument("--ampflow", default="ampflow")
+    parser.add_argument("--region", default=None,
+                        help="V-region the paper states; overrides primer inference")
     parser.add_argument("--engine", default="auto",
                         help="'auto' uses the engine the release recorded, so a vsearch study "
                              "is not rebuilt with the slower DADA2 path")
@@ -128,6 +130,8 @@ def main() -> int:
         "--jobs", str(args.jobs), "--threads", str(args.threads),
         "--max-reads", str(args.max_reads),
     ]
+    if args.region:
+        run_command += ["--region", args.region]
     if table_mode:
         run_command += ["--table-mode", table_mode]
     if cluster_identity:
@@ -137,6 +141,7 @@ def main() -> int:
     publish_command = [args.ampflow, "publish", str(work), "--out", str(release_out)]
     plan = {"study": facts["study"], "marker": facts["marker"], "reference": reference,
             "engine": args.engine,
+            "region": args.region,
             "long_read": bool(facts.get("long_read")),
             "table_mode": table_mode or "asv",
             "work": str(work), "release": str(release_out),

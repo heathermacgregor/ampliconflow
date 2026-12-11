@@ -398,6 +398,12 @@ def find(
 @click.option(
     "--ignore-gate", is_flag=True, default=False, help="Do not fail the command when the gate fails"
 )
+@click.option(
+    "--region",
+    default=None,
+    help="V-region stated by the paper or submitter (for example V3-V4); overrides the "
+         "region inferred from primers",
+)
 @click.pass_obj
 @click.option(
     "--exclude-run",
@@ -429,6 +435,7 @@ def run(
     exclude_runs,
     s16_method,
     marker,
+    region,
     window,
     mismatches,
     error_rate,
@@ -686,6 +693,7 @@ def run(
             study_accession=target if source in ("ena", "sra") else local_study,
             max_reads=settings.max_reads,
             marker=marker_name,
+            region=region,
             do_trim=settings.do_trim,
             do_merge=settings.do_merge,
             force=force,

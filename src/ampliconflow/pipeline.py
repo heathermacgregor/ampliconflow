@@ -733,6 +733,7 @@ def run_pipeline(
     force: bool = False,
     method: str = "auto",
     marker: str = "16S",
+    region: str | None = None,
     identity_ref: str | Path | None = None,
     identity_min: float = 0.8,
     read_filter: bool = False,
@@ -849,6 +850,13 @@ def run_pipeline(
         merged_path = out_dir / MERGED_DIR / f"{files.accession}.merged.fastq.gz"
 
         verdict = QcVerdict.model_validate(payload["verdict"])
+        if region:
+            # A region the paper states overrides a region inferred from a primer that may be
+            # one end of a pair. Two groups became one table on PRJDB37667 this way: 341F alone
+            # was read as V3 while the library is 341F/805R, which is V3-V4.
+            verdict = verdict.model_copy(
+                update={"subfragment": region, "subfragment_source": "declared"}
+            )
         verdicts[files.accession] = verdict
         # What the archive declares about the instrument, and where each value came from, so
         # the study can be judged as a whole below.
