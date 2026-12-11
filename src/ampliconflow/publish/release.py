@@ -1228,14 +1228,6 @@ def write_release(
         str(group) not in unusable if group else True
         for group in feature_columns["method_group"]
     ]
-    if unusable:
-        summary["unusable_method_groups"] = [
-            {"method_group": name, **row,
-             "reason": "fewer than 20 percent of its features carry a phylum; kept in the "
-                       "release as evidence and excluded from the downloads"}
-            for name, row in sorted(unusable.items())
-        ]
-
     summary: dict[str, Any] = {
         "dataset_id": dataset,
         "title": release_title,
@@ -1311,6 +1303,14 @@ def write_release(
             {"label": "Manifest", "path": "manifest.json"},
         ],
     }
+
+    if unusable:
+        summary["unusable_method_groups"] = [
+            {"method_group": name, **row,
+             "reason": "fewer than 20 percent of its features carry a phylum; kept in the "
+                       "release as evidence and excluded from the downloads"}
+            for name, row in sorted(unusable.items())
+        ]
     # QC-5: how much went unclassified per rank, and the cutoff that decided it, so a
     # consumer can judge the labels rather than trust them.
     taxonomy_block: dict[str, Any] = {}
