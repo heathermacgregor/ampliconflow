@@ -266,12 +266,28 @@ def merge(text: str, *, passes: int = 2, backend: str = "openclaw",
         from ampliconflow.enrich.sentence_clf import propose as propose_clf
 
         if load_clf():
+            from ampliconflow.enrich.paper_rules import rule_fields
+            from ampliconflow.enrich.primer_text import primer_hits
+
             for field, sentences in propose_clf(combined, section_spans(combined)).items():
                 for sentence in sentences[:40]:
+                    value = None
                     for candidate, item in extract_protocol(sentence).items():
                         if PROGRAMMATIC_ALIASES.get(candidate, candidate) == field:
-                            add(field, getattr(item, "value", item), "classifier", sentence)
+                            value = getattr(item, "value", item)
                             break
+                    if value is None:
+                        # The sentence-level rules cover what the table vocabulary misses:
+                        # read length, cycles, replication, amplicon size.
+                        for name, (candidate_value, _sentence) in rule_fields(sentence).items():
+                            if name == field:
+                                value = candidate_value
+                                break
+                    if value is None and field == "primers":
+                        hits = primer_hits(sentence)
+                        value = hits[0].name if hits else None
+                    if value is not None:
+                        add(field, value, "classifier", sentence)
     except Exception:
         pass
 

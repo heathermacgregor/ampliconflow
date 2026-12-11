@@ -69,6 +69,10 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True, help="where the release goes")
     parser.add_argument("--ampflow", default="ampflow")
     parser.add_argument("--engine", default="dada2")
+    parser.add_argument("--jobs", type=int, default=8, help="runs processed in parallel")
+    parser.add_argument("--threads", type=int, default=4, help="threads per engine call")
+    parser.add_argument("--max-reads", type=int, default=2000,
+                        help="reads sampled per run for QC and the identity check")
     parser.add_argument("--reference", default=None)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
@@ -81,8 +85,10 @@ def main() -> int:
     reference = args.reference or facts["reference"]
 
     run_command = [
-        args.ampflow, "run", "--source", "ena", "--download",
+        args.ampflow, "run", facts["study"], "--source", "ena", "--download",
         "--out", str(work), "--marker", facts["marker"], "--engine", args.engine,
+        "--jobs", str(args.jobs), "--threads", str(args.threads),
+        "--max-reads", str(args.max_reads),
     ]
     if reference:
         run_command += ["--taxonomy-ref", reference, "--identity-ref", reference]
