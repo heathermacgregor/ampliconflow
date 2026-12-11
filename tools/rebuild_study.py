@@ -52,7 +52,26 @@ def study_of(release: Path) -> dict:
             engine = processing.get("engine")
         except Exception:
             reference = None
-    return {"study": study, "marker": marker, "reference": reference, "engine": engine}
+    platform = ""
+    median_length = None
+    runs = release / "runs.parquet"
+    if runs.exists():
+        table = pd.read_parquet(runs)
+        if "instrument_model" in table.columns and len(table):
+            platform = str(table["instrument_model"].dropna().iloc[0] or "")
+    samples_path = release / "samples.parquet"
+    if samples_path.exists():
+        samples = pd.read_parquet(samples_path)
+        if "qc_length_median" in samples.columns:
+            values = pd.to_numeric(samples["qc_length_median"], errors="coerce").dropna()
+            if len(values):
+                median_length = float(values.median())
+    long_read = (
+        any(word in platform.upper() for word in ("PACBIO", "OXFORD", "NANOPORE", "SEQUEL", "MINION"))
+        or (median_length is not None and median_length > 600)
+    )
+    return {"study": study, "marker": marker, "reference": reference, "engine": engine,
+            "platform": platform, "median_length": median_length, "long_read": long_read}
 
 
 def run(command: list[str], *, stage: str, log: Path) -> int:
@@ -82,7 +101,16 @@ def main() -> int:
     args = parser.parse_args()
 
     facts = study_of(args.release)
-    if args.engine == "auto":
+    table_mode = None
+    cluster_identity = None
+    if facts.get("long_read"):
+        # DADA2's error model is built for short amplicons. On PacBio subreads it is both slow
+        # and wrong, and raw subreads are not CCS reads to denoise in the first place. A 99%
+        # OTU table is the honest table for this data until a CCS path exists.
+        args.engine = "vsearch"
+        table_mode = "otu"
+        cluster_identity = 0.99
+    elif args.engine == "auto":
         args.engine = facts.get("engine") or "dada2"
     work = args.work / f"{facts['study']}-rebuild"
     release_out = args.out / f"{facts['study']}-{args.release.name.split('-')[-1]}"
@@ -96,11 +124,17 @@ def main() -> int:
         "--jobs", str(args.jobs), "--threads", str(args.threads),
         "--max-reads", str(args.max_reads),
     ]
+    if table_mode:
+        run_command += ["--table-mode", table_mode]
+    if cluster_identity:
+        run_command += ["--cluster-identity", str(cluster_identity)]
     if reference:
         run_command += ["--taxonomy-ref", reference, "--identity-ref", reference]
     publish_command = [args.ampflow, "publish", str(work), "--out", str(release_out)]
     plan = {"study": facts["study"], "marker": facts["marker"], "reference": reference,
             "engine": args.engine,
+            "long_read": bool(facts.get("long_read")),
+            "table_mode": table_mode or "asv",
             "work": str(work), "release": str(release_out),
             "commands": [run_command, publish_command]}
     print(json.dumps(plan, indent=1))
