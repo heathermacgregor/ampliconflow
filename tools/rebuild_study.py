@@ -44,16 +44,22 @@ def study_of(release: Path) -> dict:
         table = pd.read_parquet(runs)
         if "target_gene" in table.columns and len(table):
             marker = str(table["target_gene"].dropna().iloc[0]) or "16S"
-    reference = None
+    taxonomy_reference = None
+    identity_reference = None
     engine = None
     manifest_path = release / "manifest.json"
     if manifest_path.exists():
         try:
             processing = json.loads(manifest_path.read_text()).get("processing") or {}
-            reference = processing.get("comparability_reference") or processing.get("reference")
+            # Two references, two jobs. `reference` is the taxonomy reference the SINTAX call
+            # needs; `comparability_reference` is the full-length UDB used to place reads.
+            # Using the UDB for taxonomy produced a table with no labels at all.
+            taxonomy_reference = processing.get("reference")
+            identity_reference = (processing.get("comparability_reference")
+                                  or processing.get("reference"))
             engine = processing.get("engine")
         except Exception:
-            reference = None
+            taxonomy_reference = identity_reference = None
     platform = ""
     median_length = None
     runs = release / "runs.parquet"
@@ -74,7 +80,8 @@ def study_of(release: Path) -> dict:
         any(word in platform.upper() for word in ("PACBIO", "OXFORD", "NANOPORE", "SEQUEL", "MINION"))
         or (median_length is not None and median_length > 600)
     )
-    return {"study": study, "marker": marker, "reference": reference, "engine": engine,
+    return {"study": study, "marker": marker, "taxonomy_reference": taxonomy_reference,
+            "identity_reference": identity_reference, "engine": engine,
             "platform": platform, "median_length": median_length, "long_read": long_read}
 
 
@@ -122,7 +129,8 @@ def main() -> int:
     release_out = args.out / f"{facts['study']}-{args.release.name.split('-')[-1]}"
     log = args.work / f"{facts['study']}-rebuild.log"
     args.work.mkdir(parents=True, exist_ok=True)
-    reference = args.reference or facts["reference"]
+    taxonomy_reference = args.reference or facts.get("taxonomy_reference")
+    identity_reference = facts.get("identity_reference") or taxonomy_reference
 
     run_command = [
         args.ampflow, "run", facts["study"], "--source", "ena", "--download",
@@ -136,10 +144,14 @@ def main() -> int:
         run_command += ["--table-mode", table_mode]
     if cluster_identity:
         run_command += ["--cluster-identity", str(cluster_identity)]
-    if reference:
-        run_command += ["--taxonomy-ref", reference, "--identity-ref", reference]
+    if taxonomy_reference:
+        run_command += ["--taxonomy-ref", taxonomy_reference]
+    if identity_reference:
+        run_command += ["--identity-ref", identity_reference]
     publish_command = [args.ampflow, "publish", str(work), "--out", str(release_out)]
-    plan = {"study": facts["study"], "marker": facts["marker"], "reference": reference,
+    plan = {"study": facts["study"], "marker": facts["marker"],
+            "taxonomy_reference": taxonomy_reference,
+            "identity_reference": identity_reference,
             "engine": args.engine,
             "region": args.region,
             "long_read": bool(facts.get("long_read")),
