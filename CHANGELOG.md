@@ -6,6 +6,12 @@ Format follows Keep a Changelog; versioning follows SemVer.
 ## [Unreleased]
 
 ### Fixed
+- The feature stages now record which reads they read, and the choice no longer depends on
+  whether a run was resumed. The merge rate was held only in memory, so a run that skipped the
+  merge fell back to trimmed reads while a fresh run used merged reads: PRJDB37667 gave 7,669
+  ASVs from 279-base trimmed reads on one attempt and 370 from 443-base merged reads on another.
+  The rate is written beside the merged file, measured from the files when it is missing, and
+  the manifest records `feature_inputs` with the input used and the merge rate that decided it.
 - The plain-language report skips `qc_` and `run_` columns as study factors, labels Aitchison,
   Bray-Curtis and Jaccard by name, and marks pipeline diagnostics in the column inventory. The
   regression test checks that each metadata column keeps its own element.

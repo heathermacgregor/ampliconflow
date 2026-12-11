@@ -17,6 +17,7 @@ can be re-read against the settings that produced it.
 
 from __future__ import annotations
 
+import gzip
 import multiprocessing
 import os
 import platform
@@ -611,6 +612,19 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
             error_rate=job.merge_error_rate,
             write_max_reads=job.table_max_reads,
         )
+        # The merge rate decides whether the feature stages read merged or trimmed reads. A
+        # resumed run skips the merge and lost that number, so it fell back to trimmed reads
+        # and produced a different table from the same data. Keep the rate beside the merged
+        # file, so the decision does not depend on whether the stage ran in this process.
+        formats.write_json(
+            merged_path.parent / f"{files.accession}.merge.json",
+            {
+                "merged_rate": merge_stats.merged_rate,
+                "pairs": merge_stats.pairs,
+                "merged": merge_stats.merged,
+                "length_median": merge_stats.length_median,
+            },
+        )
 
     inputs = _qc_inputs(job)
     payload: dict[str, Any] | None = None
@@ -654,6 +668,27 @@ def _process_run_inner(job: _RunJob) -> dict[str, Any]:
         payload["qc_inputs"] = inputs
         formats.write_json(report_path, payload)
     return payload
+
+
+def _merge_rate_of(merged: Path, first: Path) -> float | None:
+    """Merged records over input records, counted from the files.
+
+    Four lines per FASTQ record. Counting is cheaper than re-merging and gives the same answer
+    for the only question the caller asks: did merging keep most of the pairs.
+    """
+    def records(path: Path) -> int:
+        opener = gzip.open if str(path).endswith(".gz") else open
+        try:
+            with opener(path, "rb") as handle:
+                return sum(1 for _ in handle) // 4
+        except OSError:
+            return 0
+
+    pairs = records(first)
+    merged = records(merged)
+    if not pairs:
+        return None
+    return round(min(merged / pairs, 1.0), 4)
 
 
 def _feature_reads_for(mode, merged, trimmed, original, merge_rate):
@@ -810,6 +845,7 @@ def run_pipeline(
     per_run: dict[str, str] = {}
     counts: dict[str, int] = {}
     reads_by_run: dict[str, Path] = {}
+    feature_inputs: dict[str, dict[str, Any]] = {}
 
     job_list = [
         _RunJob(
@@ -883,6 +919,18 @@ def run_pipeline(
         validation = trim_section.get("validation") or {}
         merge_section = payload.get("merge") or {}
         merge_stats_payload = merge_section.get("stats") or {}
+        if not merge_stats_payload:
+            sidecar = merged_path.parent / f"{files.accession}.merge.json"
+            if sidecar.exists():
+                merge_stats_payload = formats.read_json(sidecar)
+            elif merged_path.exists():
+                # Merged files from before the sidecar existed. Measure the rate once from the
+                # files, so a resumed run answers the same question as a fresh one instead of
+                # defaulting to trimmed reads and building a different table.
+                rate = _merge_rate_of(merged_path, files.files[0])
+                if rate is not None:
+                    merge_stats_payload = {"merged_rate": rate}
+                    formats.write_json(sidecar, {"merged_rate": rate, "measured": "from files"})
         outcomes.append(
             RunOutcome(
                 run_accession=files.accession,
@@ -907,13 +955,20 @@ def run_pipeline(
 
         # The feature stages read the merged reads only when merging kept most of them;
         # otherwise the trimmed reads, so a low merge rate cannot starve the feature floor.
-        reads_by_run[files.accession] = _feature_reads_for(
+        chosen = _feature_reads_for(
             feature_reads_mode,
             merged_path,
             trimmed_path,
             files.files[0],
             merge_stats_payload.get("merged_rate"),
         )
+        reads_by_run[files.accession] = chosen
+        feature_inputs[files.accession] = {
+            "input": ("merged" if chosen == merged_path else
+                      "trimmed" if chosen == trimmed_path else "original"),
+            "merge_rate": merge_stats_payload.get("merged_rate"),
+            "mode": feature_reads_mode,
+        }
 
     if not reads_by_run and bundle.run_files and not excluded_runs:
         # Every run was excluded or its reads were unreadable. Continuing here produced a run
@@ -1315,6 +1370,7 @@ def run_pipeline(
         # What each run's reads were filtered with before denoising, and why. The truncation
         # length is shared by the tables the run belongs to, and `truncation` records the
         # choice, the per-run lengths and the alternatives that lost.
+        "feature_inputs": feature_inputs or None,
         "filters": {
             accession: choice.as_dict() for accession, choice in effective_filters.items()
         },
