@@ -261,3 +261,24 @@ def test_a_sequences_only_archive_is_not_accepted_as_a_taxonomy_reference(tmp_pa
 
     with pytest.raises(ConfigError, match="no member matching"):
         taxonomy.fetch("gsr-v4", tmp_path, opener=opener, build_udb=False)
+
+def test_spaces_in_a_rank_name_do_not_reach_the_fasta_header(tmp_path: Path) -> None:
+    """vsearch reads a header up to the first space, so a spaced name loses its tail."""
+    source = tmp_path / "silva.fasta"
+    source.write_text(
+        nl.join(
+            [
+                ">AY1 Bacteria;Verrucomicrobiota;Verrucomicrobiia;Chthoniobacterales;"
+                "Chthoniobacteraceae;Candidatus Xiphinematobacter;uncultured bacterium",
+                "ACGT",
+                "",
+            ]
+        )
+    )
+    dest = tmp_path / "out.fasta"
+    taxonomy.build_inline_sintax_fasta(source, dest, ranked="positional")
+    header = dest.read_text().splitlines()[0]
+    assert " " not in header
+    assert header.endswith(
+        "g:Candidatus_Xiphinematobacter,s:uncultured_bacterium"
+    )

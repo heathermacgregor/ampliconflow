@@ -309,6 +309,18 @@ def identity(path: str | Path, *, clock=time.time) -> dict | None:
     return payload
 
 
+def _sintax_name(name: str) -> str:
+    """A rank name with its spaces joined by underscores.
+
+    vsearch reads a FASTA header up to the first space, so a name that keeps one loses
+    everything after it. SILVA writes ``Candidatus Xiphinematobacter`` and
+    ``Ixodes scapularis endosymbiont``, and a spaced header turned the first into
+    ``Candidatus`` and dropped the second entirely. The underscore form is the name the
+    rest of the pipeline then carries.
+    """
+    return "_".join(name.split())
+
+
 def _to_sintax_prefixed(rank_string: str) -> str:
     parts: list[str] = []
     for piece in rank_string.split(";"):
@@ -316,13 +328,16 @@ def _to_sintax_prefixed(rank_string: str) -> str:
         if len(piece) > 3 and piece[1:3] == "__":
             letter = _RANK.get(piece[0].lower())
             if letter:
-                parts.append(f"{letter}:{piece[3:]}")
+                parts.append(f"{letter}:{_sintax_name(piece[3:])}")
     return ",".join(parts)
 
 
 def _to_sintax_positional(rank_string: str) -> str:
     pieces = [piece.strip() for piece in rank_string.split(";") if piece.strip()]
-    return ",".join(f"{letter}:{name}" for letter, name in zip(_RANK_ORDER, pieces, strict=False))
+    return ",".join(
+        f"{letter}:{_sintax_name(name)}"
+        for letter, name in zip(_RANK_ORDER, pieces, strict=False)
+    )
 
 
 def build_sintax_fasta(seqs_path: str | Path, taxa_path: str | Path, dest: str | Path) -> int:
