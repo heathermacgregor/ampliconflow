@@ -587,7 +587,13 @@ def run(
             f"{transfer['skipped']} already present -> {reads_dir_out}"
         )
         if transfer["failed"]:
-            raise click.ClickException(f"{transfer['failed']} download(s) failed")
+            detail = "; ".join(
+                f"{item.get('url')}: {item.get('error')}"
+                for item in (transfer.get("failed_samples") or [])[:3]
+            )
+            raise click.ClickException(
+                f"{transfer['failed']} download(s) failed" + (f": {detail}" if detail else "")
+            )
         if transfer["files"] == 0:
             raise click.ClickException(
                 f"no reads downloaded for {target}: the source returned no FASTQ URLs, so there "
@@ -641,7 +647,13 @@ def run(
             f"{transfer['skipped']} already present -> {reads_dir_out}"
         )
         if transfer["failed"]:
-            raise click.ClickException(f"{transfer['failed']} download(s) failed")
+            detail = "; ".join(
+                f"{item.get('url')}: {item.get('error')}"
+                for item in (transfer.get("failed_samples") or [])[:3]
+            )
+            raise click.ClickException(
+                f"{transfer['failed']} download(s) failed" + (f": {detail}" if detail else "")
+            )
         if transfer["files"] == 0:
             raise click.ClickException(
                 f"no reads downloaded for {target}: the source returned no FASTQ URLs, so there "

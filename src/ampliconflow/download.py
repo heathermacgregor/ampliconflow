@@ -208,6 +208,15 @@ def download_study(
     with httpx.Client(follow_redirects=True, timeout=DEFAULT_TIMEOUT) as client:
         with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
             results = list(pool.map(lambda task: _one(task, client, retries), tasks))
+        # A file that failed every per-attempt retry gets one more pass, serially, before the
+        # study is allowed to fail. ENA drops connections in bursts; by the time a run of four
+        # thousand files ends, the burst is over, and a second pass costs only the misses.
+        missed = [task for task, item in zip(tasks, results, strict=True) if "error" in item]
+        if missed:
+            retry_results = [_one(task, client, retries) for task in missed]
+            retried = iter(retry_results)
+            results = [next(retried) if "error" in item else item
+                       for item in results]
 
     fallback_runs: list[dict] = []
     if fallback:
@@ -223,11 +232,14 @@ def download_study(
                 ]
                 results.extend({**item, "accession": accession} for item in record["files"])
 
+    failed = [item for item in results if "error" in item]
     return {
         "files": len(results),
         "bytes": sum(item["bytes"] for item in results),
         "skipped": sum(1 for item in results if item["skipped"]),
-        "failed": sum(1 for item in results if "error" in item),
+        "failed": len(failed),
+        "failed_samples": [{"url": item.get("url"), "error": str(item.get("error"))[:160]}
+                           for item in failed[:5]],
         "fallback_runs": sum(1 for record in fallback_runs if record.get("ok")),
         "fallback_failed": sum(1 for record in fallback_runs if not record.get("ok")),
         "results": results,
