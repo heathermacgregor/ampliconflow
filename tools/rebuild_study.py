@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -58,7 +60,9 @@ def study_of(release: Path) -> dict:
     if runs.exists():
         table = pd.read_parquet(runs)
         if "instrument_model" in table.columns and len(table):
-            platform = str(table["instrument_model"].dropna().iloc[0] or "")
+            models = table["instrument_model"].dropna()
+            if len(models):
+                platform = str(models.iloc[0] or "")
     samples_path = release / "samples.parquet"
     if samples_path.exists():
         samples = pd.read_parquet(samples_path)
@@ -141,11 +145,19 @@ def main() -> int:
     if args.dry_run:
         return 0
 
+    attempts = int(os.environ.get("REBUILD_ATTEMPTS", "3"))
     for stage, command in (("run", run_command), ("publish", publish_command)):
         code = run(command, stage=stage, log=log)
+        # A dropped ENA connection is not a failed study. The run directory keeps what it
+        # already downloaded, so an attempt costs the missing files, not the whole study.
+        attempt = 1
+        while code != 0 and stage == "run" and attempt < attempts:
+            attempt += 1
+            time.sleep(60)
+            code = run(command, stage=f"run (attempt {attempt})", log=log)
         if code != 0:
             print(json.dumps({"status": "failed", "stage": stage, "exit": code,
-                              "log": str(log)}))
+                              "attempts": attempt, "log": str(log)}))
             return code
     code = run([args.ampflow, "qc-release", str(release_out)], stage="qc-release", log=log)
     print(json.dumps({"status": "ok" if code == 0 else "qc_failed",
